@@ -1115,6 +1115,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     /** Nạp trang đầu: link từ app khác, tab đã lưu hoặc trạng thái WebView được khôi phục. */
     private fun loadStartPage(savedInstanceState: Bundle?) {
+        // A notification tap is a new navigation even if Android is restoring a killed Activity.
+        if (intent.getBooleanExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, false)) {
+            intent.removeExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE)
+            incomingLink(intent)?.let {
+                intent.action = null
+                openLinkInNewTab(it)
+                return
+            }
+        }
         if (savedInstanceState == null) {
             val activeTab = tabManager.getActive()
             val savedUrl = activeTab?.url.orEmpty()
@@ -1458,8 +1467,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         NotifyMeLiveUpdateProbe.handleOpen(this, intent)
         setIntent(intent)
         if (!browserStarted) return // initializeBrowser consumes the most recent Intent.
-        if (deferBrowserAction()) { pendingLockedLink = incomingLink(intent); return }
-        incomingLink(intent)?.let(::openLinkInNewTab)
+        val link = incomingLink(intent)
+        if (intent.getBooleanExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, false)) {
+            intent.removeExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE)
+            intent.action = null
+        }
+        if (deferBrowserAction()) { pendingLockedLink = link; return }
+        link?.let(::openLinkInNewTab)
     }
 
     override fun unlockVisualWebView(): WebView? = if (::web.isInitialized) web else null

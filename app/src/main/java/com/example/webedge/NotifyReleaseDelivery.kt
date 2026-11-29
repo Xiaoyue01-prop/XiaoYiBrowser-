@@ -1,0 +1,150 @@
+package com.example.webedge
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.graphics.Color
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.webkit.PrefetchException
+import androidx.webkit.Profile
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
+import androidx.webkit.WebViewOutcomeReceiver
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+
+/** Per-watch settings on this device, scoped to the current sign-in. */
+internal data class NotifyReleaseOptions(
+    val liveUpdate: Boolean = false,
+    val instantOpen: Boolean = false,
+) {
+    fun save(context: Context, account: String, watchId: String) {
+        val value = (if (liveUpdate) LIVE_UPDATE else 0) or (if (instantOpen) INSTANT_OPEN else 0)
+        val edit = prefs(context).edit()
+        val key = "$account/$watchId"
+        if (value == 0) edit.remove(key) else edit.putInt(key, value)
+        edit.apply()
+    }
+
+    companion object {
+        private const val LIVE_UPDATE = 1
+        private const val INSTANT_OPEN = 2
+        private fun prefs(context: Context) =
+            context.getSharedPreferences("summit_notify_release_options", Context.MODE_PRIVATE)
+
+        fun get(context: Context, account: String, watchId: String): NotifyReleaseOptions {
+            val value = prefs(context).getInt("$account/$watchId", 0)
+            return NotifyReleaseOptions(value and LIVE_UPDATE != 0, value and INSTANT_OPEN != 0)
+        }
+
+        fun clear(context: Context) { prefs(context).edit().clear().apply() }
+    }
+}
+
+internal object NotifyReleaseDelivery {
+    private const val TAG = "SummitNotifyDelivery"
+    private const val PREFETCH_TIMEOUT_MS = 8_000L
+
+    suspend fun post(
+        context: Context,
+        manager: NotificationManager,
+        account: String,
+        event: JSONObject,
+        allowPrefetch: Boolean,
+        active: () -> Boolean,
+    ): Boolean {
+        if (!active()) return false
+        val id = event.getString("id")
+        val tag = NotifyReleaseActions.tag(id)
+        val subject = AuthManager.subjectFor(context, account) ?: return false
+        // A retry after posting but before acknowledging can reuse the notification already on screen.
+        if (NotifyReleaseInbox.wasHandled(context, subject, id) ||
+            manager.activeNotifications.any { it.tag == tag && it.id == 1 }) return true
+
+        val title = event.optString("title")
+        val number = event.optString("number")
+        val unit = if (event.optString("kind") == "episode") "Tập" else "Chương"
+        val label = "$unit $number"
+        val item = NotifySavedRelease.validUrl(event.optString("url"))?.let { NotifySavedRelease(id, title, label, it) }
+        val options = NotifyReleaseOptions.get(context, account, event.optString("watch_id"))
+        if (allowPrefetch && options.instantOpen && item != null) prefetch(item.url, active)
+
+        return synchronized(NotifyReleaseInbox) {
+            if (!active()) return@synchronized false
+            if (NotifyReleaseInbox.wasHandled(context, subject, id)) return@synchronized true
+            val notification = Notification.Builder(context, NotifyBackground.CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_reader)
+                .setContentTitle(title)
+                .setContentText("$label đã phát hành")
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+            if (item != null) {
+                val open = NotifyReleaseActions.open(context, account, item)
+                val later = NotifyReleaseActions.later(context, account, item)
+                notification.setContentIntent(open)
+                    .setDeleteIntent(NotifyReleaseActions.dismiss(context, account, item))
+                    .addAction(Notification.Action.Builder(null, "Xem sau", later).build())
+                    .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
+                if (options.liveUpdate && manager.canPostPromotedNotifications()) {
+                    notification.setSubText("Notify Me").asNotifyMeLiveUpdate("$number mới")
+                }
+            }
+            manager.notify(tag, 1, notification.build())
+            if (active()) true else {
+                manager.cancel(tag, 1)
+                false
+            }
+        }
+    }
+
+    @OptIn(Profile.ExperimentalUrlPrefetch::class)
+    private suspend fun prefetch(url: String, active: () -> Boolean) {
+        try {
+            withTimeoutOrNull(PREFETCH_TIMEOUT_MS) {
+                withContext(Dispatchers.Main) {
+                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
+                        !WebViewFeature.isFeatureSupported(WebViewFeature.PROFILE_URL_PREFETCH)) return@withContext
+                    val profile = ProfileStore.getInstance().getProfile(Profile.DEFAULT_PROFILE_NAME)
+                        ?: return@withContext
+                    if (!active()) return@withContext
+                    awaitPrefetch(profile, url)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Chapter prefetch unavailable", e)
+        } catch (e: LinkageError) {
+            Log.w(TAG, "WebView prefetch unavailable", e)
+        }
+    }
+
+    @OptIn(Profile.ExperimentalUrlPrefetch::class)
+    @Suppress("DEPRECATION")
+    private suspend fun awaitPrefetch(profile: Profile, url: String) =
+        suspendCancellableCoroutine<Unit> { continuation ->
+            val signal = CancellationSignal()
+            continuation.invokeOnCancellation { signal.cancel() }
+            profile.prefetchUrlAsync(url, signal, null, object : WebViewOutcomeReceiver<Void?, PrefetchException> {
+                override fun onResult(result: Void?) = continuation.resume(Unit)
+                override fun onError(error: PrefetchException) = continuation.resume(Unit)
+            })
+        }
+}
+
+
+internal fun Notification.Builder.asNotifyMeLiveUpdate(shortText: String): Notification.Builder =
+    setColor(Color.rgb(52, 199, 89))
+        .setShortCriticalText(shortText)
+        .setShowWhen(false)
+        .setOngoing(true)
+        .setAutoCancel(false)
+        .addExtras(Bundle().apply { putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) })

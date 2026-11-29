@@ -44,9 +44,14 @@ internal object AuthManager {
     }
 
     // A new local login gets a new handle even when it has the same Google subject.
-    fun account(c: Context): String? {
+    fun account(c: Context): String? = loginHandle(prefs(c).all)
+
+    private fun loginHandle(data: Map<String, *>): String? =
+        data["login"] as? String ?: (data["subject"] as? String)?.let { "legacy/$it" }
+
+    fun subjectFor(c: Context, expected: String): String? {
         val data = prefs(c).all
-        return data["login"] as? String ?: (data["subject"] as? String)?.let { "legacy/$it" }
+        return if (loginHandle(data) == expected) data["subject"] as? String else null
     }
 
     private fun checkAccount(c: Context, expected: String?) {

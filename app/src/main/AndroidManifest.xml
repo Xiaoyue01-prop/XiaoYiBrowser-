@@ -74,6 +74,12 @@
             android:excludeFromRecents="true"
             android:screenOrientation="portrait" />
 
+        <activity
+            android:name=".NotifyReleaseOpenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <!--
             Link từ app khác (Facebook, Telegram...): hiện thành sheet ngay trên app đó, kiểu Chrome Custom Tabs.
             Đây cũng là nơi khai báo http/https để máy nhận Summit là trình duyệt. Không đặt launchMode:
@@ -117,6 +123,10 @@
 
         <receiver
             android:name=".NotifyMeProbeReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".NotifyReleaseActionReceiver"
             android:exported="false" />
 
         <receiver

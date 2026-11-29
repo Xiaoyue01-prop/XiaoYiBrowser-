@@ -28,7 +28,7 @@ import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Multi-account AI integration; background scheduling and real event delivery are not active yet. */
+/** Manage Notify Me subscriptions and delivery settings. */
 internal class NotifyMeSheetController(
     private val activity: Activity,
     private val density: Float,
@@ -37,7 +37,8 @@ internal class NotifyMeSheetController(
     private val accent: Int,
     private val isPrivate: () -> Boolean,
     private val toast: (String) -> Unit,
-    private val webView: () -> WebView
+    private val webView: () -> WebView,
+    private val openInNewTab: (String) -> Unit,
 ) {
     // Use the standard overlay header and top gradient, just like the other browser sheets.
     private val sheet = BrowserBottomSheet(activity, density, isNight, foreground, accent)
@@ -183,9 +184,13 @@ internal class NotifyMeSheetController(
         divider(settings)
         toggle(settings, "Hybrid", "Theo dõi dự phòng khi ngoại tuyến", draft.hybrid) { change(draft.copy(hybrid = it)) }
         divider(settings)
-        toggle(settings, "Live Update", "Ưu tiên hiển thị trên đảo", draft.liveUpdate) { change(draft.copy(liveUpdate = it)) }
+        toggle(settings, "Live Update", "Giữ thông báo cho đến khi bạn chọn", draft.liveUpdate) {
+            change(draft.copy(liveUpdate = it))
+        }
         divider(settings)
-        toggle(settings, "Instant Open", "Tải trước khi có nội dung mới", draft.instantOpen) { change(draft.copy(instantOpen = it)) }
+        toggle(settings, "Instant Open", "Tải trước trang khi có chương hoặc tập mới", draft.instantOpen) {
+            change(draft.copy(instantOpen = it))
+        }
         return settings
     }
 
@@ -409,13 +414,16 @@ internal class NotifyMeSheetController(
                         }
                         add(body, item)
                         add(body, settings(d) { draft = it }, 14)
-                        add(body, label("Lịch nền cố định 1 giờ. Các tùy chọn bên trên vẫn là xem trước.", 12f, true), 8)
+                        add(body, label("Lịch nền cố định 1 giờ. Live Update và Instant Open lưu trên máy này.", 12f, true), 8)
                         val save = button("Đăng ký theo dõi trên server", primary = true) {
                             val ticket = preview?.optJSONObject("ticket") ?: return@button
                             if (!sourceOK()) { toast("Trang đã thay đổi, hãy phân tích lại"); return@button }
                             network {
                                 val saved = AuthManager.request(activity, sheetAccount, "/v1/watches", JSONObject().put("ticket", ticket)).getJSONObject("watch")
                                 if (active()) {
+                                    sheetAccount?.let {
+                                        NotifyReleaseOptions(d.liveUpdate, d.instantOpen).save(activity, it, saved.getString("id"))
+                                    }
                                     registered = listOf(saved) + registered.filter { it.optString("id") != saved.optString("id") }
                                     preview = null
                                     NotifyBackground.schedule(activity)
@@ -460,11 +468,26 @@ internal class NotifyMeSheetController(
                         if (expandedWatch == url) {
                             divider(item)
                             add(item, label("Đã đăng ký trên D1 · lịch nền mỗi giờ", 13f, true))
+                            val watchId = saved.getString("id")
+                            sheetAccount?.let { account ->
+                                var options = NotifyReleaseOptions.get(activity, account, watchId)
+                                toggle(item, "Live Update", "Giữ thông báo cho đến khi bạn chọn", options.liveUpdate) {
+                                    if (!active()) return@toggle
+                                    options = options.copy(liveUpdate = it)
+                                    options.save(activity, account, watchId)
+                                }
+                                toggle(item, "Instant Open", "Tải trước trang khi có chương hoặc tập mới", options.instantOpen) {
+                                    if (!active()) return@toggle
+                                    options = options.copy(instantOpen = it)
+                                    options.save(activity, account, watchId)
+                                }
+                            }
                             add(item, button("Bỏ theo dõi") {
                                 dialog(AlertDialog.Builder(activity).setTitle("Bỏ theo dõi?").setMessage(rowDraft.title)
                                     .setNegativeButton("Hủy", null).setPositiveButton("Xóa") { _, _ ->
                                         network {
-                                            AuthManager.request(activity, sheetAccount, "/v1/watches/delete", JSONObject().put("id", saved.getString("id")))
+                                            AuthManager.request(activity, sheetAccount, "/v1/watches/delete", JSONObject().put("id", watchId))
+                                            sheetAccount?.let { NotifyReleaseOptions().save(activity, it, watchId) }
                                             registered = registered.filter { it.optString("id") != saved.optString("id") }
                                             expandedWatch = null
                                         }
@@ -476,11 +499,33 @@ internal class NotifyMeSheetController(
                     add(body, button("Test Live Update (DEMO)") { toast(NotifyMeLiveUpdateProbe.post(activity)) }, 14)
                 }
                 2 -> {
+                    val saved = sheetAccount?.let { NotifyReleaseInbox.list(activity, it) }.orEmpty()
                     val items = NotifyMePreviewLater.list()
-                    if (items.isEmpty()) add(body, card().apply {
+                    if (saved.isEmpty() && items.isEmpty()) add(body, card().apply {
                         add(this, label("Chưa có nội dung xem sau", 16f, bold = true))
                         add(this, label("Chỉ lưu khi bạn bấm Xem sau trên thông báo.", 13f, true), 6)
                     })
+                    if (sheetAccount != null) saved.forEach { item ->
+                        add(body, card().apply {
+                            add(this, label(item.title, 17f, bold = true))
+                            add(this, label(item.label, 13f, true), 5)
+                            fun remove(): Boolean {
+                                if (!active()) return false
+                                if (NotifyReleaseInbox.remove(activity, sheetAccount, item.id)) return true
+                                toast("Chưa cập nhật được Xem sau")
+                                return false
+                            }
+                            val actions = row()
+                            actions.addView(button("Xem ngay") {
+                                if (remove()) {
+                                    dismiss()
+                                    openInNewTab(item.url)
+                                }
+                            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+                            actions.addView(button("Xóa") { if (remove()) render() }, LinearLayout.LayoutParams(0, -2, 1f))
+                            add(this, actions, 8)
+                        }, 10)
+                    }
                     items.forEach { item ->
                         add(body, card().apply {
                             add(this, label(item.title, 17f, bold = true))
@@ -496,7 +541,7 @@ internal class NotifyMeSheetController(
                 }
             }
             add(body, card().apply {
-                add(this, label("Bản thử cá nhân · AI và D1 thực. WorkManager kiểm tra qua server; Cron cần bật trên Cloudflare. Push và Instant Open chưa bật. Xem sau vẫn là DEMO.", 12f, true))
+                add(this, label("WorkManager kiểm tra qua server.", 12f, true))
             }, 12)
             if (resetScroll) scroll.scrollTo(0, 0)
         }

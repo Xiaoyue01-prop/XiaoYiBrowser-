@@ -1,16 +1,18 @@
 package com.example.webedge
 
 import android.Manifest
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.work.*
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 internal object NotifyBackground {
@@ -21,6 +23,7 @@ internal object NotifyBackground {
     private const val TAG = "SummitNotifyBackground"
     // Keep scheduling/cancellation ordered and off the Activity startup path.
     private val operations by lazy { Executors.newSingleThreadExecutor() }
+    val deliveryLock = Mutex()
 
     private fun guarded(action: String, block: () -> Unit) {
         try { block() }
@@ -100,6 +103,7 @@ internal object NotifyBackground {
             }
         }
         guarded("local state cleanup failed") { NotifyLocalCheck.clear(c) }
+        guarded("release options cleanup failed") { NotifyReleaseOptions.clear(c) }
         // A scheduler failure must never prevent local sign-out or notification cleanup.
         guarded("notification cleanup failed") {
             val nm = c.getSystemService(NotificationManager::class.java)
@@ -131,22 +135,24 @@ class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorke
             catch (e: Exception) { Log.e("SummitNotifyLocal", "local check failed", e) }
             catch (e: LinkageError) { Log.e("SummitNotifyLocal", "local check failed", e) }
             AuthManager.backgroundRequest(c, account, "/v1/check", JSONObject())
-            val events = AuthManager.backgroundRequest(c, account, "/v1/events").getJSONArray("events")
             val nm = c.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(NotifyBackground.CHANNEL, "Notify Me", NotificationManager.IMPORTANCE_DEFAULT))
             if (c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED || !nm.areNotificationsEnabled() || nm.getNotificationChannel(NotifyBackground.CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) { mark("xong, nhưng thiếu quyền thông báo"); return Result.success() }
-            for (i in 0 until events.length()) {
-                val e = events.getJSONObject(i)
-                val id = e.getString("id")
-                if (AuthManager.account(c) != account || isStopped) return Result.success()
-                val tag = "summit-release:$id"
-                val unit = if (e.optString("kind") == "episode") "Tập" else "Chương"
-                val n = Notification.Builder(c, NotifyBackground.CHANNEL).setSmallIcon(R.drawable.ic_stat_reader)
-                    .setContentTitle(e.optString("title")).setContentText("$unit ${e.optString("number")} đã phát hành")
-                    .setAutoCancel(true).setOnlyAlertOnce(true).build()
-                nm.notify(tag, 1, n)
-                if (AuthManager.account(c) != account) { nm.cancel(tag, 1); return Result.success() }
-                AuthManager.backgroundRequest(c, account, "/v1/events/ack", JSONObject().put("id", id))
+            // A periodic check and a manual test can overlap. Read the queue inside the lock.
+            NotifyBackground.deliveryLock.withLock {
+                val events = AuthManager.backgroundRequest(c, account, "/v1/events").getJSONArray("events")
+                // Still deliver all alerts when a large backlog would take too long to prefetch.
+                val prefetchDeadline = SystemClock.elapsedRealtime() + 30_000L
+                for (i in 0 until events.length()) {
+                    val event = events.getJSONObject(i)
+                    val posted = NotifyReleaseDelivery.post(
+                        c, nm, account, event, allowPrefetch = SystemClock.elapsedRealtime() < prefetchDeadline,
+                    ) {
+                        !isStopped && AuthManager.account(c) == account
+                    }
+                    if (!posted) return Result.success()
+                    AuthManager.backgroundRequest(c, account, "/v1/events/ack", JSONObject().put("id", event.getString("id")))
+                }
             }
             mark("xong")
             Result.success()

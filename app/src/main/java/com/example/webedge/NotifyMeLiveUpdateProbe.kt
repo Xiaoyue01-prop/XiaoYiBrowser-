@@ -9,8 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.os.Bundle
 import android.widget.Toast
 
 /** Temporary local-only probe. No real monitoring, network, timer or foreground service. */
@@ -46,19 +44,14 @@ internal object NotifyMeLiveUpdateProbe {
         }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(app, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_reader)
-            .setColor(Color.rgb(52, 199, 89))
             .setContentTitle("Đấu Phá Thương Khung")
             .setContentText("Chương 129 đã phát hành · DEMO")
             .setSubText("Notify Me – thử nghiệm")
-            .setShortCriticalText("129 mới")
-            .setShowWhen(false)
-            .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setAutoCancel(false)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Xem sau", later).build())
             .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
-            .setExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
+            .asNotifyMeLiveUpdate("129 mới")
             .build()
         // Deliberately no setTimeoutAfter, no fake progress, no background loop.
         nm.notify(ID, notification)

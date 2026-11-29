@@ -1,0 +1,166 @@
+package com.example.webedge
+
+import android.app.Activity
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
+import java.net.URI
+import org.json.JSONObject
+
+internal data class NotifySavedRelease(
+    val id: String,
+    val title: String,
+    val label: String,
+    val url: String,
+) {
+    companion object {
+        fun validUrl(raw: String): String? {
+            if (raw.length > 1000) return null
+            val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+            return raw.takeIf {
+                uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null &&
+                    uri.port == -1 && uri.rawQuery == null && uri.rawFragment == null
+            }
+        }
+    }
+}
+
+internal object NotifyReleaseInbox {
+    private const val RETRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000L
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences("summit_notify_saved_releases", Context.MODE_PRIVATE)
+
+    private fun savedPrefix(subject: String) = "saved/$subject/"
+    private fun handledPrefix(subject: String) = "handled/$subject/"
+
+    @Synchronized
+    fun list(context: Context, account: String): List<NotifySavedRelease> {
+        val subject = AuthManager.subjectFor(context, account) ?: return emptyList()
+        val prefix = savedPrefix(subject)
+        return prefs(context).all.mapNotNull { (key, value) ->
+            if (!key.startsWith(prefix) || value !is String) return@mapNotNull null
+            runCatching {
+                val saved = JSONObject(value)
+                val url = NotifySavedRelease.validUrl(saved.getString("url")) ?: return@mapNotNull null
+                val item = NotifySavedRelease(key.removePrefix(prefix), saved.getString("title"), saved.getString("label"), url)
+                saved.getLong("time") to item
+            }.getOrNull()
+        }.sortedByDescending { it.first }.map { it.second }
+    }
+
+    @Synchronized
+    fun remove(context: Context, account: String, id: String): Boolean {
+        val subject = AuthManager.subjectFor(context, account) ?: return false
+        return prefs(context).edit().remove(savedPrefix(subject) + id).commit()
+    }
+
+    // Use the same lock for notification delivery and its actions to prevent a retry racing a tap.
+    @Synchronized
+    fun wasHandled(context: Context, subject: String, id: String): Boolean {
+        val p = prefs(context)
+        return p.contains(savedPrefix(subject) + id) ||
+            p.getLong(handledPrefix(subject) + id, 0) > System.currentTimeMillis() - RETRY_WINDOW_MS
+    }
+
+    internal enum class Outcome { HANDLED, ALREADY_HANDLED, STALE_LOGIN, WRITE_FAILED }
+
+    @Synchronized
+    fun handle(context: Context, account: String, item: NotifySavedRelease, saveForLater: Boolean): Outcome {
+        val subject = AuthManager.subjectFor(context, account) ?: return Outcome.STALE_LOGIN
+        if (wasHandled(context, subject, item.id)) return Outcome.ALREADY_HANDLED
+        val p = prefs(context)
+        val now = System.currentTimeMillis()
+        val prefix = handledPrefix(subject)
+        val edit = p.edit().putLong(prefix + item.id, now)
+        for ((key, value) in p.all) {
+            if (key.startsWith(prefix) && value is Long && value <= now - RETRY_WINDOW_MS) edit.remove(key)
+        }
+        if (saveForLater) {
+            val saved = JSONObject().put("title", item.title).put("label", item.label)
+                .put("url", item.url).put("time", now)
+            edit.putString(savedPrefix(subject) + item.id, saved.toString())
+        }
+        return if (edit.commit()) Outcome.HANDLED else {
+            // SharedPreferences changes its in-memory map even when the disk write fails.
+            p.edit().remove(prefix + item.id).remove(savedPrefix(subject) + item.id).apply()
+            Outcome.WRITE_FAILED
+        }
+    }
+}
+
+internal object NotifyReleaseActions {
+    const val EXTRA_OPEN_RELEASE = "com.example.webedge.extra.OPEN_NOTIFY_RELEASE"
+    private const val OPEN = "com.example.webedge.action.NOTIFY_RELEASE_OPEN"
+    private const val LATER = "com.example.webedge.action.NOTIFY_RELEASE_LATER"
+    private const val DISMISS = "com.example.webedge.action.NOTIFY_RELEASE_DISMISS"
+    private const val FLAG = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+
+    fun tag(id: String) = "summit-release:$id"
+
+    private fun intent(context: Context, target: Class<*>, action: String, account: String, item: NotifySavedRelease) =
+        Intent(context, target).setAction(action)
+            .setData(Uri.Builder().scheme("summit-release").authority("event").appendPath(account).appendPath(item.id).build())
+            .putExtra("title", item.title).putExtra("label", item.label).putExtra("url", item.url)
+
+    fun open(context: Context, account: String, item: NotifySavedRelease): PendingIntent =
+        PendingIntent.getActivity(context, 0, intent(context, NotifyReleaseOpenActivity::class.java, OPEN, account, item), FLAG)
+
+    fun later(context: Context, account: String, item: NotifySavedRelease): PendingIntent =
+        PendingIntent.getBroadcast(context, 0, intent(context, NotifyReleaseActionReceiver::class.java, LATER, account, item), FLAG)
+
+    fun dismiss(context: Context, account: String, item: NotifySavedRelease): PendingIntent =
+        PendingIntent.getBroadcast(context, 0, intent(context, NotifyReleaseActionReceiver::class.java, DISMISS, account, item), FLAG)
+
+    fun run(context: Context, intent: Intent, open: Boolean): String? {
+        val action = intent.action
+        if (open && action != OPEN) return null
+        if (!open && action != LATER && action != DISMISS) return null
+        val data = intent.data ?: return null
+        if (data.scheme != "summit-release" || data.host != "event" || data.pathSegments.size != 2) return null
+        val (account, id) = data.pathSegments
+        val url = NotifySavedRelease.validUrl(intent.getStringExtra("url").orEmpty()) ?: return null
+        val item = NotifySavedRelease(id, intent.getStringExtra("title").orEmpty(), intent.getStringExtra("label").orEmpty(), url)
+        when (NotifyReleaseInbox.handle(context, account, item, saveForLater = action == LATER)) {
+            NotifyReleaseInbox.Outcome.STALE_LOGIN -> return null
+            NotifyReleaseInbox.Outcome.WRITE_FAILED -> {
+                if (action == LATER) {
+                    Toast.makeText(context, "Chưa lưu được. Bấm Xem sau để thử lại.", Toast.LENGTH_SHORT).show()
+                    return null
+                }
+            }
+            NotifyReleaseInbox.Outcome.ALREADY_HANDLED -> return null
+            NotifyReleaseInbox.Outcome.HANDLED -> Unit
+        }
+        context.getSystemService(NotificationManager::class.java).cancel(tag(item.id), 1)
+        if (action == LATER) Toast.makeText(context, "Đã lưu vào Xem sau", Toast.LENGTH_SHORT).show()
+        return if (open && AuthManager.account(context) == account) url else null
+    }
+}
+
+/** The explicit app-owned activity forwards a tap to the browser's normal lock-aware entry point. */
+class NotifyReleaseOpenActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        try {
+            NotifyReleaseActions.run(this, intent, open = true)?.let { url ->
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url), this, MainActivity::class.java)
+                    .putExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            }
+        } finally {
+            finish()
+        }
+    }
+}
+
+class NotifyReleaseActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        NotifyReleaseActions.run(context, intent, open = false)
+    }
+}
