@@ -184,9 +184,7 @@ internal class NotifyMeSheetController(
         divider(settings)
         toggle(settings, "Hybrid", "Theo dõi dự phòng khi ngoại tuyến", draft.hybrid) { change(draft.copy(hybrid = it)) }
         divider(settings)
-        toggle(settings, "Live Update", "Giữ thông báo cho đến khi bạn chọn", draft.liveUpdate) {
-            change(draft.copy(liveUpdate = it))
-        }
+        add(settings, label("Live Update luôn được yêu cầu khi có chương/tập mới nếu hệ thống hỗ trợ.", 13f, true), 6)
         divider(settings)
         toggle(settings, "Instant Open", "Tải trước trang khi có chương hoặc tập mới", draft.instantOpen) {
             change(draft.copy(instantOpen = it))
@@ -414,7 +412,7 @@ internal class NotifyMeSheetController(
                         }
                         add(body, item)
                         add(body, settings(d) { draft = it }, 14)
-                        add(body, label("Lịch nền cố định 1 giờ. Live Update và Instant Open lưu trên máy này.", 12f, true), 8)
+                        add(body, label("Lịch nền cố định 1 giờ. Instant Open lưu trên máy này.", 12f, true), 8)
                         val save = button("Đăng ký theo dõi trên server", primary = true) {
                             val ticket = preview?.optJSONObject("ticket") ?: return@button
                             if (!sourceOK()) { toast("Trang đã thay đổi, hãy phân tích lại"); return@button }
@@ -422,7 +420,7 @@ internal class NotifyMeSheetController(
                                 val saved = AuthManager.request(activity, sheetAccount, "/v1/watches", JSONObject().put("ticket", ticket)).getJSONObject("watch")
                                 if (active()) {
                                     sheetAccount?.let {
-                                        NotifyReleaseOptions(d.liveUpdate, d.instantOpen).save(activity, it, saved.getString("id"))
+                                        NotifyReleaseOptions(instantOpen = d.instantOpen).save(activity, it, saved.getString("id"))
                                     }
                                     registered = listOf(saved) + registered.filter { it.optString("id") != saved.optString("id") }
                                     preview = null
@@ -471,11 +469,7 @@ internal class NotifyMeSheetController(
                             val watchId = saved.getString("id")
                             sheetAccount?.let { account ->
                                 var options = NotifyReleaseOptions.get(activity, account, watchId)
-                                toggle(item, "Live Update", "Giữ thông báo cho đến khi bạn chọn", options.liveUpdate) {
-                                    if (!active()) return@toggle
-                                    options = options.copy(liveUpdate = it)
-                                    options.save(activity, account, watchId)
-                                }
+                                add(item, label("Live Update tự động khi có chương/tập mới.", 13f, true), 6)
                                 toggle(item, "Instant Open", "Tải trước trang khi có chương hoặc tập mới", options.instantOpen) {
                                     if (!active()) return@toggle
                                     options = options.copy(instantOpen = it)

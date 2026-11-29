@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Color
@@ -23,11 +24,10 @@ import org.json.JSONObject
 
 /** Per-watch settings on this device, scoped to the current sign-in. */
 internal data class NotifyReleaseOptions(
-    val liveUpdate: Boolean = false,
     val instantOpen: Boolean = false,
 ) {
     fun save(context: Context, account: String, watchId: String) {
-        val value = (if (liveUpdate) LIVE_UPDATE else 0) or (if (instantOpen) INSTANT_OPEN else 0)
+        val value = if (instantOpen) INSTANT_OPEN else 0
         val edit = prefs(context).edit()
         val key = "$account/$watchId"
         if (value == 0) edit.remove(key) else edit.putInt(key, value)
@@ -35,14 +35,14 @@ internal data class NotifyReleaseOptions(
     }
 
     companion object {
-        private const val LIVE_UPDATE = 1
+        // Legacy bit 1 (Live Update) is intentionally ignored for all existing watches.
         private const val INSTANT_OPEN = 2
         private fun prefs(context: Context) =
             context.getSharedPreferences("summit_notify_release_options", Context.MODE_PRIVATE)
 
         fun get(context: Context, account: String, watchId: String): NotifyReleaseOptions {
             val value = prefs(context).getInt("$account/$watchId", 0)
-            return NotifyReleaseOptions(value and LIVE_UPDATE != 0, value and INSTANT_OPEN != 0)
+            return NotifyReleaseOptions(instantOpen = value and INSTANT_OPEN != 0)
         }
 
         fun clear(context: Context) { prefs(context).edit().clear().apply() }
@@ -80,12 +80,7 @@ internal object NotifyReleaseDelivery {
         return synchronized(NotifyReleaseInbox) {
             if (!active()) return@synchronized false
             if (NotifyReleaseInbox.wasHandled(context, subject, id)) return@synchronized true
-            val notification = Notification.Builder(context, NotifyBackground.CHANNEL)
-                .setSmallIcon(R.drawable.ic_stat_reader)
-                .setContentTitle(title)
-                .setContentText("$label đã phát hành")
-                .setOnlyAlertOnce(true)
-                .setAutoCancel(true)
+            val notification = NotifyMeNotifications.builder(context, title, "$label đã phát hành")
             if (item != null) {
                 val open = NotifyReleaseActions.open(context, account, item)
                 val later = NotifyReleaseActions.later(context, account, item)
@@ -93,11 +88,16 @@ internal object NotifyReleaseDelivery {
                     .setDeleteIntent(NotifyReleaseActions.dismiss(context, account, item))
                     .addAction(Notification.Action.Builder(null, "Xem sau", later).build())
                     .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
-                if (options.liveUpdate && manager.canPostPromotedNotifications()) {
-                    notification.setSubText("Notify Me").asNotifyMeLiveUpdate("$number mới")
-                }
             }
-            manager.notify(tag, 1, notification.build())
+            // Live Update is the default for every actionable release, not a per-watch option.
+            // Keep the ordinary alert when the platform disallows promotion or the URL is unsafe.
+            val requestLive = NotifyMeNotifications.requestLiveUpdate(
+                notification, manager, "$number mới", actionable = item != null
+            )
+            val built = notification.build()
+            manager.notify(tag, 1, built)
+            Log.i(TAG, "Release notification: requested=$requestLive, " +
+                "eligible=${built.hasPromotableCharacteristics()}, validLink=${item != null}")
             if (active()) true else {
                 manager.cancel(tag, 1)
                 false
@@ -148,3 +148,29 @@ internal fun Notification.Builder.asNotifyMeLiveUpdate(shortText: String): Notif
         .setOngoing(true)
         .setAutoCancel(false)
         .addExtras(Bundle().apply { putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) })
+
+/** Shared by the real release path and the local DEMO; preserve the existing release channel. */
+internal object NotifyMeNotifications {
+    fun ensureChannel(manager: NotificationManager) {
+        manager.createNotificationChannel(NotificationChannel(
+            NotifyBackground.CHANNEL, "Notify Me", NotificationManager.IMPORTANCE_DEFAULT
+        ))
+    }
+
+    fun requestLiveUpdate(
+        notification: Notification.Builder, manager: NotificationManager, shortText: String, actionable: Boolean = true,
+    ): Boolean {
+        if (!actionable || !manager.canPostPromotedNotifications()) return false
+        notification.asNotifyMeLiveUpdate(shortText)
+        return true
+    }
+
+    fun builder(context: Context, title: String, message: String): Notification.Builder =
+        Notification.Builder(context, NotifyBackground.CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_reader)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setSubText("Notify Me")
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+}

@@ -1,7 +1,6 @@
 package com.example.webedge
 
 import android.Manifest
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -136,7 +135,7 @@ class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorke
             catch (e: LinkageError) { Log.e("SummitNotifyLocal", "local check failed", e) }
             AuthManager.backgroundRequest(c, account, "/v1/check", JSONObject())
             val nm = c.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(NotifyBackground.CHANNEL, "Notify Me", NotificationManager.IMPORTANCE_DEFAULT))
+            NotifyMeNotifications.ensureChannel(nm)
             if (c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED || !nm.areNotificationsEnabled() || nm.getNotificationChannel(NotifyBackground.CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) { mark("xong, nhưng thiếu quyền thông báo"); return Result.success() }
             // A periodic check and a manual test can overlap. Read the queue inside the lock.
             NotifyBackground.deliveryLock.withLock {

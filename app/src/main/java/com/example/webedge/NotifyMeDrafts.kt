@@ -10,7 +10,6 @@ internal data class NotifyMeDraft(
     val request: String = "Thông báo khi có nội dung mới",
     val intervalMinutes: Int = 60,
     val hybrid: Boolean = true,
-    val liveUpdate: Boolean = false,
     val instantOpen: Boolean = false
 ) {
     companion object {

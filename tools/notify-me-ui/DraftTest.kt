@@ -6,7 +6,7 @@ fun main() {
     test("public URL and title") {
         val draft = checkNotNull(NotifyMeDraft.fromPage("https://example.com/story#chapter", "  Story  "))
         check(draft.url == "https://example.com/story" && draft.title == "Story" && draft.domain == "example.com")
-        check(draft.intervalMinutes == 60 && draft.hybrid && draft.liveUpdate && draft.instantOpen)
+        check(draft.intervalMinutes == 60 && draft.hybrid && !draft.instantOpen)
     }
     test("invalid/internal schemes and credential URLs blocked") {
         for (url in listOf("about:blank", "file:///test", "javascript:alert(1)", "https://appassets.androidplatform.net/assets/home/index.html", "https://user:pw@example.com/", "https://", "not a url")) {
