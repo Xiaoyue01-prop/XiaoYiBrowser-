@@ -68,8 +68,15 @@ class ContextMenuController(
     private val onShare: (String) -> Unit,
     private val onDownloadImage: (String) -> Unit,
     private val onOpenLinkInBackground: (String) -> Unit,
-    private val onFind: () -> Unit
+    private val onFind: () -> Unit,
+    private val isCurrentWebView: (WebView) -> Boolean,
+    private val isPrivateWebView: (WebView) -> Boolean
 ) {
+    private val visual = VisualIntelligenceController(
+        activity,
+        isCurrent = { target -> isCurrentWebView(target.web) && target.web.url == target.page },
+        isPrivate = { target -> isPrivateWebView(target.web) }
+    )
     private var layer: FrameLayout? = null
     private var card: FrameLayout? = null
     private var touchX = 0f
@@ -189,7 +196,8 @@ class ContextMenuController(
                 }
                 WebView.HitTestResult.IMAGE_TYPE -> {
                     val imageUrl = extra ?: return@setOnLongClickListener false
-                    imageActions(imageUrl)
+                    showImage(targetWebView, imageUrl)
+                    return@setOnLongClickListener true
                 }
                 WebView.HitTestResult.PHONE_TYPE,
                 WebView.HitTestResult.EMAIL_TYPE,
@@ -206,7 +214,7 @@ class ContextMenuController(
                     val imageUrl = target.imageUrl.takeIf { target.isDirectImage && isWebUrl(it) }
                     val linkUrl = target.linkUrl.takeIf { isWebUrl(it) }
                     when {
-                        imageUrl != null -> imageActions(imageUrl)
+                        imageUrl != null -> { showImage(targetWebView, imageUrl); return@setOnLongClickListener true }
                         linkUrl != null -> linkActions(linkUrl)
                         target.isAnchor -> {
                             // Với anchor dùng javascript: hoặc không có href chuẩn,
@@ -247,7 +255,7 @@ class ContextMenuController(
         val image = imageUrl.takeIf { isWebUrl(it) }
         val link = linkUrl.takeIf { isWebUrl(it) }
         return when {
-            image != null -> { show(imageActions(image)); true }
+            image != null -> { showImage(webView, image); true }
             link != null -> { show(linkActions(link)); true }
             else -> false
         }
@@ -287,15 +295,30 @@ class ContextMenuController(
         Action("Mở bằng ứng dụng khác", Icons.OPEN_IN_NEW) { openExternally(url) }
     )
 
-    private fun imageActions(url: String) = listOf(
-        Action("Mở hình ảnh", Icons.TABS) { onOpenLink(url) },
-        Action("Lưu hình ảnh", Icons.DOWNLOAD) { onDownloadImage(url) },
-        Action("Sao chép địa chỉ hình ảnh", Icons.COPY) { onCopy(url) },
-        Action("Chia sẻ", Icons.SHARE) { onShare(url) },
-        Action("Tìm hình ảnh bằng Google Lens", Icons.SEARCH) {
-            onOpenLink("https://lens.google.com/uploadbyurl?url=" + java.net.URLEncoder.encode(url, "UTF-8"))
+    private fun showImage(web: WebView, url: String) {
+        val scale = cssCoordinateScale(web)
+        val target = VisualImageCapture.Target(web, url, web.url, touchWebX / scale, touchWebY / scale)
+        val privateTab = isPrivateWebView(web)
+        val actions = mutableListOf(
+            Action("Mở hình ảnh", Icons.TABS) { onOpenLink(url) },
+            Action("Lưu hình ảnh", Icons.DOWNLOAD) { onDownloadImage(url) },
+            Action("Sao chép địa chỉ hình ảnh", Icons.COPY) { onCopy(url) },
+            Action("Chia sẻ", Icons.SHARE) { onShare(url) },
+            Action("Nhận diện văn bản", Icons.SCAN_TEXT) { visual.open(target, false) },
+            Action("Dịch hình ảnh", Icons.TRANSLATE) { visual.open(target, true) }
+        )
+        if (!privateTab) actions += Action("Tìm hình ảnh bằng Google Lens", Icons.SEARCH) {
+            visual.confirmLens(target) {
+                onOpenLink("https://lens.google.com/uploadbyurl?url=" + java.net.URLEncoder.encode(url, "UTF-8"))
+            }
         }
-    )
+        var qrValues = emptyList<String>()
+        actions += Action("Quét mã QR", Icons.QR) { visual.showQr(target, qrValues) }
+        show(actions, imageTarget = target, onQr = { qrValues = it })
+    }
+
+    fun closeVisual() { visual.close() }
+    fun destroyVisual() { visual.destroy() }
 
     private fun openExternally(url: String) {
         runCatching {
@@ -345,7 +368,7 @@ class ContextMenuController(
                     imageUrl.isNotBlank() && isWebUrl(imageUrl)
 
                 if (isImage) {
-                    show(imageActions(imageUrl))
+                    showImage(webView, imageUrl)
                 } else {
                     val linkUrl = info?.optString("linkUrl")
                         ?.takeIf { isWebUrl(it) } ?: fallbackLinkUrl
@@ -429,7 +452,11 @@ class ContextMenuController(
         )
     }
 
-    private fun show(actions: List<Action>, placeAbove: Boolean = false) {
+    private fun show(
+        actions: List<Action>, placeAbove: Boolean = false,
+        imageTarget: VisualImageCapture.Target? = null,
+        onQr: (List<String>) -> Unit = {}
+    ) {
         lastShownAt = android.os.SystemClock.uptimeMillis()
         dismiss(false)
         val layerView = FrameLayout(activity).apply {
@@ -452,8 +479,11 @@ class ContextMenuController(
 
         val list = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setPadding(dp(6), dp(6), dp(6), if (imageTarget != null) 0 else dp(6))
         }
+        val rows = ArrayList<View>()
+        var qrRow: View? = null
+        var qrDivider: View? = null
         actions.forEachIndexed { index, action ->
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -481,17 +511,32 @@ class ContextMenuController(
             }
             row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             AnimationSystem.press(row, Constants.PRESS_SCALE_ROW)
+            rows += row
+            if (imageTarget != null && index == actions.lastIndex) {
+                row.visibility = View.GONE
+                qrRow = row
+            }
             list.addView(row, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
             if (index != actions.lastIndex) {
                 val divider = View(activity).apply { setBackgroundColor(GlassSystem.pageDividerColor()) }
                 val lp = LinearLayout.LayoutParams(-1, dp(1))
                 lp.setMargins(dp(12), dp(1), dp(12), dp(1))
+                if (imageTarget != null && index == actions.lastIndex - 1) {
+                    divider.visibility = View.GONE
+                    qrDivider = divider
+                }
                 list.addView(divider, lp)
             }
         }
         val scroll = ScrollView(activity).apply {
             isFillViewport = true
-            clipToPadding = false
+            clipToPadding = imageTarget != null
+            if (imageTarget != null) {
+                // Keep the bottom inset outside the scrolling rows; no seventh-row sliver.
+                setPadding(0, 0, 0, dp(6))
+                isVerticalScrollBarEnabled = false
+                isNestedScrollingEnabled = false
+            }
             addView(list, ViewGroup.LayoutParams(-1, -2))
         }
         panel.addView(scroll, FrameLayout.LayoutParams(-1, -1))
@@ -513,7 +558,13 @@ class ContextMenuController(
         root.addView(layerView, FrameLayout.LayoutParams(-1, -1))
         panel.post {
             if (card !== panel) return@post
-            val height = minOf(panel.height, maxHeight)
+            // Cap the image menu at six actual rows, including wrapped labels / larger font sizes.
+            // Keep the existing screen-height limit on compact displays.
+            val visibleRows = rows.filter { it.visibility == View.VISIBLE }
+            val sixRowsHeight = if (imageTarget != null) VisualMenuLimits.viewportHeight(
+                visibleRows.map { it.measuredHeight }, list.paddingTop + scroll.paddingBottom, dp(1) * 3
+            ) else Int.MAX_VALUE
+            val height = minOf(panel.height, maxHeight, sixRowsHeight, (root.height - dp(24)).coerceAtLeast(1))
             val rawLeft = if (placeAbove) touchX - width / 2f else (touchX - dp(24))
             val x = rawLeft.toInt().coerceIn(dp(12), (root.width - width - dp(12)).coerceAtLeast(dp(12)))
             val gap = dp(10)
@@ -556,6 +607,13 @@ class ContextMenuController(
         }
         layer = layerView
         card = panel
+        if (imageTarget != null) visual.probeQr(imageTarget) { values ->
+            if (card === panel && layer === layerView) {
+                onQr(values)
+                qrRow?.visibility = View.VISIBLE
+                qrDivider?.visibility = View.VISIBLE
+            }
+        }
     }
 
     private fun postAction(action: () -> Unit) {
@@ -563,6 +621,7 @@ class ContextMenuController(
     }
 
     fun dismiss(animate: Boolean = true) {
+        visual.cancelProbe()
         hitResolutionToken++
         releaseUnderlay(animate)
         val old = card ?: run { layer?.let(root::removeView); layer = null; return }

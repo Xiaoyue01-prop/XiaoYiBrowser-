@@ -298,6 +298,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             pageBackgrounds.remove(view)
             contextMenuController?.invalidateBridgeGesture(view)
             if (this@MainActivity::web.isInitialized && view === web) {
+                contextMenuController?.closeVisual()
+                contextMenuController?.dismiss(false)
                 fullscreenTouchAt = 0L
                 webPermissions.cancelAll()
             }
@@ -975,7 +977,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onShare = pageActions::share,
             onDownloadImage = pageActions::downloadImage,
             onOpenLinkInBackground = ::openLinkInBackgroundTab,
-            onFind = ::openFind
+            onFind = ::openFind,
+            isCurrentWebView = { candidate -> ::web.isInitialized && candidate === web &&
+                !isActivityDestroyed && !isLockUiActive() },
+            isPrivateWebView = { candidate -> tabManager.getForWebView(candidate)?.isPrivate != false }
         )
         if (::web.isInitialized) contextMenuController?.attach(web)
         glassDialog = GlassDialogController(
@@ -1300,6 +1305,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     private fun activateTab(tab: TabManager.Tab) {
+        contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)
         if (::pageTransition.isInitialized) pageTransition.cancelNow()
         val previous = if (::web.isInitialized) web else null
@@ -1705,6 +1711,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onPause() {
+        contextMenuController?.closeVisual()
+        contextMenuController?.dismiss(false)
         fullscreenTouchAt = 0L
         if (::web.isInitialized) contextMenuController?.invalidateBridgeGesture(web)
         if (::pipController.isInitialized) pipController.trace("onPause")
@@ -1899,6 +1907,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         GlassSystem.setPageBackground(null, window.decorView, animate = false, resetPillSample = true)
         if (::menu.isInitialized) menu.destroy()
         contextMenuController?.dismiss(false)
+        contextMenuController?.destroyVisual()
         if (::tabSwitcherController.isInitialized) tabSwitcherController.destroy()
         if (::pageTransition.isInitialized) pageTransition.cancelNow()
         if (::tabSwipe.isInitialized) tabSwipe.cancelNow()
