@@ -436,7 +436,8 @@ internal class NotifyMeSheetController(
                         val url = saved.optString("url")
                         val rowDraft = NotifyMeDraft.fromPage(url, saved.optString("title")) ?: return@forEach
                         val unit = if (saved.optString("kind") == "episode") "Tập" else "Chương"
-                        val item = pageCard(rowDraft, "$unit ${saved.optString("latest")} · ${saved.optString("status")}") {
+                        val local = NotifyLocalCheck.summary(activity, saved.optString("id"))
+                        val item = pageCard(rowDraft, "$unit ${saved.optString("latest")} · ${saved.optString("status")}" + (local?.let { " · $it" } ?: "")) {
                             expandedWatch = if (expandedWatch == url) null else url
                             render()
                         }

@@ -50,6 +50,7 @@ internal object NotifyBackground {
                 }
             }
         }
+        guarded("local state cleanup failed") { NotifyLocalCheck.clear(c) }
         // A scheduler failure must never prevent local sign-out or notification cleanup.
         guarded("notification cleanup failed") {
             val nm = c.getSystemService(NotificationManager::class.java)
@@ -64,6 +65,12 @@ class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorke
         val c = applicationContext
         val account = AuthManager.account(c) ?: return Result.success()
         return try {
+            // Sources that refuse the cloud Worker (403 / challenge) are read by a WebView on this device first.
+            try { NotifyLocalCheck.run(c, account) { !isStopped && AuthManager.account(c) == account } }
+            catch (e: CancellationException) { throw e }
+            catch (e: SummitCloud.Failure) { throw e }
+            catch (e: Exception) { Log.e("SummitNotifyLocal", "local check failed", e) }
+            catch (e: LinkageError) { Log.e("SummitNotifyLocal", "local check failed", e) }
             AuthManager.backgroundRequest(c, account, "/v1/check", JSONObject())
             val events = AuthManager.backgroundRequest(c, account, "/v1/events").getJSONArray("events")
             val nm = c.getSystemService(NotificationManager::class.java)

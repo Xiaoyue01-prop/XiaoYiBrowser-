@@ -138,7 +138,7 @@ internal object AuthManager {
     }
 
     suspend fun backgroundRequest(c: Context, expected: String, path: String, body: JSONObject? = null): JSONObject {
-        require(path in setOf("/v1/check", "/v1/events", "/v1/events/ack"))
+        require(path in setOf("/v1/check", "/v1/events", "/v1/events/ack", "/v1/watches", "/v1/observe"))
         val token = access(c, expected, interactive = false)
         checkAccount(c, expected)
         val result = try { SummitCloud.request(path, token, body) } catch (e: SummitCloud.Failure) {
