@@ -58,6 +58,10 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("release
     variant.sources.assets?.addGeneratedSourceDirectory(generate, GenerateReleaseEdgeScript::assetsDir)
 }
 
+// Trial release APK targets modern ARM phones. Override for other devices without changing CI paths.
+val summitReleaseAbi = providers.gradleProperty("summitReleaseAbi").orElse("arm64-v8a").get()
+require(summitReleaseAbi in setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86", "universal"))
+
 android {
     namespace = "com.example.webedge"
     compileSdk = 37
@@ -89,6 +93,9 @@ android {
 
     buildTypes {
         release {
+            if (summitReleaseAbi != "universal") {
+                ndk { abiFilters.add(summitReleaseAbi) }
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -113,13 +120,14 @@ kotlin {
 }
 
 dependencies {
-    // Bundled models: no Play Services model download required for OCR / QR / language ID.
-    implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
-    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
-    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
-    implementation("com.google.mlkit:barcode-scanning:17.3.0")
-    implementation("com.google.mlkit:language-id:17.0.6")
+    // On-demand models managed by Play Services. No install-time model metadata.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.2")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.2")
+    implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1")
+    implementation("com.google.android.gms:play-services-mlkit-language-id:17.0.0")
+    // Translation has no equivalent unbundled engine; language packs are already dynamic.
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     testImplementation("junit:junit:4.13.2")

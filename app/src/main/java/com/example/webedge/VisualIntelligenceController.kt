@@ -20,6 +20,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.OptionalModuleApi
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
@@ -46,6 +51,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 
 /** Local, user-initiated visual actions. No cloud OCR, AI points, or persistent content cache. */
 internal class VisualIntelligenceController(
@@ -62,6 +69,45 @@ internal class VisualIntelligenceController(
     private fun alive() = !activity.isFinishing && !activity.isDestroyed
     private fun valid(target: VisualImageCapture.Target) = alive() && isCurrent(target)
 
+    private fun hasPlayServices() = GoogleApiAvailability.getInstance()
+        .isGooglePlayServicesAvailable(activity) == ConnectionResult.SUCCESS
+
+    private suspend fun moduleReady(api: OptionalModuleApi): Boolean =
+        ModuleInstall.getClient(activity).areModulesAvailable(api).awaitVisual().areModulesAvailable()
+
+    // An accepted install request is not proof of completion. Check availability before process().
+    // Do not request an install from passive probes or private tabs.
+    private suspend fun ensureModule(api: OptionalModuleApi, label: String, privateTab: Boolean,
+                                     status: TextView, active: () -> Boolean): Boolean {
+        if (!active()) return false
+        if (!hasPlayServices()) {
+            status.text = "Cần Google Play Services tương thích để dùng $label."
+            return false
+        }
+        return try {
+            val ready = withTimeoutOrNull(60_000L) {
+                if (moduleReady(api)) return@withTimeoutOrNull true
+                if (!active() || privateTab) return@withTimeoutOrNull false
+                status.text = "Đang tải $label lần đầu qua Google Play Services…"
+                val client = ModuleInstall.getClient(activity)
+                client.installModules(ModuleInstallRequest.newBuilder().addApi(api).build()).awaitVisual()
+                while (active()) {
+                    if (moduleReady(api)) return@withTimeoutOrNull true
+                    delay(1000L)
+                }
+                false
+            } == true
+            if (!ready && active()) status.text = if (privateTab)
+                "Thiếu $label. Hãy tải ở tab thường trước."
+            else "Bộ $label chưa sẵn sàng. Kiểm tra mạng rồi thử lại."
+            ready && active()
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            if (active()) status.text = "Không thể chuẩn bị $label. Kiểm tra Google Play Services và mạng."
+            false
+        }
+    }
+
     fun cancelProbe() { probeJob?.cancel(); probeJob = null }
     fun close() {
         cancelProbe(); viewerJob?.cancel(); viewerJob = null
@@ -76,10 +122,14 @@ internal class VisualIntelligenceController(
             try {
                 // Do not compete with the initial menu morph; cancel when the menu closes.
                 delay(200L)
-                val image = VisualImageCapture.read(target) { valid(target) } ?: return@launch
+                if (!valid(target) || !hasPlayServices()) return@launch
                 val scanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
-                val codes = try { scanner.process(InputImage.fromBitmap(image.bitmap, 0)).awaitVisual() }
-                finally { scanner.close() }
+                val codes = try {
+                    if (withTimeoutOrNull(2000L) { moduleReady(scanner) } != true) return@launch
+                    val image = VisualImageCapture.read(target) { valid(target) } ?: return@launch
+                    if (!valid(target)) return@launch
+                    scanner.process(InputImage.fromBitmap(image.bitmap, 0)).awaitVisual()
+                } finally { scanner.close() }
                 val values = codes.mapNotNull { it.rawValue?.take(4096)?.takeIf(String::isNotBlank) }.distinct().take(8)
                 if (valid(target) && values.isNotEmpty()) result(values)
             } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Optional row stays hidden. */ }
@@ -122,6 +172,8 @@ internal class VisualIntelligenceController(
         }
         val action = Button(activity).apply { text = "Nhận diện lại"; isEnabled = false }
         val translateButton = Button(activity).apply { text = "Dịch sang tiếng Việt"; isEnabled = false }
+        val qrButton = Button(activity).apply { text = "Quét QR"; isEnabled = false }
+        val modelsButton = Button(activity).apply { text = "Quản lý model dịch"; visibility = if (privateTab) View.GONE else View.VISIBLE }
         val preview = ImagePreview(activity)
         val captureNotice = TextView(activity).apply {
             textSize = 12f; text = "Ảnh khác nguồn: chỉ xử lý vùng ảnh đang hiển thị."; visibility = View.GONE
@@ -132,7 +184,7 @@ internal class VisualIntelligenceController(
         root.addView(status); root.addView(script); root.addView(action)
         root.addView(preview, LinearLayout.LayoutParams(-1, dp(260)))
         root.addView(captureNotice)
-        root.addView(translateButton); root.addView(selectable)
+        root.addView(translateButton); root.addView(qrButton); root.addView(modelsButton); root.addView(selectable)
         val scroll = ScrollView(activity).apply { addView(root) }
         val d = AlertDialog.Builder(activity).setTitle(if (translate) "Dịch hình ảnh" else "Nhận diện văn bản")
             .setView(scroll).setNegativeButton("Đóng", null).create()
@@ -151,12 +203,16 @@ internal class VisualIntelligenceController(
             script.isEnabled = !value
             action.isEnabled = !value && captured != null
             translateButton.isEnabled = !value && blocks.isNotEmpty()
+            qrButton.isEnabled = !value && captured != null
+            modelsButton.isEnabled = !value
         }
         suspend fun translateBlocks(allowDownload: Boolean) {
             if (!active() || blocks.isEmpty()) return
             val identifier = LanguageIdentification.getClient()
-            val tag = try { identifier.identifyLanguage(blocks.joinToString("\n") { it.text }.take(4000)).awaitVisual() }
-            finally { identifier.close() }
+            val tag = try {
+                if (!ensureModule(identifier, "nhận diện ngôn ngữ", privateTab, status, ::active)) return
+                identifier.identifyLanguage(blocks.joinToString("\n") { it.text }.take(4000)).awaitVisual()
+            } finally { identifier.close() }
             val source = TranslateLanguage.fromLanguageTag(tag)
             if (source == null || tag == "und") { status.text = "Chưa xác định được ngôn ngữ. Chọn bộ chữ rồi thử lại."; return }
             if (source == TranslateLanguage.VIETNAMESE) { status.text = "Văn bản đã là tiếng Việt."; return }
@@ -210,6 +266,7 @@ internal class VisualIntelligenceController(
         }
         suspend fun recognize(autoTranslate: Boolean) {
             val image = captured ?: return
+            if (!hasPlayServices()) { status.text = "Thiết bị cần Google Play Services tương thích để nhận diện chữ."; return }
             status.text = "Đang nhận diện văn bản…"
             val recognizer = when (script.selectedItemPosition) {
                 1 -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
@@ -217,8 +274,11 @@ internal class VisualIntelligenceController(
                 3 -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
                 else -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             }
-            val result = try { recognizer.process(InputImage.fromBitmap(image.bitmap, 0)).awaitVisual() }
-            finally { recognizer.close() }
+            val result = try {
+                if (!ensureModule(recognizer, "OCR ${script.selectedItem}", privateTab, status, ::active)) return
+                status.text = "Đang nhận diện văn bản…"
+                recognizer.process(InputImage.fromBitmap(image.bitmap, 0)).awaitVisual()
+            } finally { recognizer.close() }
             if (!active()) return
             blocks = result.textBlocks.mapNotNull { block -> block.boundingBox?.let { VisualBlock(Rect(it), block.text.take(2000)) } }
                 .filter { it.text.isNotBlank() }.take(60)
@@ -228,7 +288,59 @@ internal class VisualIntelligenceController(
             if (image.visibleOnly) status.append(" · Chỉ phần ảnh đang thấy")
             if (autoTranslate && blocks.isNotEmpty()) translateBlocks(false)
         }
-        action.setOnClickListener { launchWork { recognize(false) } }
+        qrButton.setOnClickListener {
+            launchWork {
+                val image = captured ?: return@launchWork
+                if (!hasPlayServices()) { status.text = "Cần Google Play Services để quét QR."; return@launchWork }
+                val scanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
+                val values = try {
+                    if (!ensureModule(scanner, "quét QR", privateTab, status, ::active)) return@launchWork
+                    scanner.process(InputImage.fromBitmap(image.bitmap, 0)).awaitVisual()
+                        .mapNotNull { it.rawValue?.take(4096)?.takeIf(String::isNotBlank) }.distinct().take(8)
+                } finally { scanner.close() }
+                if (active()) {
+                    status.text = if (values.isEmpty()) "Không tìm thấy mã QR." else "Đã nhận diện mã QR."
+                    if (values.isNotEmpty()) {
+                        val textView = TextView(activity).apply {
+                            text = values.joinToString("\n\n"); setTextIsSelectable(true); autoLinkMask = 0
+                            setPadding(dp(20), dp(12), dp(20), dp(12))
+                        }
+                        confirm = AlertDialog.Builder(activity).setTitle("Nội dung mã QR")
+                            .setView(ScrollView(activity).apply { addView(textView) }).setPositiveButton("Đóng", null)
+                            .create().also { qrDialog ->
+                                if (privateTab) qrDialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                                qrDialog.show()
+                                if (privateTab) qrDialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            }
+                    }
+                }
+            }
+        }
+        modelsButton.setOnClickListener {
+            launchWork {
+                if (privateTab || !active()) return@launchWork
+                val manager = RemoteModelManager.getInstance()
+                val models = manager.getDownloadedModels(TranslateRemoteModel::class.java).awaitVisual()
+                    .sortedBy { it.language }
+                if (!active()) return@launchWork
+                if (models.isEmpty()) { status.text = "Chưa có model dịch tải về."; return@launchWork }
+                val names = models.map { Locale.forLanguageTag(it.language).getDisplayLanguage(Locale.forLanguageTag("vi")) }.toTypedArray()
+                confirm = AlertDialog.Builder(activity).setTitle("Model dịch đã tải · Chọn để xóa")
+                    .setItems(names) { _, index ->
+                        if (active()) {
+                            confirm = AlertDialog.Builder(activity).setTitle("Xóa model ${names[index]}?")
+                                .setMessage("Có thể tải lại khi cần dịch. Không xóa nội dung trang web.")
+                                .setNegativeButton("Hủy", null).setPositiveButton("Xóa") { _, _ ->
+                                    if (active()) launchWork {
+                                        manager.deleteDownloadedModel(models[index]).awaitVisual()
+                                        if (active()) status.text = "Đã xóa model ${names[index]}."
+                                    }
+                                }.create().also { it.show() }
+                        }
+                    }.setNegativeButton("Đóng", null).create().also { it.show() }
+            }
+        }
+        action.setOnClickListener { launchWork { recognize(translate) } }
         translateButton.setOnClickListener {
             if (translated.isNotEmpty()) {
                 preview.showTranslation = !preview.showTranslation
