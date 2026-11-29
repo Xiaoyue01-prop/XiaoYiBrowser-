@@ -28,7 +28,8 @@ class BrowserBottomSheet(
     private val foreground: Int,
     private val accent: Int,
     // Fixed controls (e.g. Notify Me segments) need their own space below the header.
-    private val overlayHeader: Boolean = true
+    private val overlayHeader: Boolean = true,
+    private val secureContent: Boolean = false
 ) {
     private var dialog: Dialog? = null
     private var sheetView: View? = null
@@ -242,6 +243,7 @@ class BrowserBottomSheet(
         dlg.setContentView(windowRoot)
         dlg.window?.let { window ->
             BrowserSheetMotion.configureWindow(window, windowRoot, night)
+            if (secureContent) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
             window.attributes = window.attributes.apply {
                 blurBehindRadius = (GlassSystem.GLASS_BLUR_RADIUS_DP * density).toInt()

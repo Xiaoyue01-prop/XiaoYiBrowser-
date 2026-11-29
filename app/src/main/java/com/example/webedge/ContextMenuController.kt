@@ -297,7 +297,8 @@ class ContextMenuController(
 
     private fun showImage(web: WebView, url: String) {
         val scale = cssCoordinateScale(web)
-        val target = VisualImageCapture.Target(web, url, web.url, touchWebX / scale, touchWebY / scale)
+        val target = VisualImageCapture.Target(web, url, web.url, touchWebX / scale, touchWebY / scale,
+            touchWebX / web.width.coerceAtLeast(1), touchWebY / web.height.coerceAtLeast(1))
         val privateTab = isPrivateWebView(web)
         val actions = mutableListOf(
             Action("Mở hình ảnh", Icons.TABS) { onOpenLink(url) },
@@ -493,8 +494,12 @@ class ContextMenuController(
                 isClickable = true
                 background = activity.roundedPressBackground(GlassSystem.isDarkPage(), insetHDp = 0f, insetVDp = 0f)
                 setOnClickListener {
-                    dismiss()
-                    postAction(action.run)
+                    if (imageTarget != null && (action.icon == Icons.SCAN_TEXT || action.icon == Icons.TRANSLATE)) {
+                        dismiss(after = { postAction(action.run) })
+                    } else {
+                        dismiss()
+                        postAction(action.run)
+                    }
                 }
             }
             val icon = ImageView(activity).apply {
@@ -620,9 +625,9 @@ class ContextMenuController(
         root.post { runCatching(action) }
     }
 
-    fun dismiss(animate: Boolean = true) {
+    fun dismiss(animate: Boolean = true, after: (() -> Unit)? = null) {
         visual.cancelProbe()
-        hitResolutionToken++
+        val closeToken = ++hitResolutionToken
         releaseUnderlay(animate)
         val old = card ?: run { layer?.let(root::removeView); layer = null; return }
         val oldLayer = layer
@@ -631,11 +636,13 @@ class ContextMenuController(
         if (animate) {
             OriginTransitionController.close(old, AnimationSystem.MENU_MORPH_CLOSE) {
                 oldLayer?.let(root::removeView)
+                if (hitResolutionToken == closeToken) after?.invoke()
             }
         } else {
             OriginTransitionController.cancel(old)
             AnimationSystem.cancel(old)
             oldLayer?.let(root::removeView)
+            if (hitResolutionToken == closeToken) after?.invoke()
         }
     }
 }

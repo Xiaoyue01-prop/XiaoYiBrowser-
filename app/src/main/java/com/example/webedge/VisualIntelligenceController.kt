@@ -1,7 +1,6 @@
 package com.example.webedge
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -13,7 +12,14 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.View
-import android.view.WindowManager
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.ProgressBar
+import android.util.Log
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import com.google.mlkit.vision.text.TextRecognizer
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
@@ -63,11 +69,54 @@ internal class VisualIntelligenceController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var probeJob: Job? = null
     private var viewerJob: Job? = null
-    private var dialog: AlertDialog? = null
-    private var confirm: AlertDialog? = null
+    private var sheet: BrowserBottomSheet? = null
+    private var captureJob: Job? = null
+    private var generation = 0
+    private val density get() = activity.resources.displayMetrics.density
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density + .5f).toInt()
     private fun alive() = !activity.isFinishing && !activity.isDestroyed
-    private fun valid(target: VisualImageCapture.Target) = alive() && isCurrent(target)
+    private fun valid(target: VisualImageCapture.Target) = alive() && BrowserLockPolicy.allowBrowserWindow(activity) && isCurrent(target)
+    private fun newSheet(privateTab: Boolean) = BrowserBottomSheet(activity, density,
+        { GlassSystem.isDarkPage() }, GlassSystem.pagePrimaryText(), Color.rgb(0, 122, 255),
+        overlayHeader = false, secureContent = privateTab)
+    private fun label(value: String, size: Float = 14f, secondary: Boolean = false) = TextView(activity).apply {
+        text = value; textSize = size; GlassSystem.setGlassTextPalette(this, secondary)
+    }
+    private fun button(value: String) = Button(activity).apply {
+        text = value; isAllCaps = false; textSize = 14f; minHeight = dp(44); minimumHeight = dp(44)
+        setPadding(dp(12), 0, dp(12), 0); backgroundTintList = null
+        background = roundedDrawable(dp(22).toFloat(), GlassSystem.pageSheetButtonColor())
+        GlassSystem.setGlassTextPalette(this)
+        AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
+    }
+    private fun column() = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(16))
+    }
+    private fun LinearLayout.addControl(view: View, height: Int = -2) {
+        addView(view, LinearLayout.LayoutParams(-1, if (height < 0) height else dp(height)).apply { bottomMargin = dp(8) })
+    }
+    private fun showSheet(owner: BrowserBottomSheet, title: String, body: View, onDismiss: () -> Unit = {}) {
+        sheet = owner
+        val page = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ScrollView(activity).apply { isFillViewport = true; addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        fun recolor(view: View, color: Int?) {
+            when (view) {
+                is Button, is Spinner -> view.background = roundedDrawable(dp(22).toFloat(), GlassSystem.pageSheetButtonColor(color))
+                is ImagePreview -> view.background = roundedDrawable(dp(16).toFloat(), GlassSystem.pageCardColor(color))
+            }
+            if (view is ViewGroup) for (i in 0 until view.childCount) recolor(view.getChildAt(i), color)
+        }
+        owner.show(title, page, onDismiss = {
+            if (sheet === owner) { sheet = null; viewerJob?.cancel(); viewerJob = null; onDismiss() }
+        }, onPageToneChanged = { color -> recolor(body, color) })
+    }
+    private fun failure(stage: String, e: Exception) {
+        // Do not log URLs, recognized text or exception messages (private browsing).
+        Log.w("SummitVisual", "$stage: ${e.javaClass.simpleName}" +
+            if (e is com.google.mlkit.common.MlKitException) " code=${e.errorCode}" else "")
+    }
 
     private fun hasPlayServices() = GoogleApiAvailability.getInstance()
         .isGooglePlayServicesAvailable(activity) == ConnectionResult.SUCCESS
@@ -102,7 +151,8 @@ internal class VisualIntelligenceController(
             else "Bộ $label chưa sẵn sàng. Kiểm tra mạng rồi thử lại."
             ready && active()
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) {
+        catch (e: Exception) {
+            failure("module", e)
             if (active()) status.text = "Không thể chuẩn bị $label. Kiểm tra Google Play Services và mạng."
             false
         }
@@ -110,9 +160,9 @@ internal class VisualIntelligenceController(
 
     fun cancelProbe() { probeJob?.cancel(); probeJob = null }
     fun close() {
+        generation++; captureJob?.cancel(); captureJob = null
         cancelProbe(); viewerJob?.cancel(); viewerJob = null
-        confirm?.dismiss(); confirm = null
-        dialog?.dismiss(); dialog = null
+        val old = sheet; sheet = null; old?.dismiss(immediate = true)
     }
     fun destroy() { close(); scope.cancel() }
 
@@ -139,72 +189,102 @@ internal class VisualIntelligenceController(
     fun confirmLens(target: VisualImageCapture.Target, open: () -> Unit) {
         if (!valid(target) || isPrivate(target)) return
         close()
-        val d = AlertDialog.Builder(activity).setTitle("Tìm bằng Google Lens")
-            .setMessage("Địa chỉ hình ảnh sẽ được gửi đến Google để tìm kiếm. Không tiếp tục nếu ảnh hoặc địa chỉ chứa thông tin riêng tư.")
-            .setNegativeButton("Hủy", null).setPositiveButton("Tìm kiếm") { _, _ ->
-                if (valid(target) && !isPrivate(target)) open()
-            }.create()
-        showDialog(d, false)
+        val owner = newSheet(false)
+        val body = column()
+        body.addControl(label("Địa chỉ hình ảnh sẽ được gửi đến Google để tìm kiếm. Không tiếp tục nếu ảnh hoặc địa chỉ chứa thông tin riêng tư.", 15f))
+        body.addControl(button("Tìm bằng Google Lens").apply { setOnClickListener {
+            if (valid(target) && !isPrivate(target)) { close(); open() }
+        } })
+        showSheet(owner, "Tìm hình ảnh", body)
     }
 
     fun showQr(target: VisualImageCapture.Target, values: List<String>) {
         if (!valid(target) || values.isEmpty()) return
         close()
-        val body = TextView(activity).apply {
-            text = values.joinToString("\n\n"); setTextIsSelectable(true); textSize = 16f
-            setPadding(dp(20), dp(12), dp(20), dp(12)); autoLinkMask = 0
-        }
-        val scroll = ScrollView(activity).apply { addView(body) }
-        val d = AlertDialog.Builder(activity).setTitle("Nội dung mã QR").setView(scroll)
-            .setNegativeButton("Đóng", null).create()
-        showDialog(d, isPrivate(target))
+        val body = column()
+        body.addControl(label(values.joinToString("\n\n"), 16f).apply { setTextIsSelectable(true); autoLinkMask = 0 })
+        showSheet(newSheet(isPrivate(target)), "Nội dung mã QR", body)
     }
 
     fun open(target: VisualImageCapture.Target, translate: Boolean) {
         if (!valid(target)) return
         close()
+        val token = generation
+        captureJob = scope.launch {
+            val image = try { VisualImageCapture.read(target, activity) { token == generation && valid(target) } }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { failure("capture", e); null }
+            if (token != generation || !valid(target)) return@launch
+            present(target, translate, image)
+        }
+    }
+
+    private fun present(target: VisualImageCapture.Target, translate: Boolean, captured: VisualImageCapture.Captured?) {
         val privateTab = isPrivate(target)
-        val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }
-        val status = TextView(activity).apply { textSize = 13f; text = "Đang lấy hình ảnh…" }
+        val owner = newSheet(privateTab)
+        val root = column()
+        val status = label(if (captured == null) "Không lấy được ảnh. Hãy mở ảnh trong tab riêng hoặc thử lại." else "Đang chuẩn bị nhận diện…", 13f, true)
+        val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true; visibility = View.GONE
+        }
+        val scriptNames = listOf("Tự nhận diện hệ chữ", "Latin (Việt, Anh…)", "中文 (Trung)", "日本語 (Nhật)", "한국어 (Hàn)")
         val script = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Latin (Việt, Anh…)", "中文 (Trung)", "日本語 (Nhật)", "한국어 (Hàn)"))
+            background = roundedDrawable(dp(22).toFloat(), GlassSystem.pageSheetButtonColor())
+            setPadding(dp(12), 0, dp(12), 0)
+            adapter = object : ArrayAdapter<String>(activity, android.R.layout.simple_spinner_dropdown_item, scriptNames) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View = label(scriptNames[position] + "  ▾", 14f).apply {
+                    gravity = Gravity.CENTER_VERTICAL; minHeight = dp(44)
+                }
+            }
         }
-        val action = Button(activity).apply { text = "Nhận diện lại"; isEnabled = false }
-        val translateButton = Button(activity).apply { text = "Dịch sang tiếng Việt"; isEnabled = false }
-        val qrButton = Button(activity).apply { text = "Quét QR"; isEnabled = false }
-        val modelsButton = Button(activity).apply { text = "Quản lý model dịch"; visibility = if (privateTab) View.GONE else View.VISIBLE }
-        val preview = ImagePreview(activity)
-        val captureNotice = TextView(activity).apply {
-            textSize = 12f; text = "Ảnh khác nguồn: chỉ xử lý vùng ảnh đang hiển thị."; visibility = View.GONE
+        val action = button(if (captured == null) "Lấy ảnh lại" else "Nhận diện lại")
+        val translateButton = button("Dịch sang tiếng Việt")
+        val qrButton = button("Quét QR")
+        val modelsButton = button("Quản lý model dịch").apply { visibility = if (privateTab) View.GONE else View.VISIBLE }
+        val preview = ImagePreview(activity).apply {
+            contentDescription = "Ảnh và các vùng văn bản nhận diện"
+            bitmap = captured?.bitmap
+            background = roundedDrawable(dp(16).toFloat(), GlassSystem.pageCardColor())
+            clipToOutline = true
+            visibility = if (captured == null) View.GONE else View.VISIBLE
         }
-        val selectable = TextView(activity).apply {
-            textSize = 16f; setTextIsSelectable(true); autoLinkMask = 0; setPadding(0, dp(12), 0, dp(12))
+        val captureNotice = label("Ảnh khác nguồn · Chỉ phần ảnh đang hiển thị", 12f, true).apply {
+            visibility = if (captured?.visibleOnly == true) View.VISIBLE else View.GONE
         }
-        root.addView(status); root.addView(script); root.addView(action)
-        root.addView(preview, LinearLayout.LayoutParams(-1, dp(260)))
-        root.addView(captureNotice)
-        root.addView(translateButton); root.addView(qrButton); root.addView(modelsButton); root.addView(selectable)
-        val scroll = ScrollView(activity).apply { addView(root) }
-        val d = AlertDialog.Builder(activity).setTitle(if (translate) "Dịch hình ảnh" else "Nhận diện văn bản")
-            .setView(scroll).setNegativeButton("Đóng", null).create()
-        showDialog(d, privateTab)
-        var captured: VisualImageCapture.Captured? = null
-        preview.contentDescription = "Ảnh và các vùng văn bản nhận diện"
+        val selectable = label("", 16f).apply { setTextIsSelectable(true); autoLinkMask = 0; setPadding(0, dp(8), 0, dp(8)) }
+        val copyButton = button("Sao chép văn bản").apply { visibility = if (privateTab) View.GONE else View.VISIBLE }
+        val controls = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(translateButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+            addView(copyButton, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        val extra = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(qrButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+            addView(modelsButton, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        root.addControl(script, 46); root.addControl(status); root.addControl(progress, 4)
+        root.addControl(preview, 260); root.addControl(captureNotice); root.addControl(controls)
+        root.addControl(action); root.addControl(extra); root.addControl(selectable); root.addControl(results)
+        showSheet(owner, if (translate) "Dịch hình ảnh" else "Nhận diện văn bản", root)
         var blocks = emptyList<VisualBlock>()
         var translated = emptyList<VisualBlock>()
-        fun active() = dialog === d && d.isShowing && valid(target)
+        fun active() = sheet === owner && owner.isShowing && valid(target)
         fun display(items: List<VisualBlock>) {
             preview.blocks = items; preview.invalidate()
             selectable.text = items.joinToString("\n\n") { it.text }
             preview.onSelect = { block -> selectable.text = block?.text ?: items.joinToString("\n\n") { it.text } }
         }
         fun busy(value: Boolean) {
+            progress.visibility = if (value) View.VISIBLE else View.GONE
             script.isEnabled = !value
-            action.isEnabled = !value && captured != null
+            action.isEnabled = !value
             translateButton.isEnabled = !value && blocks.isNotEmpty()
             qrButton.isEnabled = !value && captured != null
             modelsButton.isEnabled = !value
+            copyButton.isEnabled = !value && blocks.isNotEmpty()
+            listOf(action, translateButton, qrButton, modelsButton, copyButton).forEach { it.alpha = if (it.isEnabled) 1f else .45f }
         }
         suspend fun translateBlocks(allowDownload: Boolean) {
             if (!active() || blocks.isEmpty()) return
@@ -212,7 +292,9 @@ internal class VisualIntelligenceController(
             val tag = try {
                 if (!ensureModule(identifier, "nhận diện ngôn ngữ", privateTab, status, ::active)) return
                 identifier.identifyLanguage(blocks.joinToString("\n") { it.text }.take(4000)).awaitVisual()
-            } finally { identifier.close() }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failure("language identification", e); if (active()) status.text = "Không nhận diện được ngôn ngữ."; return }
+            finally { identifier.close() }
             val source = TranslateLanguage.fromLanguageTag(tag)
             if (source == null || tag == "und") { status.text = "Chưa xác định được ngôn ngữ. Chọn bộ chữ rồi thử lại."; return }
             if (source == TranslateLanguage.VIETNAMESE) { status.text = "Văn bản đã là tiếng Việt."; return }
@@ -223,19 +305,17 @@ internal class VisualIntelligenceController(
             if (missing.isNotEmpty() && !allowDownload) {
                 if (privateTab) { status.text = "Thiếu model dịch. Hãy tải ở tab thường trước."; return }
                 status.text = "Cần tải model dịch lần đầu qua Wi-Fi."
-                confirm = AlertDialog.Builder(activity).setTitle("Tải model dịch?")
-                    .setMessage("ML Kit cần tải model ngôn ngữ (có thể vài chục MB mỗi model). Văn bản không được gửi đi để dịch.")
-                    .setNegativeButton("Hủy", null).setPositiveButton("Tải qua Wi-Fi") { _, _ ->
-                        if (active()) {
-                            viewerJob = scope.launch {
-                                busy(true)
-                                try { translateBlocks(true) }
-                                catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { if (active()) status.text = "Không thể tải hoặc dịch. Hãy thử lại." }
-                                finally { if (active()) busy(false) }
-                            }
+                owner.confirm("Tải model dịch?", "ML Kit cần tải model ngôn ngữ (có thể vài chục MB mỗi model). Văn bản được dịch trên thiết bị.", "Tải qua Wi-Fi") {
+                    if (active()) {
+                        viewerJob = scope.launch {
+                            busy(true)
+                            try { translateBlocks(true) }
+                            catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { failure("translation model", e); if (active()) status.text = "Không thể tải model hoặc dịch. Hãy thử lại." }
+                            finally { if (active()) busy(false) }
                         }
-                    }.create().also { it.show() }
+                    }
+                }
                 return
             }
             if (privateTab && missing.isNotEmpty()) return
@@ -252,7 +332,9 @@ internal class VisualIntelligenceController(
                 preview.showTranslation = true; display(translated)
                 status.text = "Bản dịch trên thiết bị · Bản dịch của Google Translate"
                 translateButton.text = "Hiện văn bản gốc"
-            } finally { translator.close() }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failure("translation or model download", e); if (active()) status.text = "Không thể tải model hoặc dịch. Hãy thử lại." }
+            finally { translator.close() }
         }
         fun launchWork(work: suspend () -> Unit) {
             viewerJob?.cancel()
@@ -260,28 +342,62 @@ internal class VisualIntelligenceController(
                 busy(true)
                 try { work() }
                 catch (e: CancellationException) { throw e }
-                catch (_: Exception) { if (active()) status.text = "Không thể xử lý hình ảnh. Hãy thử lại." }
+                catch (e: Exception) { failure("visual task", e); if (active()) status.text = "Không thể hoàn tất thao tác. Kiểm tra mạng/model rồi thử lại." }
                 finally { if (active()) busy(false) }
             }
         }
         suspend fun recognize(autoTranslate: Boolean) {
             val image = captured ?: return
             if (!hasPlayServices()) { status.text = "Thiết bị cần Google Play Services tương thích để nhận diện chữ."; return }
+            blocks = emptyList(); translated = emptyList(); preview.showTranslation = false; display(blocks)
+            translateButton.text = "Dịch sang tiếng Việt"
             status.text = "Đang nhận diện văn bản…"
-            val recognizer = when (script.selectedItemPosition) {
-                1 -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
-                2 -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
-                3 -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+            fun recognizerFor(index: Int): TextRecognizer = when (index) {
+                2 -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+                3 -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+                4 -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
                 else -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             }
-            val result = try {
-                if (!ensureModule(recognizer, "OCR ${script.selectedItem}", privateTab, status, ::active)) return
-                status.text = "Đang nhận diện văn bản…"
-                recognizer.process(InputImage.fromBitmap(image.bitmap, 0)).awaitVisual()
-            } finally { recognizer.close() }
+            val hint = image.languageHint.lowercase(Locale.ROOT)
+            val preferred = when {
+                hint.startsWith("zh") -> 2
+                hint.startsWith("ja") -> 3
+                hint.startsWith("ko") -> 4
+                else -> 1
+            }
+            val manual = script.selectedItemPosition
+            val first = if (manual > 0) manual else preferred
+            val candidates = if (manual > 0) listOf(first) else listOf(first, 1, 2, 3, 4).distinct()
+            var best = emptyList<VisualBlock>()
+            var bestScore = -1
+            for (index in candidates) {
+                if (!active()) return
+                val recognizer = recognizerFor(index)
+                val result = try {
+                    // Auto mode installs only the preferred script. Other scripts are tried only if ready.
+                    if (index == first) {
+                        if (!ensureModule(recognizer, "OCR ${scriptNames[index]}", privateTab, status, ::active)) {
+                            if (manual > 0) return
+                            continue
+                        }
+                    } else if (!withTimeoutOrNull(1800L) { moduleReady(recognizer) }.let { it == true }) continue
+                    status.text = "Đang nhận diện · ${scriptNames[index]}…"
+                    recognizer.process(InputImage.fromBitmap(image.bitmap, 0)).awaitVisual()
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    failure("OCR script=$index", e)
+                    if (manual > 0) { status.text = "Nhận diện thất bại. Kiểm tra model OCR rồi thử lại."; return }
+                    continue
+                } finally { recognizer.close() }
+                val found = result.textBlocks.mapNotNull { block -> block.boundingBox?.let { VisualBlock(Rect(it), block.text.take(2000)) } }
+                    .filter { it.text.isNotBlank() }.take(60)
+                val score = found.sumOf { block -> block.text.count { it.isLetterOrDigit() } }
+                if (score > bestScore) { bestScore = score; best = found }
+                if (manual > 0 || (index == preferred && score >= 12)) break
+            }
             if (!active()) return
-            blocks = result.textBlocks.mapNotNull { block -> block.boundingBox?.let { VisualBlock(Rect(it), block.text.take(2000)) } }
-                .filter { it.text.isNotBlank() }.take(60)
+            if (bestScore < 0) { status.text = "Chưa có bộ OCR sẵn sàng. Chọn bộ chữ để thử lại."; return }
+            blocks = best
             translated = emptyList(); preview.showTranslation = false; display(blocks)
             translateButton.text = "Dịch sang tiếng Việt"
             status.text = if (blocks.isEmpty()) "Không tìm thấy chữ. Thử chọn bộ chữ khác." else "Chạm vùng chữ trên ảnh để chọn · ${blocks.size} vùng"
@@ -301,17 +417,9 @@ internal class VisualIntelligenceController(
                 if (active()) {
                     status.text = if (values.isEmpty()) "Không tìm thấy mã QR." else "Đã nhận diện mã QR."
                     if (values.isNotEmpty()) {
-                        val textView = TextView(activity).apply {
-                            text = values.joinToString("\n\n"); setTextIsSelectable(true); autoLinkMask = 0
-                            setPadding(dp(20), dp(12), dp(20), dp(12))
-                        }
-                        confirm = AlertDialog.Builder(activity).setTitle("Nội dung mã QR")
-                            .setView(ScrollView(activity).apply { addView(textView) }).setPositiveButton("Đóng", null)
-                            .create().also { qrDialog ->
-                                if (privateTab) qrDialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                                qrDialog.show()
-                                if (privateTab) qrDialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                            }
+                        results.removeAllViews()
+                        results.addControl(label("Nội dung mã QR", 15f))
+                        results.addControl(label(values.joinToString("\n\n"), 16f).apply { setTextIsSelectable(true); autoLinkMask = 0 })
                     }
                 }
             }
@@ -324,23 +432,34 @@ internal class VisualIntelligenceController(
                     .sortedBy { it.language }
                 if (!active()) return@launchWork
                 if (models.isEmpty()) { status.text = "Chưa có model dịch tải về."; return@launchWork }
-                val names = models.map { Locale.forLanguageTag(it.language).getDisplayLanguage(Locale.forLanguageTag("vi")) }.toTypedArray()
-                confirm = AlertDialog.Builder(activity).setTitle("Model dịch đã tải · Chọn để xóa")
-                    .setItems(names) { _, index ->
-                        if (active()) {
-                            confirm = AlertDialog.Builder(activity).setTitle("Xóa model ${names[index]}?")
-                                .setMessage("Có thể tải lại khi cần dịch. Không xóa nội dung trang web.")
-                                .setNegativeButton("Hủy", null).setPositiveButton("Xóa") { _, _ ->
-                                    if (active()) launchWork {
-                                        manager.deleteDownloadedModel(models[index]).awaitVisual()
-                                        if (active()) status.text = "Đã xóa model ${names[index]}."
-                                    }
-                                }.create().also { it.show() }
+                results.removeAllViews()
+                results.addControl(label("Model dịch đã tải · Chọn để xóa", 15f))
+                models.forEach { model ->
+                    val name = Locale.forLanguageTag(model.language).getDisplayLanguage(Locale.forLanguageTag("vi"))
+                    val row = button("Xóa model $name")
+                    row.setOnClickListener {
+                        if (active()) owner.confirm("Xóa model $name?", "Có thể tải lại khi cần dịch.", "Xóa") {
+                            if (active()) launchWork {
+                                manager.deleteDownloadedModel(model).awaitVisual()
+                                if (active()) { results.removeView(row); status.text = "Đã xóa model $name." }
+                            }
                         }
-                    }.setNegativeButton("Đóng", null).create().also { it.show() }
+                    }
+                    results.addControl(row)
+                }
             }
         }
-        action.setOnClickListener { launchWork { recognize(translate) } }
+        action.setOnClickListener {
+            if (captured == null) { close(); open(target, translate) }
+            else launchWork { recognize(translate) }
+        }
+        copyButton.setOnClickListener {
+            if (active() && !privateTab && selectable.text.isNotBlank()) {
+                (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(ClipData.newPlainText("Summit", selectable.text))
+                status.text = "Đã sao chép văn bản."
+            }
+        }
         translateButton.setOnClickListener {
             if (translated.isNotEmpty()) {
                 preview.showTranslation = !preview.showTranslation
@@ -348,24 +467,8 @@ internal class VisualIntelligenceController(
                 translateButton.text = if (preview.showTranslation) "Hiện văn bản gốc" else "Hiện bản dịch"
             } else launchWork { translateBlocks(false) }
         }
-        launchWork {
-            val image = VisualImageCapture.read(target) { active() }
-            if (!active()) return@launchWork
-            if (image == null) { status.text = "Không đọc được ảnh. Hãy mở ảnh trong tab riêng rồi thử lại."; return@launchWork }
-            captured = image; preview.bitmap = image.bitmap; preview.invalidate()
-            captureNotice.visibility = if (image.visibleOnly) View.VISIBLE else View.GONE
-            recognize(translate)
-        }
-    }
-
-    private fun showDialog(d: AlertDialog, privateTab: Boolean) {
-        dialog = d
-        d.setOnDismissListener {
-            if (dialog === d) { dialog = null; viewerJob?.cancel(); viewerJob = null; confirm?.dismiss(); confirm = null }
-        }
-        if (privateTab) d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        d.show()
-        if (privateTab) d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        busy(false)
+        if (captured != null && owner.isShowing) launchWork { recognize(translate) }
     }
 
     private data class VisualBlock(val rect: Rect, val text: String)
