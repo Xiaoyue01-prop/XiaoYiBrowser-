@@ -428,8 +428,8 @@ internal class NotifyMeSheetController(
                         add(this, label("Kiểm tra nền mỗi giờ · Android có thể trì hoãn.", 13f, true), 4)
                         add(this, label("Lần chạy nền gần nhất: ${NotifyLocalCheck.workerSummary(activity)}", 13f, true), 4)
                         add(this, button("Kiểm tra nền ngay") {
-                            NotifyBackground.runNow(activity)
-                            toast("Đã yêu cầu chạy. Đợi khoảng 1 phút rồi mở lại Notify Me.")
+                            toast("Đã yêu cầu chạy, đợi tối đa 25 giây để xem trạng thái…")
+                            NotifyBackground.runNow(activity) { msg -> activity.runOnUiThread { toast(msg) } }
                         }, 8)
                         add(this, button(if (busy) "Đang tải…" else "Đồng bộ danh sách") { refresh() }.apply { isEnabled = !busy }, 8)
                     })

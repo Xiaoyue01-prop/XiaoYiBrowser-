@@ -41,16 +41,36 @@ internal object NotifyBackground {
         }
     }
 
-    /** One immediate run of the same worker, for testing without waiting for the hourly schedule. */
-    fun runNow(c: Context) = guarded("run now submission failed") {
+    private fun stateOf(app: Context, name: String): String = try {
+        val infos = WorkManager.getInstance(app).getWorkInfosForUniqueWork(name).get()
+        if (infos.isEmpty()) "không có" else when (infos.first().state) {
+            WorkInfo.State.ENQUEUED -> "đang chờ"
+            WorkInfo.State.RUNNING -> "đang chạy"
+            WorkInfo.State.SUCCEEDED -> "đã xong"
+            WorkInfo.State.FAILED -> "thất bại"
+            WorkInfo.State.BLOCKED -> "bị chặn"
+            WorkInfo.State.CANCELLED -> "đã hủy"
+        }
+    } catch (e: Exception) { "không đọc được" }
+
+    /** One immediate run of the same worker, for testing. Reports what WorkManager did with it. */
+    fun runNow(c: Context, report: (String) -> Unit) = guarded("run now submission failed") {
         val app = c.applicationContext
         operations.execute {
-            guarded("run now failed") {
+            try {
                 val work = OneTimeWorkRequestBuilder<NotifyReleaseWorker>()
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                     .setInputData(workDataOf("manual" to true)).build()
                 WorkManager.getInstance(app).enqueueUniqueWork("summit-notify-now", ExistingWorkPolicy.REPLACE, work).result.get()
-            }
+                var state = "đang chờ"
+                for (i in 0 until 12) {
+                    Thread.sleep(2000)
+                    state = stateOf(app, "summit-notify-now")
+                    if (state != "đang chờ" && state != "đang chạy") break
+                }
+                report("Chạy ngay: $state · Lịch mỗi giờ: ${stateOf(app, NAME)}")
+            } catch (e: Exception) { Log.e(TAG, "run now failed", e); report("Không xếp được lịch: " + e.javaClass.simpleName) }
+            catch (e: LinkageError) { Log.e(TAG, "run now failed", e); report("Không xếp được lịch: " + e.javaClass.simpleName) }
         }
     }
 
@@ -76,7 +96,8 @@ internal object NotifyBackground {
 class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorker(c, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext
-        val account = AuthManager.account(c) ?: return Result.success()
+        NotifyLocalCheck.markWorker(c, "bắt đầu")
+        val account = AuthManager.account(c) ?: run { NotifyLocalCheck.markWorker(c, "chưa đăng nhập (trong nền)"); return Result.success() }
         val manual = inputData.getBoolean("manual", false)
         NotifyLocalCheck.markWorker(c, "đang chạy")
         return try {
