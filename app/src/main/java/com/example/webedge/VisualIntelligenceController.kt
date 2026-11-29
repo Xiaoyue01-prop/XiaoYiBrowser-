@@ -259,7 +259,6 @@ internal class VisualIntelligenceController(
     private data class VisualBlock(val rect: Rect, val text: String)
     private class ImagePreview(activity: Activity) : View(activity) {
         var bitmap: Bitmap? = null
-        preview.contentDescription = "Ảnh và các vùng văn bản nhận diện"
         var blocks = emptyList<VisualBlock>()
         var showTranslation = false
         var onSelect: (VisualBlock?) -> Unit = {}
