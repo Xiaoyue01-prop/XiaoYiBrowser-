@@ -75,6 +75,15 @@ internal object NotifyLocalCheck {
         return "${p.getString("w_r", "")} · $time"
     }
 
+    fun observeWorker(c: Context, changed: () -> Unit): () -> Unit {
+        val settings = prefs(c)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "w_t" || key == "w_r" || key == null) changed()
+        }
+        settings.registerOnSharedPreferenceChangeListener(listener)
+        return { settings.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     /** Auth failures propagate to the caller; everything else is logged and skipped. */
     suspend fun run(c: Context, account: String, manual: Boolean, active: () -> Boolean) {
         val watches = AuthManager.backgroundRequest(c, account, "/v1/watches").optJSONArray("watches") ?: return

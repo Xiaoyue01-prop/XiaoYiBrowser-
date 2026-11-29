@@ -15,6 +15,8 @@ import org.json.JSONObject
 
 internal object NotifyBackground {
     private const val NAME = "summit-notify-hourly"
+    private const val NOW = "summit-notify-now"
+    internal const val ONE_MINUTE_TEST = "summit-notify-one-minute"
     const val CHANNEL = "summit_notify_releases"
     private const val TAG = "SummitNotifyBackground"
     // Keep scheduling/cancellation ordered and off the Activity startup path.
@@ -53,25 +55,38 @@ internal object NotifyBackground {
         }
     } catch (e: Exception) { "không đọc được" }
 
-    /** One immediate run of the same worker, for testing. Reports what WorkManager did with it. */
-    fun runNow(c: Context, report: (String) -> Unit) = guarded("run now submission failed") {
+    fun runTest(c: Context, afterOneMinute: Boolean, report: (String) -> Unit) = guarded("test submission failed") {
         val app = c.applicationContext
+        val session = AuthManager.account(app).orEmpty()
         operations.execute {
             try {
-                val work = OneTimeWorkRequestBuilder<NotifyReleaseWorker>()
+                val builder = OneTimeWorkRequestBuilder<NotifyReleaseWorker>()
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                    .setInputData(workDataOf("manual" to true)).build()
-                WorkManager.getInstance(app).enqueueUniqueWork("summit-notify-now", ExistingWorkPolicy.REPLACE, work).result.get()
+                    .setInputData(workDataOf("manual" to true, "testSession" to session))
+                val name = if (afterOneMinute) ONE_MINUTE_TEST else NOW
+                if (afterOneMinute) builder.setInitialDelay(1, TimeUnit.MINUTES).addTag(ONE_MINUTE_TEST)
+                WorkManager.getInstance(app).enqueueUniqueWork(name, ExistingWorkPolicy.REPLACE, builder.build()).result.get()
+                if (afterOneMinute) {
+                    report("Đã xếp lịch thử sau 1 phút. Có thể đưa ứng dụng xuống nền.")
+                    return@execute
+                }
                 var state = "đang chờ"
                 for (i in 0 until 12) {
                     Thread.sleep(2000)
-                    state = stateOf(app, "summit-notify-now")
+                    state = stateOf(app, NOW)
                     if (state != "đang chờ" && state != "đang chạy") break
                 }
                 report("Chạy ngay: $state · Lịch mỗi giờ: ${stateOf(app, NAME)}")
-            } catch (e: Exception) { Log.e(TAG, "run now failed", e); report("Không xếp được lịch: " + e.javaClass.simpleName) }
-            catch (e: LinkageError) { Log.e(TAG, "run now failed", e); report("Không xếp được lịch: " + e.javaClass.simpleName) }
+            } catch (e: Exception) { reportScheduleFailure(e, report) }
+            catch (e: LinkageError) { reportScheduleFailure(e, report) }
         }
+    }
+
+    private fun reportScheduleFailure(error: Throwable, report: (String) -> Unit) {
+        Log.e(TAG, "test scheduling failed", error)
+        val cause = generateSequence(error) { it.cause }.last()
+        val detail = if (cause is NoSuchMethodException) " · ${cause.message.orEmpty().take(160)}" else ""
+        report("Không xếp được lịch: ${cause.javaClass.simpleName}$detail")
     }
 
     fun stop(c: Context) {
@@ -79,7 +94,8 @@ internal object NotifyBackground {
             val app = c.applicationContext
             operations.execute {
                 guarded("cancel failed") {
-                    WorkManager.getInstance(app).cancelUniqueWork(NAME).result.get()
+                    val manager = WorkManager.getInstance(app)
+                    for (name in listOf(NAME, NOW, ONE_MINUTE_TEST)) manager.cancelUniqueWork(name).result.get()
                 }
             }
         }
@@ -96,10 +112,17 @@ internal object NotifyBackground {
 class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorker(c, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext
-        NotifyLocalCheck.markWorker(c, "bắt đầu")
-        val account = AuthManager.account(c) ?: run { NotifyLocalCheck.markWorker(c, "chưa đăng nhập (trong nền)"); return Result.success() }
+        val session = AuthManager.account(c)
+        val testSession = inputData.getString("testSession")
+        if (testSession != null && testSession != session.orEmpty()) return Result.success()
+        fun mark(status: String) {
+            val prefix = if (NotifyBackground.ONE_MINUTE_TEST in tags) "Thử 1 phút · " else ""
+            NotifyLocalCheck.markWorker(c, prefix + status)
+        }
+        mark("bắt đầu")
+        val account = session ?: run { mark("chưa đăng nhập (trong nền)"); return Result.success() }
         val manual = inputData.getBoolean("manual", false)
-        NotifyLocalCheck.markWorker(c, "đang chạy")
+        mark("đang chạy")
         return try {
             // Sources that refuse the cloud Worker (403 / challenge) are read by a WebView on this device first.
             try { NotifyLocalCheck.run(c, account, manual) { !isStopped && AuthManager.account(c) == account } }
@@ -111,7 +134,7 @@ class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorke
             val events = AuthManager.backgroundRequest(c, account, "/v1/events").getJSONArray("events")
             val nm = c.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(NotifyBackground.CHANNEL, "Notify Me", NotificationManager.IMPORTANCE_DEFAULT))
-            if (c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED || !nm.areNotificationsEnabled() || nm.getNotificationChannel(NotifyBackground.CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) { NotifyLocalCheck.markWorker(c, "xong, nhưng thiếu quyền thông báo"); return Result.success() }
+            if (c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED || !nm.areNotificationsEnabled() || nm.getNotificationChannel(NotifyBackground.CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) { mark("xong, nhưng thiếu quyền thông báo"); return Result.success() }
             for (i in 0 until events.length()) {
                 val e = events.getJSONObject(i)
                 val id = e.getString("id")
@@ -125,12 +148,12 @@ class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorke
                 if (AuthManager.account(c) != account) { nm.cancel(tag, 1); return Result.success() }
                 AuthManager.backgroundRequest(c, account, "/v1/events/ack", JSONObject().put("id", id))
             }
-            NotifyLocalCheck.markWorker(c, "xong")
+            mark("xong")
             Result.success()
         } catch (e: CancellationException) { throw e }
         catch (e: SummitCloud.Failure) {
-            NotifyLocalCheck.markWorker(c, "lỗi " + e.code.take(40))
+            mark("lỗi " + e.code.take(40))
             if (e.code in setOf("google_token_missing", "google_sign_in_required", "google_account_mismatch", "session_ended", "session_expired", "unauthorized")) Result.success() else Result.retry()
-        } catch (_: Exception) { NotifyLocalCheck.markWorker(c, "lỗi chung"); Result.retry() }
+        } catch (_: Exception) { mark("lỗi chung"); Result.retry() }
     }
 }

@@ -20,3 +20,8 @@
 -keep class com.example.webedge.NotifyReleaseWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+
+# Room 2.6 resolves WorkDatabase_Impl by name and calls its no-argument constructor.
+-keep class androidx.work.impl.WorkDatabase_Impl {
+    public <init>();
+}

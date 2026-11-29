@@ -352,6 +352,13 @@ internal class NotifyMeSheetController(
         }
         var expandedWatch: String? = null
         var tab = initialTab
+        var lastRunLabel: TextView? = null
+        fun lastRunText() = "Lần chạy nền gần nhất: ${NotifyLocalCheck.workerSummary(activity)}"
+        fun runTest(afterOneMinute: Boolean) {
+            NotifyBackground.runTest(activity, afterOneMinute) { message ->
+                activity.runOnUiThread { if (active()) toast(message) }
+            }
+        }
         // One scrollable column: the glass selector is a normal item above the section body.
         // BrowserBottomSheet requires ScrollView to be the FIRST direct child to transfer
         // the header inset into the viewport and install the shared top gradient correctly.
@@ -372,6 +379,7 @@ internal class NotifyMeSheetController(
         lateinit var control: GlassSystem.SegmentedControl
         fun render(resetScroll: Boolean = false) {
             tones.clear()
+            lastRunLabel = null
             body.removeAllViews()
             when (tab) {
                 0 -> {
@@ -426,10 +434,13 @@ internal class NotifyMeSheetController(
                     add(body, card().apply {
                         add(this, label(if (listLoaded) "${registered.size} đã đăng ký" else "Danh sách trên Cloudflare", 20f, bold = true))
                         add(this, label("Kiểm tra nền mỗi giờ · Android có thể trì hoãn.", 13f, true), 4)
-                        add(this, label("Lần chạy nền gần nhất: ${NotifyLocalCheck.workerSummary(activity)}", 13f, true), 4)
+                        add(this, label(lastRunText(), 13f, true).also { lastRunLabel = it }, 4)
                         add(this, button("Kiểm tra nền ngay") {
                             toast("Đã yêu cầu chạy, đợi tối đa 25 giây để xem trạng thái…")
-                            NotifyBackground.runNow(activity) { msg -> activity.runOnUiThread { toast(msg) } }
+                            runTest(afterOneMinute = false)
+                        }, 8)
+                        add(this, button("Thử sau 1 phút") {
+                            runTest(afterOneMinute = true)
                         }, 8)
                         add(this, button(if (busy) "Đang tải…" else "Đồng bộ danh sách") { refresh() }.apply { isEnabled = !busy }, 8)
                     })
@@ -510,7 +521,10 @@ internal class NotifyMeSheetController(
                 sheet.dismiss(immediate = true)
             }
         }
-        sheet.show("Notify Me", page, onDismiss = { stopObserving(); scope.cancel(); pendingDialog?.dismiss(); tones.clear() }, onPageToneChanged = { color ->
+        val stopObservingWorker = NotifyLocalCheck.observeWorker(activity) {
+            if (active()) lastRunLabel?.text = lastRunText()
+        }
+        sheet.show("Notify Me", page, onDismiss = { stopObservingWorker(); stopObserving(); scope.cancel(); pendingDialog?.dismiss(); tones.clear() }, onPageToneChanged = { color ->
             control.applyPageTone(GlassSystem.isDarkPage(color), accent, GlassSystem.pageSecondaryText(color))
             tones.toList().forEach { it(color) }
         })
