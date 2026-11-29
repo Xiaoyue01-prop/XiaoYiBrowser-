@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Rect
 import android.view.MotionEvent
@@ -12,6 +13,8 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** A finger drag can scroll a fully selected address without moving either selection endpoint. */
+// Summit uses platform Material themes and intentionally preserves native Editor/IME behavior.
+@SuppressLint("AppCompatCustomView")
 internal class AddressEditText(context: Context) : EditText(context) {
     private enum class Gesture { NATIVE, PENDING, PAN, CONSUME }
 
