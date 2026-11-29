@@ -62,8 +62,21 @@ internal object NotifyLocalCheck {
 
     fun clear(c: Context) { prefs(c).edit().clear().apply() }
 
+    /** Last time the background worker ran at all, so a silent worker can be told apart from a failing reader. */
+    fun markWorker(c: Context, text: String) {
+        prefs(c).edit().putLong("w_t", System.currentTimeMillis()).putString("w_r", text).apply()
+    }
+
+    fun workerSummary(c: Context): String {
+        val p = prefs(c)
+        val t = p.getLong("w_t", 0L)
+        if (t == 0L) return "chưa chạy lần nào"
+        val time = java.text.SimpleDateFormat("HH:mm dd/MM", java.util.Locale.getDefault()).format(java.util.Date(t))
+        return "${p.getString("w_r", "")} · $time"
+    }
+
     /** Auth failures propagate to the caller; everything else is logged and skipped. */
-    suspend fun run(c: Context, account: String, active: () -> Boolean) {
+    suspend fun run(c: Context, account: String, manual: Boolean, active: () -> Boolean) {
         val watches = AuthManager.backgroundRequest(c, account, "/v1/watches").optJSONArray("watches") ?: return
         val now = System.currentTimeMillis()
         val p = prefs(c)
@@ -77,7 +90,7 @@ internal object NotifyLocalCheck {
             // Stay on the device reader for a week even if the server briefly shows "ok" after our own observation.
             val seen = p.getLong("f_$id", 0L)
             if (!forbidden && !(seen > 0L && now - seen < STICKY_MS)) continue
-            if (now - p.getLong("t_$id", 0L) < MIN_GAP_MS) continue
+            if (!manual && now - p.getLong("t_$id", 0L) < MIN_GAP_MS) continue
             candidates.add(w)
         }
         candidates.sortBy { p.getLong("t_${it.optString("id")}", 0L) }

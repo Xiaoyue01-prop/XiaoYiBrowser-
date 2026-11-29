@@ -41,6 +41,19 @@ internal object NotifyBackground {
         }
     }
 
+    /** One immediate run of the same worker, for testing without waiting for the hourly schedule. */
+    fun runNow(c: Context) = guarded("run now submission failed") {
+        val app = c.applicationContext
+        operations.execute {
+            guarded("run now failed") {
+                val work = OneTimeWorkRequestBuilder<NotifyReleaseWorker>()
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .setInputData(workDataOf("manual" to true)).build()
+                WorkManager.getInstance(app).enqueueUniqueWork("summit-notify-now", ExistingWorkPolicy.REPLACE, work).result.get()
+            }
+        }
+    }
+
     fun stop(c: Context) {
         guarded("cancel submission failed") {
             val app = c.applicationContext
@@ -64,9 +77,11 @@ class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val c = applicationContext
         val account = AuthManager.account(c) ?: return Result.success()
+        val manual = inputData.getBoolean("manual", false)
+        NotifyLocalCheck.markWorker(c, "đang chạy")
         return try {
             // Sources that refuse the cloud Worker (403 / challenge) are read by a WebView on this device first.
-            try { NotifyLocalCheck.run(c, account) { !isStopped && AuthManager.account(c) == account } }
+            try { NotifyLocalCheck.run(c, account, manual) { !isStopped && AuthManager.account(c) == account } }
             catch (e: CancellationException) { throw e }
             catch (e: SummitCloud.Failure) { throw e }
             catch (e: Exception) { Log.e("SummitNotifyLocal", "local check failed", e) }
@@ -75,7 +90,7 @@ class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorke
             val events = AuthManager.backgroundRequest(c, account, "/v1/events").getJSONArray("events")
             val nm = c.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(NotifyBackground.CHANNEL, "Notify Me", NotificationManager.IMPORTANCE_DEFAULT))
-            if (c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED || !nm.areNotificationsEnabled() || nm.getNotificationChannel(NotifyBackground.CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) return Result.success()
+            if (c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED || !nm.areNotificationsEnabled() || nm.getNotificationChannel(NotifyBackground.CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) { NotifyLocalCheck.markWorker(c, "xong, nhưng thiếu quyền thông báo"); return Result.success() }
             for (i in 0 until events.length()) {
                 val e = events.getJSONObject(i)
                 val id = e.getString("id")
@@ -89,10 +104,12 @@ class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorke
                 if (AuthManager.account(c) != account) { nm.cancel(tag, 1); return Result.success() }
                 AuthManager.backgroundRequest(c, account, "/v1/events/ack", JSONObject().put("id", id))
             }
+            NotifyLocalCheck.markWorker(c, "xong")
             Result.success()
         } catch (e: CancellationException) { throw e }
         catch (e: SummitCloud.Failure) {
+            NotifyLocalCheck.markWorker(c, "lỗi " + e.code.take(40))
             if (e.code in setOf("google_token_missing", "google_sign_in_required", "google_account_mismatch", "session_ended", "session_expired", "unauthorized")) Result.success() else Result.retry()
-        } catch (_: Exception) { Result.retry() }
+        } catch (_: Exception) { NotifyLocalCheck.markWorker(c, "lỗi chung"); Result.retry() }
     }
 }

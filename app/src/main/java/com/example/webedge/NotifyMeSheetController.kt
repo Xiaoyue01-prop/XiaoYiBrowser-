@@ -426,6 +426,11 @@ internal class NotifyMeSheetController(
                     add(body, card().apply {
                         add(this, label(if (listLoaded) "${registered.size} đã đăng ký" else "Danh sách trên Cloudflare", 20f, bold = true))
                         add(this, label("Kiểm tra nền mỗi giờ · Android có thể trì hoãn.", 13f, true), 4)
+                        add(this, label("Lần chạy nền gần nhất: ${NotifyLocalCheck.workerSummary(activity)}", 13f, true), 4)
+                        add(this, button("Kiểm tra nền ngay") {
+                            NotifyBackground.runNow(activity)
+                            toast("Đã yêu cầu chạy. Đợi khoảng 1 phút rồi mở lại Notify Me.")
+                        }, 8)
                         add(this, button(if (busy) "Đang tải…" else "Đồng bộ danh sách") { refresh() }.apply { isEnabled = !busy }, 8)
                     })
                     if (registered.isEmpty()) add(body, card().apply {
