@@ -10,19 +10,23 @@ import androidx.work.*
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 internal object NotifyBackground {
     private const val NAME = "summit-notify-hourly"
+    private const val SYNC = "summit-notify-uploads"
     private const val NOW = "summit-notify-now"
     internal const val ONE_MINUTE_TEST = "summit-notify-one-minute"
     const val CHANNEL = "summit_notify_releases"
     private const val TAG = "SummitNotifyBackground"
     // Keep scheduling/cancellation ordered and off the Activity startup path.
     private val operations by lazy { Executors.newSingleThreadExecutor() }
-    val deliveryLock = Mutex()
+    private val statusReader by lazy { Executors.newSingleThreadExecutor() }
+    val checkLock = Mutex()
 
     private fun guarded(action: String, block: () -> Unit) {
         try { block() }
@@ -72,13 +76,15 @@ internal object NotifyBackground {
                     report("Đã xếp lịch thử sau 1 phút. Có thể đưa ứng dụng xuống nền.")
                     return@execute
                 }
-                var state = "đang chờ"
-                for (i in 0 until 12) {
-                    Thread.sleep(2000)
-                    state = stateOf(app, NOW)
-                    if (state != "đang chờ" && state != "đang chạy") break
+                statusReader.execute {
+                    var state = "đang chờ"
+                    for (i in 0 until 12) {
+                        Thread.sleep(2000)
+                        state = stateOf(app, NOW)
+                        if (state != "đang chờ" && state != "đang chạy") break
+                    }
+                    report("Chạy ngay: $state · Lịch mỗi giờ: ${stateOf(app, NAME)}")
                 }
-                report("Chạy ngay: $state · Lịch mỗi giờ: ${stateOf(app, NAME)}")
             } catch (e: Exception) { reportScheduleFailure(e, report) }
             catch (e: LinkageError) { reportScheduleFailure(e, report) }
         }
@@ -91,13 +97,27 @@ internal object NotifyBackground {
         report("Không xếp được lịch: ${cause.javaClass.simpleName}$detail")
     }
 
+    fun scheduleUploads(app: Context, session: String) = guarded("upload scheduling failed") {
+        operations.execute {
+            guarded("upload enqueue failed") enqueue@{
+                if (AuthManager.account(app) != session) return@enqueue
+                val work = OneTimeWorkRequestBuilder<NotifySyncWorker>()
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .setInputData(workDataOf("session" to session))
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                    .build()
+                WorkManager.getInstance(app).enqueueUniqueWork(SYNC, ExistingWorkPolicy.KEEP, work).result.get()
+            }
+        }
+    }
+
     fun stop(c: Context) {
         guarded("cancel submission failed") {
             val app = c.applicationContext
             operations.execute {
                 guarded("cancel failed") {
                     val manager = WorkManager.getInstance(app)
-                    for (name in listOf(NAME, NOW, ONE_MINUTE_TEST)) manager.cancelUniqueWork(name).result.get()
+                    for (name in listOf(NAME, NOW, ONE_MINUTE_TEST, SYNC)) manager.cancelUniqueWork(name).result.get()
                 }
             }
         }
@@ -113,52 +133,79 @@ internal object NotifyBackground {
 }
 
 class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorker(c, params) {
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val c = applicationContext
         val session = AuthManager.account(c)
         val testSession = inputData.getString("testSession")
-        if (testSession != null && testSession != session.orEmpty()) return Result.success()
+        if (testSession != null && testSession != session.orEmpty()) return@withContext Result.success()
         fun mark(status: String) {
             val prefix = if (NotifyBackground.ONE_MINUTE_TEST in tags) "Thử 1 phút · " else ""
-            NotifyLocalCheck.markWorker(c, prefix + status)
+            NotifyLocalCheck.markWorker(c, session, prefix + status)
         }
-        mark("bắt đầu")
-        val account = session ?: run { mark("chưa đăng nhập (trong nền)"); return Result.success() }
-        val manual = inputData.getBoolean("manual", false)
-        mark("đang chạy")
-        return try {
-            // Sources that refuse the cloud Worker (403 / challenge) are read by a WebView on this device first.
-            try { NotifyLocalCheck.run(c, account, manual) { !isStopped && AuthManager.account(c) == account } }
-            catch (e: CancellationException) { throw e }
-            catch (e: SummitCloud.Failure) { throw e }
-            catch (e: Exception) { Log.e("SummitNotifyLocal", "local check failed", e) }
-            catch (e: LinkageError) { Log.e("SummitNotifyLocal", "local check failed", e) }
-            AuthManager.backgroundRequest(c, account, "/v1/check", JSONObject())
-            val nm = c.getSystemService(NotificationManager::class.java)
-            NotifyMeNotifications.ensureChannel(nm)
-            if (c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED || !nm.areNotificationsEnabled() || nm.getNotificationChannel(NotifyBackground.CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) { mark("xong, nhưng thiếu quyền thông báo"); return Result.success() }
-            // A periodic check and a manual test can overlap. Read the queue inside the lock.
-            NotifyBackground.deliveryLock.withLock {
-                val events = AuthManager.backgroundRequest(c, account, "/v1/events").getJSONArray("events")
-                // Still deliver all alerts when a large backlog would take too long to prefetch.
-                val prefetchDeadline = SystemClock.elapsedRealtime() + 30_000L
-                for (i in 0 until events.length()) {
-                    val event = events.getJSONObject(i)
-                    val posted = NotifyReleaseDelivery.post(
-                        c, nm, account, event, allowPrefetch = SystemClock.elapsedRealtime() < prefetchDeadline,
-                    ) {
-                        !isStopped && AuthManager.account(c) == account
+        val account = session ?: run { mark("chưa đăng nhập (trong nền)"); return@withContext Result.success() }
+        val subject = AuthManager.subjectFor(c, account) ?: return@withContext Result.success()
+        val store = NotifyLocalStore.get(c)
+        val active = { !isStopped && AuthManager.account(c) == account }
+        try {
+            NotifyBackground.checkLock.withLock {
+                if (!active()) return@withLock Result.success()
+                mark("đang đọc trên máy")
+                NotifyCatalog.bootstrap(c, account) { AuthManager.backgroundRequest(c, account, "/v1/watches") }
+                val nm = c.getSystemService(NotificationManager::class.java)
+                NotifyMeNotifications.ensureChannel(nm)
+                val alertLock = Mutex()
+                suspend fun deliver() = alertLock.withLock {
+                    if (c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ||
+                        !nm.areNotificationsEnabled() || nm.getNotificationChannel(NotifyBackground.CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) {
+                        return@withLock
                     }
-                    if (!posted) return Result.success()
-                    AuthManager.backgroundRequest(c, account, "/v1/events/ack", JSONObject().put("id", event.getString("id")))
+                    val prefetchDeadline = SystemClock.elapsedRealtime() + 30_000L
+                    for (event in store.alerts(subject)) {
+                        if (!NotifyReleaseDelivery.post(
+                                c, nm, account, event.event(),
+                                allowPrefetch = SystemClock.elapsedRealtime() < prefetchDeadline, active = active,
+                            )) break
+                        store.alertDone(subject, event.id)
+                    }
                 }
+                deliver()
+                val checked = NotifyLocalEngine(store).check(
+                    subject, inputData.getBoolean("manual", false), active,
+                    read = { NotifyLocalCheck.read(c, it) }, onNew = { deliver() },
+                )
+                mark("đã đọc ${checked} nguồn trên máy")
+                Result.success()
             }
-            mark("xong")
-            Result.success()
         } catch (e: CancellationException) { throw e }
         catch (e: SummitCloud.Failure) {
-            mark("lỗi " + e.code.take(40))
-            if (e.code in setOf("google_token_missing", "google_sign_in_required", "google_account_mismatch", "session_ended", "session_expired", "unauthorized")) Result.success() else Result.retry()
-        } catch (_: Exception) { mark("lỗi chung"); Result.retry() }
+            mark("chưa tải được danh sách · ${e.code.take(40)}")
+            if (e.code in notifyAuthFailures) Result.success() else Result.retry()
+        } catch (e: Exception) {
+            Log.e("SummitNotifyBackground", "Local check failed", e)
+            mark("lỗi đọc trên máy")
+            Result.retry()
+        } finally {
+            if (active() && store.hasUploads(subject)) NotifyBackground.scheduleUploads(c, account)
+        }
+    }
+}
+
+/** Only submits confirmed changes, without reading source websites or polling the server. */
+class NotifySyncWorker(c: Context, params: WorkerParameters) : CoroutineWorker(c, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val c = applicationContext
+        val account = inputData.getString("session") ?: return@withContext Result.success()
+        val subject = AuthManager.subjectFor(c, account) ?: return@withContext Result.success()
+        val active = { !isStopped && AuthManager.account(c) == account }
+        try {
+            if (NotifyUploadQueue(NotifyLocalStore.get(c)).drain(subject, active) {
+                    val response = AuthManager.backgroundRequest(c, account, "/v1/sync-release", it)
+                    if (!response.optBoolean("ok")) throw SummitCloud.Failure("invalid_response")
+                }) Result.success() else Result.retry()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            Log.w("SummitNotifyBackground", "Upload postponed", e)
+            Result.retry()
+        }
     }
 }

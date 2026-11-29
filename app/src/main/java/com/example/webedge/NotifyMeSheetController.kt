@@ -13,6 +13,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -201,7 +202,8 @@ internal class NotifyMeSheetController(
         var draft = current
         var expanded = false
         var preview: JSONObject? = null
-        var registered = emptyList<JSONObject>()
+        var registered = emptyList<NotifyWatch>()
+        var blockedUploads = 0
         var listLoaded = false
         var busy = false
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -314,12 +316,28 @@ internal class NotifyMeSheetController(
                 finally { busy = false; if (active()) redraw() }
             }
         }
-        fun replaceList(response: JSONObject) {
-            val a = response.getJSONArray("watches")
-            registered = (0 until a.length()).map { a.getJSONObject(it) }
-            listLoaded = true
+        suspend fun loadLocalList() {
+            val account = sheetAccount ?: return
+            val (watches, initialized, blocked) = withContext(Dispatchers.IO) {
+                val subject = AuthManager.subjectFor(activity, account) ?: return@withContext Triple(emptyList(), false, 0)
+                val store = NotifyLocalStore.get(activity)
+                Triple(store.watches(subject), store.initialized(subject), store.blockedUploads(subject))
+            }
+            if (active()) {
+                registered = watches
+                listLoaded = initialized
+                blockedUploads = blocked
+                redraw()
+            }
         }
-        fun refresh() = network { replaceList(AuthManager.request(activity, sheetAccount, "/v1/watches")) }
+
+        fun refresh() = network {
+            NotifyCatalog.refresh(activity, sheetAccount) {
+                AuthManager.request(activity, sheetAccount, "/v1/watches")
+            }
+            loadLocalList()
+            NotifyBackground.schedule(activity)
+        }
         fun previewPage() {
             if (!active() || busy) return
             if (!sourceOK()) { toast("Trang đã thay đổi, hãy mở lại Notify Me"); return }
@@ -417,12 +435,14 @@ internal class NotifyMeSheetController(
                             val ticket = preview?.optJSONObject("ticket") ?: return@button
                             if (!sourceOK()) { toast("Trang đã thay đổi, hãy phân tích lại"); return@button }
                             network {
-                                val saved = AuthManager.request(activity, sheetAccount, "/v1/watches", JSONObject().put("ticket", ticket)).getJSONObject("watch")
+                                val saved = NotifyCatalog.add(activity, sheetAccount) {
+                                    AuthManager.request(activity, sheetAccount, "/v1/watches", JSONObject().put("ticket", ticket))
+                                }
                                 if (active()) {
                                     sheetAccount?.let {
-                                        NotifyReleaseOptions(instantOpen = d.instantOpen).save(activity, it, saved.getString("id"))
+                                        NotifyReleaseOptions(instantOpen = d.instantOpen).save(activity, it, saved.id)
                                     }
-                                    registered = listOf(saved) + registered.filter { it.optString("id") != saved.optString("id") }
+                                    loadLocalList()
                                     preview = null
                                     NotifyBackground.schedule(activity)
                                     if (activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 9041)
@@ -438,9 +458,12 @@ internal class NotifyMeSheetController(
                 }
                 1 -> {
                     add(body, card().apply {
-                        add(this, label(if (listLoaded) "${registered.size} đã đăng ký" else "Danh sách trên Cloudflare", 20f, bold = true))
-                        add(this, label("Kiểm tra nền mỗi giờ · Android có thể trì hoãn.", 13f, true), 4)
+                        add(this, label(if (listLoaded) "${registered.size} đã đăng ký" else "Danh sách theo dõi", 20f, bold = true))
+                        add(this, label("Đọc trên máy mỗi giờ · Android có thể trì hoãn.", 13f, true), 4)
                         add(this, label(lastRunText(), 13f, true).also { lastRunLabel = it }, 4)
+                        if (blockedUploads > 0) {
+                            add(this, label("$blockedUploads cập nhật bị máy chủ từ chối. Đồng bộ danh sách để thử lại.", 13f, true), 4)
+                        }
                         add(this, button("Kiểm tra nền ngay") {
                             toast("Đã yêu cầu chạy, đợi tối đa 25 giây để xem trạng thái…")
                             runTest(afterOneMinute = false)
@@ -452,21 +475,28 @@ internal class NotifyMeSheetController(
                     })
                     if (registered.isEmpty()) add(body, card().apply {
                         add(this, label(if (listLoaded) "Chưa có nội dung đăng ký" else "Chưa tải danh sách", 16f, bold = true))
-                        add(this, label("Bấm Đồng bộ danh sách để đọc dữ liệu D1.", 13f, true), 6)
+                        if (!listLoaded) add(this, label("Đồng bộ danh sách một lần để bắt đầu đọc trên máy.", 13f, true), 6)
                     }, 10)
                     registered.forEach { saved ->
-                        val url = saved.optString("url")
-                        val rowDraft = NotifyMeDraft.fromPage(url, saved.optString("title")) ?: return@forEach
-                        val unit = if (saved.optString("kind") == "episode") "Tập" else "Chương"
-                        val local = NotifyLocalCheck.summary(activity, saved.optString("id"))
-                        val item = pageCard(rowDraft, "$unit ${saved.optString("latest")} · ${saved.optString("status")}" + (local?.let { " · $it" } ?: "")) {
+                        val url = saved.url
+                        val rowDraft = NotifyMeDraft.fromPage(url, saved.title) ?: return@forEach
+                        val unit = if (saved.kind == "episode") "Tập" else "Chương"
+                        val status = when (saved.status) {
+                            "ok" -> "đọc trên máy: ok"
+                            "challenge" -> "web yêu cầu xác minh"
+                            "empty" -> "chưa thấy danh sách"
+                            "regressed" -> "trang đang hiện chương/tập cũ hơn"
+                            "loading", "" -> "chưa đọc được danh sách"
+                            else -> "lỗi đọc trên máy"
+                        }
+                        val item = pageCard(rowDraft, "$unit ${NotifyReleaseNumber.display(saved.latest)} · $status") {
                             expandedWatch = if (expandedWatch == url) null else url
                             render()
                         }
                         if (expandedWatch == url) {
                             divider(item)
-                            add(item, label("Đã đăng ký trên D1 · lịch nền mỗi giờ", 13f, true))
-                            val watchId = saved.getString("id")
+                            add(item, label("Lịch đọc trên máy mỗi giờ", 13f, true))
+                            val watchId = saved.id
                             sheetAccount?.let { account ->
                                 var options = NotifyReleaseOptions.get(activity, account, watchId)
                                 add(item, label("Live Update tự động khi có chương/tập mới.", 13f, true), 6)
@@ -480,9 +510,11 @@ internal class NotifyMeSheetController(
                                 dialog(AlertDialog.Builder(activity).setTitle("Bỏ theo dõi?").setMessage(rowDraft.title)
                                     .setNegativeButton("Hủy", null).setPositiveButton("Xóa") { _, _ ->
                                         network {
-                                            AuthManager.request(activity, sheetAccount, "/v1/watches/delete", JSONObject().put("id", watchId))
+                                            NotifyCatalog.delete(activity, sheetAccount, watchId) {
+                                                AuthManager.request(activity, sheetAccount, "/v1/watches/delete", JSONObject().put("id", watchId))
+                                            }
                                             sheetAccount?.let { NotifyReleaseOptions().save(activity, it, watchId) }
-                                            registered = registered.filter { it.optString("id") != saved.optString("id") }
+                                            loadLocalList()
                                             expandedWatch = null
                                         }
                                     })
@@ -534,9 +566,6 @@ internal class NotifyMeSheetController(
                     }
                 }
             }
-            add(body, card().apply {
-                add(this, label("WorkManager kiểm tra qua server.", 12f, true))
-            }, 12)
             if (resetScroll) scroll.scrollTo(0, 0)
         }
         val dark = GlassSystem.isDarkPage()
@@ -561,8 +590,12 @@ internal class NotifyMeSheetController(
             }
         }
         val stopObservingWorker = NotifyLocalCheck.observeWorker(activity) {
-            if (active()) lastRunLabel?.text = lastRunText()
+            if (active()) {
+                lastRunLabel?.text = lastRunText()
+                if (tab == 1) scope.launch { loadLocalList() }
+            }
         }
+        scope.launch { loadLocalList() }
         sheet.show("Notify Me", page, onDismiss = { stopObservingWorker(); stopObserving(); scope.cancel(); pendingDialog?.dismiss(); tones.clear() }, onPageToneChanged = { color ->
             control.applyPageTone(GlassSystem.isDarkPage(color), accent, GlassSystem.pageSecondaryText(color))
             tones.toList().forEach { it(color) }

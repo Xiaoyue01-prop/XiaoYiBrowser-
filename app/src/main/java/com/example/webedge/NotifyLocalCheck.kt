@@ -4,75 +4,51 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
-import android.util.Log
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import kotlin.coroutines.resume
 
-/**
- * On-device reader for watches whose source refuses the cloud Worker (HTTP 403 / Cloudflare challenge).
- * A real WebView loads the public page like a normal browser visit, the page's own scripts run, and only
- * numbered release links are sent to /v1/observe. No cookies or page HTML leave the device, no CAPTCHA is
- * solved or bypassed: if the page still shows a challenge the result is simply "challenge".
- */
+/** Reads numbered release links in a WebView using the existing read-only extractor. */
 internal object NotifyLocalCheck {
-    private const val TAG = "SummitNotifyLocal"
     private const val PREFS = "summit_notify_local"
-    private const val MAX_PER_RUN = 3
     private const val PAGE_TIMEOUT_MS = 30_000L
-    private const val MIN_GAP_MS = 45 * 60_000L
-    private const val STICKY_MS = 7 * 86_400_000L
-    private val selectorRe = Regex("^[A-Za-z0-9_.#\\s-]{1,180}\$")
-    private val authCodes = setOf("google_token_missing", "google_sign_in_required", "google_account_mismatch",
-        "session_ended", "session_expired", "unauthorized")
+    private val selectorRe = Regex("""^(?:[a-z][a-z0-9-]*)?(?:[.#][a-zA-Z_][\w-]*)*(?:\s+(?:[a-z][a-z0-9-]*)?(?:[.#][a-zA-Z_][\w-]*)*)*$""")
+    private val anchorRe = Regex("""(^|\s)a(?:[.#][\w-]+)*$""")
 
-    private class Page(val state: String, val links: JSONArray?)
+    fun validSelector(selector: String) = selector.length <= 180 &&
+        selectorRe.matches(selector) && anchorRe.containsMatchIn(selector) && selector.any { it == '.' || it == '#' }
+
+    data class Page(val state: String, val links: JSONArray? = null)
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
-    private fun record(c: Context, id: String, result: String) {
-        prefs(c).edit().putLong("t_$id", System.currentTimeMillis()).putString("r_$id", result).apply()
-    }
-
-    /** Short status for the Following card, or null if this watch was never read on the device. */
-    fun summary(c: Context, id: String): String? {
-        val p = prefs(c)
-        val t = p.getLong("t_$id", 0L)
-        val r = p.getString("r_$id", null) ?: return null
-        if (t == 0L) return null
-        val label = when (r) {
-            "ok" -> "ok"
-            "challenge" -> "bị challenge, cần mở trang"
-            "empty" -> "không thấy danh sách"
-            else -> r
-        }
-        val time = java.text.SimpleDateFormat("HH:mm dd/MM", java.util.Locale.getDefault()).format(java.util.Date(t))
-        return "đọc trên máy: $label · $time"
-    }
 
     fun clear(c: Context) { prefs(c).edit().clear().apply() }
 
     /** Last time the background worker ran at all, so a silent worker can be told apart from a failing reader. */
-    fun markWorker(c: Context, text: String) {
-        prefs(c).edit().putLong("w_t", System.currentTimeMillis()).putString("w_r", text).apply()
+    fun markWorker(c: Context, session: String?, text: String) {
+        if (AuthManager.account(c) != session) return
+        prefs(c).edit().putString("w_session", session).putLong("w_t", System.currentTimeMillis())
+            .putString("w_r", text).apply()
     }
 
     fun workerSummary(c: Context): String {
-        val p = prefs(c)
-        val t = p.getLong("w_t", 0L)
-        if (t == 0L) return "chưa chạy lần nào"
+        val data = prefs(c).all
+        val t = data["w_t"] as? Long ?: 0L
+        if (t == 0L || data["w_session"] != AuthManager.account(c)) return "chưa chạy lần nào"
         val time = java.text.SimpleDateFormat("HH:mm dd/MM", java.util.Locale.getDefault()).format(java.util.Date(t))
-        return "${p.getString("w_r", "")} · $time"
+        return "${(data["w_r"] as? String).orEmpty()} · $time"
     }
 
     fun observeWorker(c: Context, changed: () -> Unit): () -> Unit {
@@ -84,59 +60,14 @@ internal object NotifyLocalCheck {
         return { settings.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    /** Auth failures propagate to the caller; everything else is logged and skipped. */
-    suspend fun run(c: Context, account: String, manual: Boolean, active: () -> Boolean) {
-        val watches = AuthManager.backgroundRequest(c, account, "/v1/watches").optJSONArray("watches") ?: return
-        val now = System.currentTimeMillis()
-        val p = prefs(c)
-        val candidates = ArrayList<JSONObject>()
-        for (i in 0 until watches.length()) {
-            val w = watches.optJSONObject(i) ?: continue
-            val id = w.optString("id")
-            if (id.isEmpty()) continue
-            val forbidden = w.optString("status") == "source_forbidden" || w.optString("last_error") == "source_forbidden"
-            if (forbidden) p.edit().putLong("f_$id", now).apply()
-            // Stay on the device reader for a week even if the server briefly shows "ok" after our own observation.
-            val seen = p.getLong("f_$id", 0L)
-            if (!forbidden && !(seen > 0L && now - seen < STICKY_MS)) continue
-            if (!manual && now - p.getLong("t_$id", 0L) < MIN_GAP_MS) continue
-            candidates.add(w)
-        }
-        candidates.sortBy { p.getLong("t_${it.optString("id")}", 0L) }
-        for (w in candidates.take(MAX_PER_RUN)) {
-            if (!active()) return
-            checkOne(c, account, w, active)
-        }
-    }
-
-    private suspend fun checkOne(c: Context, account: String, w: JSONObject, active: () -> Boolean) {
-        val id = w.optString("id")
-        val url = w.optString("url")
-        val selector = w.optString("selector")
-        if (!url.startsWith("https://") || !selectorRe.matches(selector)) { record(c, id, "invalid_rule"); return }
-        val page = try { readPage(c, url, selector) }
-        catch (e: CancellationException) { throw e }
-        catch (e: Exception) { Log.w(TAG, "webview failed", e); record(c, id, "webview_error"); return }
-        catch (e: LinkageError) { Log.w(TAG, "webview unavailable", e); record(c, id, "webview_error"); return }
-        val links = page.links
-        if (page.state != "ok" || links == null || links.length() == 0) {
-            Log.i(TAG, "result=${page.state}")
-            record(c, id, page.state)
-            return
-        }
-        if (!active()) return
-        try {
-            AuthManager.backgroundRequest(c, account, "/v1/observe", JSONObject().put("id", id).put("links", links))
-            record(c, id, "ok")
-            Log.i(TAG, "observed ${links.length()} links")
-        } catch (e: SummitCloud.Failure) {
-            if (e.code in authCodes) throw e
-            Log.w(TAG, "observe rejected: ${e.code}")
-            record(c, id, "server_" + e.code.take(40))
-        }
-    }
-
     private fun norm(host: String?) = (host ?: "").lowercase().removePrefix("www.")
+
+    suspend fun read(c: Context, watch: NotifyWatch): Page {
+        val url = watch.url
+        val selector = watch.selector
+        if (!validSelector(selector) || NotifySavedRelease.validUrl(url) == null) return Page("invalid_rule")
+        return readPage(c, url, selector)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun readPage(c: Context, url: String, selector: String): Page {
@@ -157,7 +88,16 @@ internal object NotifyLocalCheck {
                     mediaPlaybackRequiresUserGesture = true
                     cacheMode = WebSettings.LOAD_DEFAULT
                 }
+                var mainError: String? = null
                 wv.webViewClient = object : WebViewClient() {
+                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                        if (request.isForMainFrame) mainError = "read_error"
+                    }
+
+                    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                        if (request.isForMainFrame) mainError = if (response.statusCode == 403) "challenge" else "http_${response.statusCode}"
+                    }
+
                     // Same site, HTTPS only. Anything else is blocked.
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                         !(request.url.scheme == "https" && norm(request.url.host) == host)
@@ -169,8 +109,16 @@ internal object NotifyLocalCheck {
                 var last = Page("loading", null)
                 delay(3000)
                 while (SystemClock.elapsedRealtime() < deadline) {
-                    parse(wv.eval(script))?.let { last = it }
-                    if (last.state == "ok") break
+                    mainError?.let { return@withContext Page(it) }
+                    val currentUrl = Uri.parse(wv.url.orEmpty())
+                    if (currentUrl.scheme == "https" && norm(currentUrl.host) == host) {
+                        val result = parse(withTimeoutOrNull(2_000L) { wv.eval(script) })
+                        mainError?.let { return@withContext Page(it) }
+                        if (result != null && wv.url == currentUrl.toString()) {
+                            last = result
+                            if (last.state == "ok") break
+                        }
+                    }
                     delay(2000)
                 }
                 last

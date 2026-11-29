@@ -25,3 +25,7 @@
 -keep class androidx.work.impl.WorkDatabase_Impl {
     public <init>();
 }
+
+-keep class com.example.webedge.NotifySyncWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}

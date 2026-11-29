@@ -9,7 +9,7 @@ import kotlinx.coroutines.withContext
 /** Summit service session obtained from the server after verified Google sign-in. */
 internal object SummitCloud {
     private const val BASE = "https://summit-notify.cestmalune.workers.dev"
-    private val routes = setOf("/v1/auth/google", "/v1/auth/refresh", "/v1/auth/logout", "/v1/account", "/v1/config", "/v1/analyze", "/v1/watches", "/v1/watches/delete", "/v1/check", "/v1/events", "/v1/events/ack", "/v1/observe")
+    private val routes = setOf("/v1/auth/google", "/v1/auth/refresh", "/v1/auth/logout", "/v1/account", "/v1/config", "/v1/analyze", "/v1/watches", "/v1/watches/delete", "/v1/sync-release")
     class Failure(val code: String) : Exception(code)
     fun validSession(token: String) = token.matches(Regex("nm3\\.[A-Za-z0-9_-]{43}\\.[0-9]{1,12}\\.[A-Za-z0-9_-]{43}"))
     suspend fun request(path: String, token: String?, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
@@ -17,7 +17,7 @@ internal object SummitCloud {
         val c = URL(BASE + path).openConnection() as HttpURLConnection
         try {
             c.instanceFollowRedirects = false
-            c.connectTimeout = 15000; c.readTimeout = if (path.startsWith("/v1/auth/")) 15000 else 90000
+            c.connectTimeout = 15000; c.readTimeout = if (path.startsWith("/v1/auth/") || path == "/v1/sync-release") 15000 else 90000
             c.useCaches = false
             c.requestMethod = if (body == null) "GET" else "POST"
             if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
@@ -32,9 +32,10 @@ internal object SummitCloud {
             }
             val status = c.responseCode
             val stream = if (status in 200..299) c.inputStream else c.errorStream
+            val responseLimit = if (path == "/v1/watches" && body == null) 524288 else 131072
             val bytes = stream?.use {
                 val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(4096)
-                while (true) { val n = it.read(buf); if (n < 0) break; if (out.size() + n > 131072) throw Failure("response_too_large"); out.write(buf, 0, n) }
+                while (true) { val n = it.read(buf); if (n < 0) break; if (out.size() + n > responseLimit) throw Failure("response_too_large"); out.write(buf, 0, n) }
                 out.toByteArray()
             } ?: throw Failure("http_$status")
             val result = runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrElse { throw Failure(if (status >= 500) "server_failure" else "invalid_response") }

@@ -164,16 +164,34 @@ async function body(req){
  try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>MAX_BODY){await reader.cancel();fail(413,'body_too_large')}chunks.push(value)}}finally{reader.releaseLock()}
  const bytes=new Uint8Array(n);let off=0;for(const c of chunks){bytes.set(c,off);off+=c.length}try{const v=JSON.parse(new TextDecoder().decode(bytes));if(!v||typeof v!=='object'||Array.isArray(v))throw Error();return v}catch{fail(400,'invalid_json')}
 }
-async function readLinks(env,url,selector){
+async function readLinks(env,url,selector,diag={}){
  if(!selectorOK(selector))fail(400,'invalid_selector');
- const target=allowedURL(url,env);const r=await fetch(target,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'text/html','User-Agent':'SummitNotify/0.1 (public page monitoring)'}});
- if(!r.ok||!r.headers.get('content-type')?.toLowerCase().includes('text/html')){await r.body?.cancel();throw Error('source_unavailable')}
- const max=512*1024;if(Number(r.headers.get('content-length'))>max){await r.body?.cancel();throw Error('source_too_large')}
+ const target=allowedURL(url,env);let current=target,r;const signal=AbortSignal.timeout(12000);
+ for(let hop=0;;hop++){
+  diag.stage='fetch';r=await fetch(current,{redirect:'manual',signal,headers:{Accept:'text/html','User-Agent':'SummitNotify/0.1 (public page monitoring)'}});
+  diag.httpStatus=r.status;diag.redirects=hop;
+  if(![301,302,303,307,308].includes(r.status))break;
+  const location=r.headers.get('location');await r.body?.cancel();
+  if(!location||hop>=3)throw Error('source_redirect_limit');
+  const next=allowedURL(location,env,current);
+  if(new URL(next).origin!==new URL(target).origin)throw Error('source_redirect_origin');
+  current=next;
+ }
+ diag.stage='response';
+ if(!r.ok){
+  // Headers only; the body is never read or logged. These tell a CDN challenge from a plain block.
+  const h=n=>(r.headers.get(n)||'').slice(0,60)||undefined;
+  diag.cfMitigated=h('cf-mitigated');diag.server=h('server');diag.contentType=h('content-type');diag.cfRay=r.headers.has('cf-ray')||undefined;diag.retryAfter=h('retry-after');
+  await r.body?.cancel();
+  throw Error(r.status===401||r.status===403?'source_forbidden':r.status===429?'source_rate_limited':'source_unavailable');
+ }
+ if(!r.headers.get('content-type')?.toLowerCase().includes('text/html')){diag.contentType=(r.headers.get('content-type')||'').slice(0,60)||undefined;await r.body?.cancel();throw Error('source_not_html')}
+ const max=2*1024*1024;if(Number(r.headers.get('content-length'))>max){await r.body?.cancel();throw Error('source_too_large')}
  // Stream with a hard decoded-byte limit; no script execution, cookies or auth headers.
- let bytes=0;const bounded=r.body.pipeThrough(new TransformStream({transform(chunk,controller){bytes+=chunk.byteLength;if(bytes>max)throw Error('source_too_large');controller.enqueue(chunk)}}));
+ diag.stage='extract';let bytes=0;const bounded=r.body.pipeThrough(new TransformStream({transform(chunk,controller){bytes+=chunk.byteLength;diag.bytes=bytes;if(bytes>max)throw Error('source_too_large');controller.enqueue(chunk)}}));
  const links=[];let active=null;
  const rewritten=new HTMLRewriter().on(selector,{element(e){if(links.length>=250){active=null;return}const l={label:'',url:e.getAttribute('href')||''};active=l;links.push(l);e.onEndTag(()=>{if(active===l)active=null})},text(t){if(active&&active.label.length<150)active.label+=t.text.slice(0,150-active.label.length)}}).transform(new Response(bounded,{headers:{'Content-Type':r.headers.get('content-type')}}));
- const rd=rewritten.body.getReader();try{while(!(await rd.read()).done){}}finally{rd.releaseLock()}return links;
+ const rd=rewritten.body.getReader();try{while(!(await rd.read()).done){}}finally{rd.releaseLock()}diag.links=links.length;return links.map(l=>{try{return {...l,url:new URL(l.url,current).href}}catch{return l}});
 }
 function groupsFrom(v,env,base){
  if(!Array.isArray(v)||v.length<1||v.length>5)fail(400,'invalid_groups');
@@ -239,13 +257,65 @@ async function record(env,w,found,now){
  if(found.number<w.latest||found.url!==w.latest_url)fail(422,'source_regressed');
  await env.DB.prepare("UPDATE notify_watches_v2 SET checked_at=?,next_check=?,status='ok',failures=0 WHERE account_id=? AND id=? AND revision=? AND checked_at<=?").bind(now,now+HOUR+GRACE,w.account_id,w.id,w.revision,now).run();
 }
+// Failure classes. source_forbidden: the site refuses the Worker; retrying often does not help and is not bypassed.
+const FORBIDDEN=['source_forbidden'],TRANSIENT=['source_unavailable','source_rate_limited','source_timeout','source_network_error','source_redirect_limit'];
+const BACKOFF_HOURS={forbidden:[6,12,24],transient:[1,2,4,6],review:[1,2,4,6]};
+function classify(reason){return FORBIDDEN.includes(reason)?'forbidden':TRANSIENT.includes(reason)?'transient':'review'}
+const STATUS={forbidden:'source_forbidden',transient:'transient_error',review:'needs_review'};
+// Best effort: older D1 without migration-v3 keeps working, only without attempt metadata.
+async function markAttempt(env,w,now,error,http){
+ try{await env.DB.prepare('UPDATE notify_watches_v2 SET last_attempt=?,last_error=?,last_http_status=? WHERE account_id=? AND id=?').bind(now,error,http??null,w.account_id,w.id).run()}catch{}
+}
 async function tick(env,accountId=null){
- const now=Date.now();const w=accountId===null?await env.DB.prepare('SELECT * FROM notify_watches_v2 WHERE next_check<=? ORDER BY next_check LIMIT 1').bind(now).first():await env.DB.prepare('SELECT * FROM notify_watches_v2 WHERE account_id=? AND next_check<=? ORDER BY next_check LIMIT 1').bind(accountId,now).first();if(!w)return;
- try{const found=latest(await readLinks(env,w.url,w.selector),w.kind,w.url,env);if(!found)throw Error('selector_missing');await record(env,w,found,now)}catch{await env.DB.prepare("UPDATE notify_watches_v2 SET status='needs_review',failures=failures+1,next_check=? WHERE account_id=? AND id=? AND revision=? AND next_check<=?").bind(now+Math.min(6,2**Math.min(w.failures,3))*HOUR,w.account_id,w.id,w.revision,now).run()}
+ const now=Date.now();const w=accountId===null?await env.DB.prepare('SELECT * FROM notify_watches_v2 WHERE next_check<=? ORDER BY next_check LIMIT 1').bind(now).first():await env.DB.prepare('SELECT * FROM notify_watches_v2 WHERE account_id=? AND next_check<=? ORDER BY next_check LIMIT 1').bind(accountId,now).first();
+ if(!w){console.log(JSON.stringify({event:'notify_check',result:'no_due_watch'}));return {result:'no_due_watch'}}
+ const diag={stage:'start',previous:w.latest};const started=Date.now();
+ try{
+  const links=await readLinks(env,w.url,w.selector,diag);diag.stage='recognize';
+  const found=latest(links,w.kind,w.url,env);if(!found)throw Error('selector_missing');
+  diag.detected=found.number;diag.stage='record';await record(env,w,found,now);
+  await markAttempt(env,w,now,null,diag.httpStatus);
+  console.log(JSON.stringify({event:'notify_check',result:'ok',...diag,durationMs:Date.now()-started}));
+  return {result:'ok'};
+ }catch(e){
+  const known=['source_unavailable','source_not_html','source_forbidden','source_rate_limited','source_too_large','source_redirect_limit','source_redirect_origin','selector_missing','source_regressed','url_not_allowed','invalid_selector'];
+  const reason=known.includes(e?.message)?e.message:['TimeoutError','AbortError'].includes(e?.name)?'source_timeout':diag.stage==='fetch'?'source_network_error':diag.stage==='record'?'record_error':'source_parse_error';
+  const kind=classify(reason),hours=BACKOFF_HOURS[kind],delay=hours[Math.min(w.failures,hours.length-1)]*HOUR;
+  console.warn(JSON.stringify({event:'notify_check',result:'failed',reason,class:kind,...diag,durationMs:Date.now()-started}));
+  // The last known release is never touched. Not scheduled again before the backoff has elapsed.
+  await env.DB.prepare('UPDATE notify_watches_v2 SET status=?,failures=failures+1,next_check=? WHERE account_id=? AND id=? AND revision=? AND next_check<=?').bind(STATUS[kind],now+delay,w.account_id,w.id,w.revision,now).run();
+  await markAttempt(env,w,now,reason,diag.httpStatus);
+  return {result:'failed',reason,class:kind};
+ }
+}
+// Accept one independently verified local observation. D1 serializes both statements
+// in the same transaction. The second statement also serves idempotent HTTP retries.
+async function syncRelease(env, accountId, payload) {
+ if (!idOK(payload.id) || typeof payload.label !== 'string' || payload.label.length > 120 ||
+     typeof payload.url !== 'string') fail(400, 'invalid_observation');
+ const watch = await env.DB.prepare('SELECT url,kind FROM notify_watches_v2 WHERE account_id=? AND id=?')
+   .bind(accountId, payload.id).first();
+ if (!watch) fail(404, 'watch_not_found');
+ const url = allowedURL(payload.url, env, watch.url);
+ const found = latest([{label:payload.label, url}], watch.kind, watch.url, env);
+ if (!found) fail(422, 'no_numbered_release');
+ const now = Date.now();
+ await env.DB.batch([
+   env.DB.prepare(`UPDATE notify_watches_v2
+      SET latest=?, latest_url=?, revision=revision+1, checked_at=?, next_check=?, status='ok', failures=0
+      WHERE account_id=? AND id=? AND latest<?`)
+     .bind(found.number, found.url, now, now+HOUR+GRACE, accountId, payload.id, found.number),
+   env.DB.prepare(`INSERT OR IGNORE INTO notify_events_v2(id,account_id,watch_id,revision,number,url,created_at)
+      SELECT id || ':' || revision,account_id,id,revision,latest,latest_url,?
+      FROM notify_watches_v2 WHERE account_id=? AND id=? AND revision>0 AND latest=? AND latest_url=?
+        AND changes()=1`)
+     .bind(now, accountId, payload.id, found.number, found.url),
+ ]);
+ return json({ok:true});
 }
 async function handler(req,env){
  const path=new URL(req.url).pathname,method=req.method;
- if(path==='/'&&method==='GET')return json({service:'summit-notify',version:'0.3.3-unified-auth'});
+ if(path==='/'&&method==='GET')return json({service:'summit-notify',version:'0.4.0-local-first'});
  if (method === 'POST' && path.startsWith('/v1/auth/')) {
   configured(env);
   if (typeof env.AUTH_LIMIT?.limit !== 'function') fail(503,'auth_limit_config');
@@ -265,10 +335,10 @@ async function handler(req,env){
  const principal=await authenticate(req,env),accountId=principal.accountId;
  if(path==='/v1/account' && method==='GET' && !principal.admin)
   return json({authenticated:true,plan:'preview',services:{notifyMe:true},billingEnabled:false});
- if(!env.AI)fail(503,'bindings_missing');
- if(path==='/v1/health'&&method==='GET'){await env.DB.prepare('SELECT COUNT(*) AS n FROM notify_watches_v2').first();return json({db:true,aiBinding:true,aiTested:false})}
+ if(path==='/v1/health'&&method==='GET'){if(!env.AI)fail(503,'bindings_missing');await env.DB.prepare('SELECT COUNT(*) AS n FROM notify_watches_v2').first();return json({db:true,aiBinding:true,aiTested:false})}
  if(path==='/v1/health/ai'&&method==='POST'){
   if(!principal.admin)fail(403,'admin_only');
+  if(!env.AI)fail(503,'bindings_missing');
   await aiBudget(env);let r;
   try{r=await env.AI.run(MODEL,{messages:[{role:'system',content:'Output a JSON object with exactly one boolean field ok, set to true.'},{role:'user',content:'Health check'}],max_tokens:128,temperature:0,response_format:{type:'json_schema',json_schema:HEALTH_SCHEMA}})}catch{fail(502,'ai_unavailable')}
   const a=parseAI(r);if(a?.ok!==true)return json({error:'ai_response_invalid',diagnostic:responseShape(r)},502);
@@ -277,8 +347,12 @@ async function handler(req,env){
  if(principal.admin)fail(403,'account_required');
  if(path==='/v1/watches'&&method==='GET')return json({watches:(await env.DB.prepare('SELECT * FROM notify_watches_v2 WHERE account_id=? ORDER BY checked_at DESC').bind(accountId).all()).results});
  if(path==='/v1/config'&&method==='GET')return json({hosts:(env.ALLOWED_HOSTS||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean),intervalMinutes:60});
- if(path==='/v1/check'&&method==='POST'){await tick(env,accountId);return json({ok:true})}
- if(path==='/v1/analyze'&&method==='POST')return json(await analyze(env,await body(req),accountId));
+ if(path==='/v1/check'&&method==='POST'){const r=await tick(env,accountId);return json({ok:true,...r})}
+ if(path==='/v1/analyze'&&method==='POST'){
+  if(!env.AI)fail(503,'bindings_missing');
+  return json(await analyze(env,await body(req),accountId));
+ }
+ if(path==='/v1/sync-release'&&method==='POST')return syncRelease(env,accountId,await body(req));
  if(path==='/v1/watches'&&method==='POST')return json({watch:await confirm(env,await body(req),accountId)},201);
  if(path==='/v1/observe'&&method==='POST'){
  const b=await body(req);if(!idOK(b.id)||!Array.isArray(b.links)||b.links.length<1||b.links.length>250)fail(400,'invalid_observation');

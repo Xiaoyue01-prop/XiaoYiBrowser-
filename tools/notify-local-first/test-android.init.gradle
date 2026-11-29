@@ -1,0 +1,16 @@
+beforeProject { project ->
+    if (project.name != 'app') return
+    project.plugins.withId('com.android.application') {
+        project.android.sourceSets.test.java.srcDir(project.rootProject.file('tools/notify-local-first/android'))
+        project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.16.1')
+        project.dependencies.add('testImplementation', 'androidx.work:work-testing:2.10.1')
+        project.tasks.withType(Test).configureEach {
+            def testJava = System.getProperty('notifyLocalTestJava')
+            if (testJava != null) executable = testJava
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            ['https.proxyHost','https.proxyPort','http.proxyHost','http.proxyPort','javax.net.ssl.trustStore'].each { key ->
+                if (System.getProperty(key) != null) systemProperty key, System.getProperty(key)
+            }
+        }
+    }
+}
