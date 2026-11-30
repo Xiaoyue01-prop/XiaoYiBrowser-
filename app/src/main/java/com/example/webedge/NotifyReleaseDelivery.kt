@@ -21,6 +21,8 @@ import androidx.webkit.WebViewOutcomeReceiver
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -57,7 +59,6 @@ internal data class NotifyReleaseOptions(
 
 internal object NotifyReleaseDelivery {
     private const val TAG = "SummitNotifyDelivery"
-    private const val PREFETCH_TIMEOUT_MS = 8_000L
 
     suspend fun post(
         context: Context,
@@ -111,12 +112,12 @@ internal object NotifyReleaseDelivery {
         }
         // Publish the release before any speculative network activity. Keep the original opt-in.
         if (posted && allowPrefetch && options.instantOpen && item != null) {
-            prepare(context, account, item, active)
+            prepare(context, account, item, active = active)
         }
         return posted
     }
 
-    internal enum class Preparation { READY, NETWORK_ERROR, SOURCE_ERROR, FALLBACK, CANCELLED }
+    internal enum class Preparation { READY, NETWORK_ERROR, SOURCE_ERROR, TIMEOUT, FALLBACK, CANCELLED }
     private val preparationLock = Mutex()
     // Only one recently prepared release is remembered; Chromium owns the cache itself.
     private data class Warm(val account: String, val item: NotifySavedRelease, val time: Long)
@@ -139,10 +140,11 @@ internal object NotifyReleaseDelivery {
                 Preparation.READY -> "Sẵn sàng để mở"
                 Preparation.NETWORK_ERROR -> "Lỗi kết nối mạng"
                 Preparation.SOURCE_ERROR -> "Không thể tải trang · thử lại"
+                Preparation.TIMEOUT -> "Kết nối chậm, vui lòng thử lại"
                 else -> "Đang chuẩn bị…"
             }
             val color = when (state) {
-                Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR -> Color.rgb(255, 159, 10)
+                Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR, Preparation.TIMEOUT -> Color.rgb(255, 159, 10)
                 else -> Color.rgb(184, 165, 255)
             }
             val open = NotifyReleaseActions.open(context, account, item)
@@ -156,7 +158,7 @@ internal object NotifyReleaseDelivery {
                 .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
             NotifyMeNotifications.requestLiveUpdate(builder, manager, when (state) {
                 Preparation.READY -> "Sẵn sàng"
-                Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR -> "Thử lại"
+                Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR, Preparation.TIMEOUT -> "Thử lại"
                 else -> "Đang chuẩn bị"
             })
             builder.setColor(color)
@@ -179,34 +181,61 @@ internal object NotifyReleaseDelivery {
             manager.notify(NotifyReleaseActions.tag(item.id), 1, builder.build())
         }
 
-    private fun offline(context: Context): Boolean {
+    internal fun offline(context: Context): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         return cm.activeNetwork?.let { cm.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } != true
     }
 
     @OptIn(Profile.ExperimentalUrlPrefetch::class)
     internal suspend fun prepare(context: Context, account: String, item: NotifySavedRelease,
+                                 timeoutMillis: Long = NotifyOpenTiming.MAX_PHASE_TWO_MS,
                                  active: () -> Boolean): Preparation {
         try {
-            return withTimeoutOrNull(PREFETCH_TIMEOUT_MS) {
-                preparationLock.withLock {
-                    withContext(Dispatchers.Main) {
-                        if (!active() || !isPending(context, account, item)) return@withContext Preparation.CANCELLED
-                        if (offline(context)) return@withContext Preparation.NETWORK_ERROR
-                        val cached = warm
-                        if (cached?.account == account && cached.item == item &&
-                            SystemClock.elapsedRealtime() - cached.time < 300_000L) return@withContext Preparation.READY
-                        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
-                            !WebViewFeature.isFeatureSupported(WebViewFeature.PROFILE_URL_PREFETCH)) return@withContext Preparation.FALLBACK
-                        val profile = ProfileStore.getInstance().getProfile(Profile.DEFAULT_PROFILE_NAME)
-                            ?: return@withContext Preparation.FALLBACK
-                        val result = awaitPrefetch(profile, item.url)
-                        if (!active() || !isPending(context, account, item)) return@withContext Preparation.CANCELLED
-                        if (result == Preparation.READY) warm = Warm(account, item, SystemClock.elapsedRealtime())
-                        result
+            // Bound the entire attempt, including time spent waiting for another prefetch.
+            return withTimeoutOrNull(timeoutMillis) {
+                withContext(Dispatchers.Main) {
+                    coroutineScope {
+                        val work = async {
+                            preparationLock.withLock {
+                                if (!active() || !isPending(context, account, item)) return@withLock Preparation.CANCELLED
+                                if (offline(context)) return@withLock Preparation.NETWORK_ERROR
+                                val cached = warm
+                                if (cached?.account == account && cached.item == item &&
+                                    SystemClock.elapsedRealtime() - cached.time < 300_000L) return@withLock Preparation.READY
+                                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
+                                    !WebViewFeature.isFeatureSupported(WebViewFeature.PROFILE_URL_PREFETCH)) return@withLock Preparation.FALLBACK
+                                val profile = ProfileStore.getInstance().getProfile(Profile.DEFAULT_PROFILE_NAME)
+                                    ?: return@withLock Preparation.FALLBACK
+                                val result = awaitPrefetch(profile, item.url)
+                                if (!active() || !isPending(context, account, item)) return@withLock Preparation.CANCELLED
+                                if (result == Preparation.READY) warm = Warm(account, item, SystemClock.elapsedRealtime())
+                                result
+                            }
+                        }
+                        try {
+                            // Check only during a bounded attempt. Cancelling the child also
+                            // cancels Chromium prefetch through its CancellationSignal.
+                            var result: Preparation? = null
+                            while (result == null) {
+                                if (!active() || !isPending(context, account, item)) {
+                                    result = Preparation.CANCELLED
+                                } else if (offline(context)) {
+                                    result = Preparation.NETWORK_ERROR
+                                } else {
+                                    result = withTimeoutOrNull(NotifyOpenTiming.CONNECTION_CHECK_MS) { work.await() }
+                                }
+                            }
+                            result
+                        } finally {
+                            work.cancel()
+                        }
                     }
                 }
-            } ?: if (offline(context)) Preparation.NETWORK_ERROR else Preparation.FALLBACK
+            } ?: when {
+                !active() || !isPending(context, account, item) -> Preparation.CANCELLED
+                offline(context) -> Preparation.NETWORK_ERROR
+                else -> Preparation.TIMEOUT
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

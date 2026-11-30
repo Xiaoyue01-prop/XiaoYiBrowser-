@@ -8,12 +8,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.net.URI
 import org.json.JSONObject
@@ -199,20 +201,47 @@ class NotifyReleaseOpenActivity : Activity() {
     private fun begin(request: Intent) {
         val (account, item) = NotifyReleaseActions.pendingOpen(this, request) ?: run { finishRelay(); return }
         if (!NotifyReleaseDelivery.phaseTwo(this, account, item)) { finishRelay(); return }
+        val phaseStartedAt = SystemClock.elapsedRealtime()
         loading = account to item
         removeAccountObserver = AuthManager.observeAccount(this) {
             if (AuthManager.subjectFor(this, account) == null) runOnUiThread { finishRelay() }
         }
         attempt = scope.launch {
             try {
-                val result = NotifyReleaseDelivery.prepare(this@NotifyReleaseOpenActivity, account, item) {
+                var result = NotifyReleaseDelivery.prepare(this@NotifyReleaseOpenActivity, account, item,
+                    timeoutMillis = NotifyOpenTiming.remainingBudgetMillis(phaseStartedAt, SystemClock.elapsedRealtime())) {
                     !isFinishing && !isDestroyed
                 }
                 if (!NotifyReleaseDelivery.isPending(this@NotifyReleaseOpenActivity, account, item)) return@launch
+                // Hold the opening rhythm, not the network operation. Errors bypass the minimum.
+                // Check connection and pending state during the remaining transition as well.
+                if (result == NotifyReleaseDelivery.Preparation.READY ||
+                    result == NotifyReleaseDelivery.Preparation.FALLBACK) {
+                    while (true) {
+                        if (isFinishing || isDestroyed ||
+                            !NotifyReleaseDelivery.isPending(this@NotifyReleaseOpenActivity, account, item)) return@launch
+                        if (NotifyReleaseDelivery.offline(this@NotifyReleaseOpenActivity)) {
+                            result = NotifyReleaseDelivery.Preparation.NETWORK_ERROR
+                            break
+                        }
+                        val now = SystemClock.elapsedRealtime()
+                        if (NotifyOpenTiming.remainingBudgetMillis(phaseStartedAt, now) == 0L) {
+                            result = NotifyReleaseDelivery.Preparation.TIMEOUT
+                            break
+                        }
+                        val remaining = NotifyOpenTiming.remainingMillis(phaseStartedAt, now)
+                        if (remaining == 0L) break
+                        delay(minOf(remaining, NotifyOpenTiming.CONNECTION_CHECK_MS))
+                    }
+                }
+                // Xem sau, dismissal or account changes during the delay must win over open.
+                if (isFinishing || isDestroyed ||
+                    !NotifyReleaseDelivery.isPending(this@NotifyReleaseOpenActivity, account, item)) return@launch
                 loading = null
                 when (result) {
                     NotifyReleaseDelivery.Preparation.NETWORK_ERROR,
-                    NotifyReleaseDelivery.Preparation.SOURCE_ERROR -> {
+                    NotifyReleaseDelivery.Preparation.SOURCE_ERROR,
+                    NotifyReleaseDelivery.Preparation.TIMEOUT -> {
                         NotifyReleaseDelivery.phaseTwo(this@NotifyReleaseOpenActivity, account, item, result)
                         return@launch
                     }
