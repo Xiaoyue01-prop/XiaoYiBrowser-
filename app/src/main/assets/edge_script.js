@@ -61,10 +61,11 @@ if (location.origin === 'https://appassets.androidplatform.net' && location.path
 var rootReserveStyle = null, rootReserveDirty = true, rootReserveKey = '';
 function syncRootReserve(){
   var root = document.documentElement;
-  if (!root || viewportZoomed()) return;
+  if (!root) return;
   var scale = viewportScale();
   var top = window.__edgeMode ? topReserveCss() : 0;
   var bottom = (window.__edgeScrollBottom || 0) / scale;
+  if ((top || bottom) && viewportZoomed()) return;
   var key = top + ',' + bottom;
   if (!rootReserveDirty && rootReserveKey === key) return;
   rootReserveDirty = false;

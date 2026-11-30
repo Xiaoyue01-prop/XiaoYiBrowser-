@@ -35,6 +35,7 @@ object Constants {
 
     // === Kích thước chung ===
     const val BOTTOM_BAR_HEIGHT_DP = 40
+    const val WEB_TOOLBAR_GAP_DP = 6
 
     // Chiều cao tối đa của thẻ menu, tính theo tỉ lệ chiều cao màn hình (vượt thì danh sách bên trong cuộn).
     const val MENU_MAX_HEIGHT_FRACTION = 0.70f

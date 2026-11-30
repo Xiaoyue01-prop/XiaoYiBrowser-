@@ -72,16 +72,23 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun adaptiveBottomReserve(): Int = if (::web.isInitialized && ::ambientBottom.isInitialized &&
         toolbar.isCreated && adaptiveViewport.isAdaptive(web) && barPresent && !isFullscreenVideoShowing() &&
         imeBottom == 0 && readerModeController?.isActive != true && !isInPictureInPictureMode) {
-        insetBottom + dp(BOTTOM_BAR_HEIGHT_DP + 10)
+        // Keep a stable boundary above the expanded toolbar, including clearance for its controls.
+        insetBottom + dp(BOTTOM_BAR_HEIGHT_DP) + dp(10) + dp(Constants.WEB_TOOLBAR_GAP_DP)
     } else 0
 
     private fun applyAdaptiveLayout() {
         if (!::ambientBottom.isInitialized || !::web.isInitialized) return
         val lp = web.layoutParams as? FrameLayout.LayoutParams ?: return
         val reserve = adaptiveBottomReserve()
-        val bottom = maxOf(imeBottom, reserve)
-        if (lp.bottomMargin != bottom) { lp.bottomMargin = bottom; web.layoutParams = lp }
         val visible = reserve > 0
+        val top = if (visible || !store.edgeMode) insetTop else 0
+        val bottom = maxOf(imeBottom, reserve)
+        // Size the layout viewport itself so fixed elements, viewport units and scroll snap share its bounds.
+        if (lp.topMargin != top || lp.bottomMargin != bottom) {
+            lp.topMargin = top
+            lp.bottomMargin = bottom
+            web.layoutParams = lp
+        }
         val wasVisible = ambientBottom.visibility == View.VISIBLE
         if (wasVisible != visible) {
             pillBackdropSampler?.reset()
@@ -90,6 +97,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val ambientLp = ambientBottom.layoutParams as FrameLayout.LayoutParams
         if (ambientLp.height != reserve) { ambientLp.height = reserve; ambientBottom.layoutParams = ambientLp }
         ambientBottom.visibility = if (visible) View.VISIBLE else View.GONE
+        if (wasVisible != visible) topFadeController.update()
         if (visible) {
             val dark = pageBackgrounds[web]?.color?.let { GlassSystem.isDarkPage(it) } ?: store.webDarkMode
             ambientBottom.setTone(dark)
@@ -549,7 +557,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private val topFadeController: TopFadeController = TopFadeController(
         activity = this,
         root = { root },
-        isEdgeMode = { store.edgeMode },
+        isEdgeMode = { store.edgeMode && adaptiveBottomReserve() == 0 },
         insetTop = { insetTop },
         pageBackground = { pageBg },
         isNight = { GlassSystem.isDarkPageCanvas() }
@@ -1241,14 +1249,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         (bottomFade.layoutParams as FrameLayout.LayoutParams).height =
             maxOf(insetBottom, imeBottom) + dp(80)
 
-        val webLp = web.layoutParams as FrameLayout.LayoutParams
-        webLp.topMargin = if (store.edgeMode) 0 else insetTop
-        webLp.bottomMargin = maxOf(imeBottom, adaptiveBottomReserve())
-        web.layoutParams = webLp
-        applyAdaptiveLayout()
-
-        topFadeController.update()
         updateBarVisibility()
+        topFadeController.update()
         if (::menu.isInitialized) menu.relayout()
         root.requestLayout()
         readerModeController?.updateInsets()

@@ -39,12 +39,12 @@ class PageEdgeController(
         val target = host.web ?: return
         val generation = ++injectionGeneration
         val d = host.density
-        val edge = host.isEdgeMode
-        val insetCss = (host.insetTop / d).toInt()
+        val adaptive = host.isAdaptiveViewport
+        val insetCss = if (adaptive) 0 else (host.insetTop / d).toInt()
         // Giữ khoảng cuộn cuối trang theo toolbar mở rộng để thanh thu gọn không làm bố cục nhảy.
-        val scrollBottom = if (host.isAdaptiveViewport || host.imeBottom > 0 || host.isFullscreenVideoShowing) 0
+        val scrollBottom = if (adaptive || host.imeBottom > 0 || host.isFullscreenVideoShowing) 0
             else ((host.insetBottom + dp(bottomBarHeightDp + 16)) / d).toInt()
-        val mode = if (edge) "1" else "0"
+        val mode = if (host.isEdgeMode && !adaptive) "1" else "0"
         val bottom = bottomReserveCss()
         // Trang đã nạp script rồi thì chỉ cập nhật vài con số; chỉ gửi cả đoạn script dài khi trang chưa có.
         target.evaluateJavascript(
@@ -79,7 +79,7 @@ class PageEdgeController(
         if (host.isAdaptiveViewport || !host.hasBar || !host.barPresent || host.isFullscreenVideoShowing) return 0
         val half = dp(bottomBarHeightDp) / 2f
         val barTop = maxOf(host.insetBottom, host.imeBottom) + dp(10) + half +
-            half * (if (host.barHidden) 0.62f else 1f) + dp(6)
+            half * (if (host.barHidden) 0.62f else 1f) + dp(Constants.WEB_TOOLBAR_GAP_DP)
         return (maxOf(0f, barTop - host.imeBottom) / host.density).toInt()
     }
 
