@@ -156,13 +156,32 @@ internal object NotifyReleaseDelivery {
                 .setDeleteIntent(NotifyReleaseActions.dismiss(context, account, item))
                 .addAction(Notification.Action.Builder(null, "Xem sau", NotifyReleaseActions.later(context, account, item)).build())
                 .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
-            NotifyMeNotifications.requestLiveUpdate(builder, manager, when (state) {
+            val liveRequested = NotifyMeNotifications.requestLiveUpdate(builder, manager, when (state) {
                 Preparation.READY -> "Sẵn sàng"
                 Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR, Preparation.TIMEOUT -> "Thử lại"
                 else -> "Đang chuẩn bị"
             })
             builder.setColor(color)
-            manager.notify(NotifyReleaseActions.tag(item.id), 1, builder.build())
+            val tag = NotifyReleaseActions.tag(item.id)
+            // AVD is a native resource; SystemUI/OEM owns playback. Never drive
+            // animation by repeatedly posting notifications or starting a service.
+            if (liveRequested) {
+                val animatedIcon = when (state) {
+                    Preparation.READY, Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR,
+                    Preparation.TIMEOUT, Preparation.CANCELLED -> R.drawable.ic_stat_intelligent_idle
+                    else -> R.drawable.ic_stat_intelligent_active
+                }
+                try {
+                    // Verify local inflation; this cannot prove OEM playback support.
+                    if (context.getDrawable(animatedIcon) is android.graphics.drawable.AnimatedVectorDrawable) {
+                        manager.notify(tag, 1, builder.setSmallIcon(animatedIcon).build())
+                        return@synchronized true
+                    }
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "Animated notification icon unavailable; using static Nebula", e)
+                }
+            }
+            manager.notify(tag, 1, builder.setSmallIcon(R.drawable.ic_stat_intelligent).build())
             true
         }
 
