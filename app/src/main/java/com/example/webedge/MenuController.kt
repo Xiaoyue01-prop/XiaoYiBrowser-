@@ -726,6 +726,9 @@ class MenuController(
         val box = LinearLayout(activity)
         box.orientation = LinearLayout.VERTICAL
         box.setPadding(0, dp(8), 0, dp(8))
+        val mainRows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val items = if (kind == Kind.MAIN) mainRows else box
+        val rowHeight = dp(50)
 
         fun cell(row: LinearLayout, label: String, path: String, action: () -> Unit) {
             val c = LinearLayout(activity)
@@ -772,13 +775,13 @@ class MenuController(
                 action()
             }
             AnimationSystem.press(r, Constants.PRESS_SCALE_ROW)
-            box.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)))
+            items.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowHeight))
         }
 
-        fun gap() {
+        fun gap(parent: LinearLayout = items) {
             val g = View(activity)
             g.setBackgroundColor(gapColor)
-            box.addView(g, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6)))
+            parent.addView(g, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6)))
         }
 
         if (kind == Kind.PAGE) {
@@ -805,9 +808,13 @@ class MenuController(
 
             gap()
             item("Tìm trong trang", Icons.SEARCH, true) { host.openFind() }
-            if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true &&
-                NotifyMeDraft.fromPage(host.currentUrl, null) != null) {
-                item("Notify Me", Icons.BELL, true) { notifyMeSheet.showForPage(host.currentUrl, host.web.title) }
+            if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
+                item("Notify Me", Icons.BELL, true) {
+                    val url = host.currentUrl
+                    val title = host.web.title
+                    if (NotifyMeDraft.fromPage(url, null) != null) notifyMeSheet.showForPage(url, title)
+                    else notifyMeSheet.showDashboard(url, title)
+                }
             }
             item("Trang web máy tính", if (host.isDesktopMode()) Icons.CHECK else null, true) {
                 host.toggleDesktopMode()
@@ -830,7 +837,7 @@ class MenuController(
                         setOnClickListener { showGoogleAccount(account) }
                     })
                 }
-                gap()
+                gap(box)
             }
             item("Chế độ đọc", Icons.BOOK_OPEN, true) {
                 // Chờ thẻ menu thu về xong rồi mới đưa Reader Module lên trên Browser Module.
@@ -840,9 +847,6 @@ class MenuController(
             item("Lịch sử", Icons.HISTORY, true) { entrySheet.show("Lịch sử", "history") }
             item("Tải xuống", Icons.DOWNLOAD, true) { browserTools.showDownloads() }
             item("Privacy Dashboard", Icons.SHIELD, true) { browserTools.showPrivacy() }
-            if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
-                item("Notify Me", Icons.BELL, true) { notifyMeSheet.showDashboard(host.currentUrl, host.web.title) }
-            }
             item("Tỉ số bóng đá", Icons.FOOTBALL, true) { footballSheet.show() }
 
             gap()
@@ -850,13 +854,26 @@ class MenuController(
         }
 
         menuBackAction = null
-        val page = if (kind == Kind.MAIN) {
-            ScrollView(activity).apply {
+        if (kind == Kind.MAIN) {
+            // Account stays fixed above the list. Only five 50dp rows fit in the
+            // viewport; the remaining actions are reachable by vertical scrolling.
+            // Respect a smaller available height (landscape, insets, accessibility).
+            val maxRowsHeight = rowHeight * 5
+            val scroll = object : ScrollView(activity) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) {
+                        maxRowsHeight
+                    } else minOf(maxRowsHeight, View.MeasureSpec.getSize(heightMeasureSpec))
+                    super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
+                }
+            }.apply {
+                isFillViewport = false
                 isVerticalScrollBarEnabled = false
-                addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                addView(mainRows, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
-        } else box
-        setMenuPage(page, 280, animate)
+            box.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        setMenuPage(box, 280, animate)
     }
 
     private fun buildGoogleAccountRow(
