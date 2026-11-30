@@ -1711,7 +1711,7 @@ class MenuController(
     private fun showNotifyMeProbe() {
         dialogs().showStyled("Notify Me – Live Update test",
             NotifyMeLiveUpdateProbe.status(activity) +
-                "\n\nThông báo mẫu không tự hết hạn. Xem ngay/Xem sau đều kết thúc thông báo. Không dùng mạng.",
+                "\n\nThông báo mẫu không tự hết hạn. Xem ngay mô phỏng chuẩn bị 3 giây, tắt mạng để thử trạng thái gián đoạn. Xem sau lưu mẫu. Không gửi request.",
             "Gửi mẫu", "Đóng", neutral = "Hủy mẫu", onNeutral = { NotifyMeLiveUpdateProbe.cancel(activity) }) { confirmed ->
             if (confirmed) {
                 if (activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=

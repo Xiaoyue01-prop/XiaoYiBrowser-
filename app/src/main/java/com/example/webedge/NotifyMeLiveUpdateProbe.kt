@@ -8,13 +8,19 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
+import android.net.Uri
+import java.util.UUID
+import android.util.Log
 import android.widget.Toast
 
-/** Temporary local-only probe. No real monitoring, network, timer or foreground service. */
+/** Local-only probe using the same Live Update and opening relay as real releases. */
 internal object NotifyMeLiveUpdateProbe {
     private const val ID = 0x4E4D
     const val ACTION_OPEN = "com.example.webedge.action.NOTIFY_ME_PROBE_OPEN"
     const val ACTION_LATER = "com.example.webedge.action.NOTIFY_ME_PROBE_LATER"
+    private const val EXTRA_SESSION = "com.example.webedge.extra.NOTIFY_DEMO_SESSION"
+    private const val INITIAL_TEXT = "Chương 129 đã phát hành · DEMO"
     private const val REQUEST_OPEN = 0x4E4E
     private const val REQUEST_LATER = 0x4E4F
 
@@ -30,14 +36,23 @@ internal object NotifyMeLiveUpdateProbe {
         if (nm.getNotificationChannel(NotifyBackground.CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
             return "Kênh thông báo Notify Me đang bị tắt"
         }
-        val open = PendingIntent.getActivity(app, REQUEST_OPEN, Intent(app, MainActivity::class.java).apply {
+        val session = UUID.randomUUID().toString()
+        val identity = Uri.parse("summit-notify-demo://sample/$session")
+        val open = PendingIntent.getActivity(app, REQUEST_OPEN, Intent(app, NotifyReleaseOpenActivity::class.java).apply {
             action = ACTION_OPEN
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            data = identity
+            putExtra(EXTRA_SESSION, session)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
         }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val later = PendingIntent.getBroadcast(app, REQUEST_LATER, Intent(app, NotifyMeProbeReceiver::class.java).apply {
             action = ACTION_LATER
+            data = identity
+            putExtra(EXTRA_SESSION, session)
         }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notification = NotifyMeNotifications.builder(app, "Đấu Phá Thương Khung", "Chương 129 đã phát hành · DEMO")
+        val notification = NotifyMeNotifications.builder(app, "Đấu Phá Thương Khung", INITIAL_TEXT)
+            .setLargeIcon(Icon.createWithResource(app, R.drawable.ic_notify_nebula_large))
+            .addExtras(android.os.Bundle().apply { putString(EXTRA_SESSION, session) })
+            .setAutoCancel(false)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Xem sau", later).build())
             .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
@@ -75,9 +90,49 @@ internal object NotifyMeLiveUpdateProbe {
 
     fun cancel(context: Context) { manager(context).cancel(ID) }
 
+    private fun current(context: Context): Notification? = manager(context).activeNotifications
+        .firstOrNull { it.id == ID && it.tag == null }?.notification
+
+    fun session(context: Context, intent: Intent): String? = intent.getStringExtra(EXTRA_SESSION)
+        ?.takeIf { isPending(context, it) }
+
+    fun isPending(context: Context, session: String): Boolean =
+        current(context)?.extras?.getString(EXTRA_SESSION) == session
+
+    // Like the production release, keep the card and change only its text and retry label.
+    internal fun update(context: Context, session: String, text: String, openLabel: String = "Xem ngay"): Boolean {
+        val previous = current(context)?.takeIf { it.extras.getString(EXTRA_SESSION) == session } ?: return false
+        val builder = Notification.Builder.recoverBuilder(context, previous).setContentText(text)
+        val actions = previous.actions
+        if (actions != null && actions.size == 2 && actions[1].title.toString() != openLabel) {
+            val open = actions[1]
+            builder.setActions(actions[0], Notification.Action.Builder(open.getIcon(), openLabel, open.actionIntent).build())
+        }
+        val updated = builder.build()
+        manager(context).notify(ID, updated)
+        Log.i("SummitNotifyDemo", "Text update: eligible=${updated.hasPromotableCharacteristics()}, " +
+            "previouslyPromoted=${(previous.flags and Notification.FLAG_PROMOTED_ONGOING) != 0}")
+        return true
+    }
+
+    fun restore(context: Context, session: String) { update(context, session, INITIAL_TEXT) }
+
+    fun complete(context: Context, session: String): Boolean {
+        if (!isPending(context, session)) return false
+        cancel(context)
+        return true
+    }
+
+    fun resultIntent(context: Context, session: String): Intent = Intent(context, MainActivity::class.java).apply {
+        action = ACTION_OPEN
+        putExtra(EXTRA_SESSION, session)
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION
+    }
+
     fun handleOpen(context: Context, intent: Intent?) {
         if (intent?.action == ACTION_OPEN) {
-            cancel(context)
+            // Compatibility with an old demo PendingIntent, without cancelling a newer demo.
+            if (intent.getStringExtra(EXTRA_SESSION) == null && current(context)?.extras?.getString(EXTRA_SESSION) == null) cancel(context)
             // Fixed demo content only; no URL or browser navigation, no lock bypass.
             intent.action = null
             Toast.makeText(context, "DEMO: Xem ngay – đã kết thúc thông báo", Toast.LENGTH_SHORT).show()
@@ -89,8 +144,9 @@ internal object NotifyMeLiveUpdateProbe {
 class NotifyMeProbeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != NotifyMeLiveUpdateProbe.ACTION_LATER) return
+        val session = NotifyMeLiveUpdateProbe.session(context, intent) ?: return
+        if (!NotifyMeLiveUpdateProbe.complete(context, session)) return
         NotifyMePreviewLater.saveDemo()
-        NotifyMeLiveUpdateProbe.cancel(context)
         Toast.makeText(context, "DEMO: Đã lưu vào Xem sau", Toast.LENGTH_SHORT).show()
     }
 }

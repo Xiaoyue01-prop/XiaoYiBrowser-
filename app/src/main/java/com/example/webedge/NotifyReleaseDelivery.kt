@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.SystemClock
@@ -88,6 +89,9 @@ internal object NotifyReleaseDelivery {
                 manager.activeNotifications.any { it.tag == tag && it.id == 1 }) return@synchronized true
             val notification = NotifyMeNotifications.builder(context, title, "$label đã phát hành")
             if (item != null) {
+                // Static, optional artwork from the first post. Never replace the small
+                // icon or try to control the OEM's large-icon position/playback.
+                notification.setLargeIcon(Icon.createWithResource(context, R.drawable.ic_notify_nebula_large))
                 val open = NotifyReleaseActions.open(context, account, item)
                 val later = NotifyReleaseActions.later(context, account, item)
                 notification.setContentIntent(open)
@@ -132,73 +136,43 @@ internal object NotifyReleaseDelivery {
                 }
         }
 
-    internal fun phaseTwo(context: Context, account: String, item: NotifySavedRelease, state: Preparation? = null): Boolean =
-        synchronized(NotifyReleaseInbox) {
-            if (!isPending(context, account, item)) return@synchronized false
-            val manager = context.getSystemService(NotificationManager::class.java)
-            val message = when (state) {
-                Preparation.READY -> "Sẵn sàng để mở"
-                Preparation.NETWORK_ERROR -> "Lỗi kết nối mạng"
-                Preparation.SOURCE_ERROR -> "Không thể tải trang · thử lại"
-                Preparation.TIMEOUT -> "Kết nối chậm, vui lòng thử lại"
-                else -> "Đang chuẩn bị…"
-            }
-            val color = when (state) {
-                Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR, Preparation.TIMEOUT -> Color.rgb(255, 159, 10)
-                else -> Color.rgb(184, 165, 255)
-            }
-            val open = NotifyReleaseActions.open(context, account, item)
-            val builder = NotifyMeNotifications.builder(context, "${item.title} · ${item.label}", message)
-                .setSmallIcon(R.drawable.ic_stat_intelligent)
-                .setSubText("Summit Intelligent")
-                .setContentIntent(open)
-                .setAutoCancel(false)
-                .setDeleteIntent(NotifyReleaseActions.dismiss(context, account, item))
-                .addAction(Notification.Action.Builder(null, "Xem sau", NotifyReleaseActions.later(context, account, item)).build())
-                .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
-            val liveRequested = NotifyMeNotifications.requestLiveUpdate(builder, manager, when (state) {
-                Preparation.READY -> "Sẵn sàng"
-                Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR, Preparation.TIMEOUT -> "Thử lại"
-                else -> "Đang chuẩn bị"
-            })
-            builder.setColor(color)
-            val tag = NotifyReleaseActions.tag(item.id)
-            // AVD is a native resource; SystemUI/OEM owns playback. Never drive
-            // animation by repeatedly posting notifications or starting a service.
-            if (liveRequested) {
-                val animatedIcon = when (state) {
-                    Preparation.READY, Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR,
-                    Preparation.TIMEOUT, Preparation.CANCELLED -> R.drawable.ic_stat_intelligent_idle
-                    else -> R.drawable.ic_stat_intelligent_active
-                }
-                try {
-                    // Verify local inflation; this cannot prove OEM playback support.
-                    if (context.getDrawable(animatedIcon) is android.graphics.drawable.AnimatedVectorDrawable) {
-                        manager.notify(tag, 1, builder.setSmallIcon(animatedIcon).build())
-                        return@synchronized true
-                    }
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "Animated notification icon unavailable; using static Nebula", e)
-                }
-            }
-            manager.notify(tag, 1, builder.setSmallIcon(R.drawable.ic_stat_intelligent).build())
-            true
-        }
+    internal fun phaseTwo(context: Context, account: String, item: NotifySavedRelease, state: Preparation? = null): Boolean {
+        val failed = state == Preparation.NETWORK_ERROR || state == Preparation.SOURCE_ERROR ||
+            state == Preparation.TIMEOUT
+        // READY is not a visible state: the relay opens the page directly.
+        if (state == Preparation.READY || state == Preparation.FALLBACK || state == Preparation.CANCELLED) return false
+        return updateReleaseText(context, account, item,
+            if (failed) "Kết nối gián đoạn" else "Đang chuẩn bị…",
+            if (failed) "Thử lại" else "Xem ngay")
+    }
 
-    internal fun restorePhaseOne(context: Context, account: String, item: NotifySavedRelease) =
-        synchronized(NotifyReleaseInbox) {
-            if (!isPending(context, account, item)) return@synchronized
-            val manager = context.getSystemService(NotificationManager::class.java)
-            val open = NotifyReleaseActions.open(context, account, item)
-            val builder = NotifyMeNotifications.builder(context, item.title, "${item.label} đã phát hành")
-                .setContentIntent(open)
-                .setAutoCancel(false)
-                .setDeleteIntent(NotifyReleaseActions.dismiss(context, account, item))
-                .addAction(Notification.Action.Builder(null, "Xem sau", NotifyReleaseActions.later(context, account, item)).build())
-                .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
-            NotifyMeNotifications.requestLiveUpdate(builder, manager, "${item.label.substringAfter(' ')} mới")
-            manager.notify(NotifyReleaseActions.tag(item.id), 1, builder.build())
+    internal fun restorePhaseOne(context: Context, account: String, item: NotifySavedRelease) {
+        updateReleaseText(context, account, item, "${item.label} đã phát hành", "Xem ngay")
+    }
+
+    /** Edit the existing notification, not a new phase-specific template. Keep the
+     * chip text, small/large icon, time, channel, promotion request and ongoing state. */
+    private fun updateReleaseText(context: Context, account: String, item: NotifySavedRelease,
+                                  message: String, openLabel: String): Boolean = synchronized(NotifyReleaseInbox) {
+        if (!isPending(context, account, item)) return@synchronized false
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val tag = NotifyReleaseActions.tag(item.id)
+        val previous = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 1 }?.notification
+            ?: return@synchronized false
+        val builder = Notification.Builder.recoverBuilder(context, previous).setContentText(message)
+        val actions = previous.actions
+        // Our original actions are simple PendingIntents. Keep both identities and
+        // only replace the open action's visible label on error/retry.
+        if (actions != null && actions.size == 2 && actions[1].title.toString() != openLabel) {
+            val open = actions[1]
+            builder.setActions(actions[0], Notification.Action.Builder(open.getIcon(), openLabel, open.actionIntent).build())
         }
+        val updated = builder.build()
+        manager.notify(tag, 1, updated)
+        Log.i(TAG, "Release text update: eligible=${updated.hasPromotableCharacteristics()}, " +
+            "previouslyPromoted=${(previous.flags and Notification.FLAG_PROMOTED_ONGOING) != 0}")
+        true
+    }
 
     internal fun offline(context: Context): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java)

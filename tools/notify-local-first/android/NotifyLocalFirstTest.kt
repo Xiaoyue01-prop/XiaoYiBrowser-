@@ -118,21 +118,51 @@ class NotifyLocalFirstTest {
     @Test fun phaseTwoKeepsSameCardAndActionsAndNeverResurrectsHandledRelease() = runBlocking {
         val item = NotifySavedRelease("phase-two-test", "Hành trình Summit", "Chương 12", "https://example.com/chap-12")
         val tag = NotifyReleaseActions.tag(item.id)
-        notifications.notify(tag, 1, NotifyMeNotifications.builder(app, item.title, item.label).build())
+        val event = JSONObject().put("id", item.id).put("title", item.title).put("kind", "chapter")
+            .put("number", "12").put("url", item.url).put("watch_id", "test-watch")
+        assertTrue(NotifyReleaseDelivery.post(app, notifications, login, event, false) { true })
+        val initial = notifications.activeNotifications.single().notification
+        assertEquals(R.drawable.ic_notify_nebula_large, initial.getLargeIcon().resId)
+        assertEquals(R.drawable.ic_stat_reader, initial.smallIcon.resId)
+        assertTrue(initial.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        val initialIntents = initial.actions.map { it.actionIntent }
+        fun assertCard(message: String, openLabel: String) {
+            val card = notifications.activeNotifications.single()
+            val n = card.notification
+            assertEquals(tag, card.tag)
+            assertEquals(1, card.id)
+            assertEquals(initial.channelId, n.channelId)
+            assertEquals(initial.`when`, n.`when`)
+            assertEquals(initial.color, n.color)
+            assertEquals(initial.smallIcon.resId, n.smallIcon.resId)
+            assertEquals(initial.getLargeIcon().resId, n.getLargeIcon().resId)
+            assertEquals(initial.flags and Notification.FLAG_ONGOING_EVENT, n.flags and Notification.FLAG_ONGOING_EVENT)
+            assertEquals(initial.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING), n.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
+            assertEquals(item.title, n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertEquals("Notify Me", n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+            assertEquals(initial.extras.getCharSequence("android.shortCriticalText"), n.extras.getCharSequence("android.shortCriticalText"))
+            assertEquals(message, n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals(listOf("Xem sau", openLabel), n.actions.map { it.title.toString() })
+            assertEquals(initialIntents, n.actions.map { it.actionIntent })
+        }
+        assertCard("Chương 12 đã phát hành", "Xem ngay")
         assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item))
-        val pending = notifications.activeNotifications.single()
-        assertEquals(tag, pending.tag)
-        assertEquals(1, pending.id)
-        assertEquals("Đang chuẩn bị…", pending.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-        assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item, NotifyReleaseDelivery.Preparation.READY))
-        assertEquals("Sẵn sàng để mở", notifications.activeNotifications.single().notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-        assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item, NotifyReleaseDelivery.Preparation.NETWORK_ERROR))
-        val failed = notifications.activeNotifications.single().notification
-        assertEquals("Lỗi kết nối mạng", failed.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-        assertEquals(listOf("Xem sau", "Xem ngay"), failed.actions.map { it.title.toString() })
+        assertCard("Đang chuẩn bị…", "Xem ngay")
+        assertFalse(NotifyReleaseDelivery.phaseTwo(app, login, item, NotifyReleaseDelivery.Preparation.READY))
+        assertCard("Đang chuẩn bị…", "Xem ngay")
+        for (error in listOf(NotifyReleaseDelivery.Preparation.NETWORK_ERROR,
+            NotifyReleaseDelivery.Preparation.SOURCE_ERROR, NotifyReleaseDelivery.Preparation.TIMEOUT)) {
+            assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item, error))
+            assertCard("Kết nối gián đoạn", "Thử lại")
+            assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item))
+            assertCard("Đang chuẩn bị…", "Xem ngay")
+        }
+        NotifyReleaseDelivery.restorePhaseOne(app, login, item)
+        assertCard("Chương 12 đã phát hành", "Xem ngay")
         assertEquals(NotifyReleaseInbox.Outcome.HANDLED, NotifyReleaseInbox.handle(app, login, item, true))
         notifications.cancel(tag, 1)
-        assertFalse(NotifyReleaseDelivery.phaseTwo(app, login, item, NotifyReleaseDelivery.Preparation.READY))
+        assertFalse(NotifyReleaseDelivery.phaseTwo(app, login, item))
+        NotifyReleaseDelivery.restorePhaseOne(app, login, item)
         assertTrue(notifications.activeNotifications.isEmpty())
         assertEquals(item, NotifyReleaseInbox.list(app, login).single())
     }
@@ -207,6 +237,53 @@ class NotifyLocalFirstTest {
         store.replace(subject, listOf(a,b))
         assertTrue(store.hasUploads(subject))
         assertEquals(a.id, store.uploads(subject).single().watchId)
+    }
+
+    @Test fun demoUpdatesOnlyTextAndRetryLabelAndRejectsStaleSession() {
+        assertTrue(NotifyMeLiveUpdateProbe.post(app).startsWith("Đã gửi thông báo mẫu"))
+        val first = notifications.activeNotifications.single()
+        val initial = first.notification
+        val open = Shadows.shadowOf(initial.actions[1].actionIntent).savedIntent
+        assertEquals(NotifyReleaseOpenActivity::class.java.name, open.component?.className)
+        val session = requireNotNull(NotifyMeLiveUpdateProbe.session(app, open))
+        assertEquals(R.drawable.ic_notify_nebula_large, initial.getLargeIcon().resId)
+        assertEquals(R.drawable.ic_stat_reader, initial.smallIcon.resId)
+        assertTrue(initial.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        fun assertDemo(text: String, label: String) {
+            val card = notifications.activeNotifications.single()
+            val n = card.notification
+            assertEquals(first.id, card.id)
+            assertEquals(first.tag, card.tag)
+            assertEquals(initial.channelId, n.channelId)
+            assertEquals(initial.`when`, n.`when`)
+            assertEquals(initial.color, n.color)
+            assertEquals(initial.smallIcon.resId, n.smallIcon.resId)
+            assertEquals(initial.getLargeIcon().resId, n.getLargeIcon().resId)
+            assertEquals(initial.flags and Notification.FLAG_ONGOING_EVENT, n.flags and Notification.FLAG_ONGOING_EVENT)
+            assertEquals(initial.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING), n.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
+            assertEquals(initial.extras.getCharSequence("android.shortCriticalText"), n.extras.getCharSequence("android.shortCriticalText"))
+            assertEquals(initial.extras.getCharSequence(Notification.EXTRA_TITLE), n.extras.getCharSequence(Notification.EXTRA_TITLE))
+            assertEquals(initial.extras.getCharSequence(Notification.EXTRA_SUB_TEXT), n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+            assertEquals(text, n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals(listOf("Xem sau", label), n.actions.map { it.title.toString() })
+            assertEquals(initial.actions.map { it.actionIntent }, n.actions.map { it.actionIntent })
+        }
+        assertDemo("Chương 129 đã phát hành · DEMO", "Xem ngay")
+        assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Đang chuẩn bị…"))
+        assertDemo("Đang chuẩn bị…", "Xem ngay")
+        assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Kết nối gián đoạn", "Thử lại"))
+        assertDemo("Kết nối gián đoạn", "Thử lại")
+        assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Đang chuẩn bị…"))
+        assertDemo("Đang chuẩn bị…", "Xem ngay")
+        assertTrue(NotifyMeLiveUpdateProbe.post(app).startsWith("Đã gửi thông báo mẫu"))
+        assertFalse(NotifyMeLiveUpdateProbe.update(app, session, "Đang chuẩn bị…"))
+        assertFalse(NotifyMeLiveUpdateProbe.complete(app, session))
+        val freshOpen = Shadows.shadowOf(notifications.activeNotifications.single().notification.actions[1].actionIntent).savedIntent
+        val freshSession = requireNotNull(NotifyMeLiveUpdateProbe.session(app, freshOpen))
+        assertTrue(NotifyMeLiveUpdateProbe.complete(app, freshSession))
+        assertFalse(NotifyMeLiveUpdateProbe.update(app, freshSession, "Đang chuẩn bị…"))
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertTrue(store.watches(subject).isEmpty())
     }
 
     @Test fun demoStillPostsAndSavesItsOwnSample() {

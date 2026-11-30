@@ -170,6 +170,7 @@ class NotifyReleaseOpenActivity : Activity() {
     private var started = false
     private var removeAccountObserver: (() -> Unit)? = null
     private var loading: Pair<String, NotifySavedRelease>? = null
+    private var demoLoading: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -199,6 +200,10 @@ class NotifyReleaseOpenActivity : Activity() {
     }
 
     private fun begin(request: Intent) {
+        if (request.action == NotifyMeLiveUpdateProbe.ACTION_OPEN) {
+            beginDemo(request)
+            return
+        }
         val (account, item) = NotifyReleaseActions.pendingOpen(this, request) ?: run { finishRelay(); return }
         if (!NotifyReleaseDelivery.phaseTwo(this, account, item)) { finishRelay(); return }
         val phaseStartedAt = SystemClock.elapsedRealtime()
@@ -246,15 +251,13 @@ class NotifyReleaseOpenActivity : Activity() {
                         return@launch
                     }
                     NotifyReleaseDelivery.Preparation.CANCELLED -> return@launch
-                    NotifyReleaseDelivery.Preparation.READY ->
-                        NotifyReleaseDelivery.phaseTwo(this@NotifyReleaseOpenActivity, account, item, result)
+                    NotifyReleaseDelivery.Preparation.READY,
                     NotifyReleaseDelivery.Preparation.FALLBACK -> Unit
                 }
                 // A tap grants the launch, not an asynchronous job after the user has left.
                 // If the window is no longer resumed, keep the card for another explicit tap.
                 if (!resumed || isFinishing || isDestroyed) {
-                    if (result == NotifyReleaseDelivery.Preparation.FALLBACK)
-                        NotifyReleaseDelivery.restorePhaseOne(this@NotifyReleaseOpenActivity, account, item)
+                    NotifyReleaseDelivery.restorePhaseOne(this@NotifyReleaseOpenActivity, account, item)
                     return@launch
                 }
                 NotifyReleaseActions.run(this@NotifyReleaseOpenActivity, request, open = true)?.let { url ->
@@ -269,12 +272,45 @@ class NotifyReleaseOpenActivity : Activity() {
         }
     }
 
+    // Simulate the same relay and 3-second minimum without any WebView or network request.
+    private fun beginDemo(request: Intent) {
+        val session = NotifyMeLiveUpdateProbe.session(this, request) ?: run { finishRelay(); return }
+        if (!NotifyMeLiveUpdateProbe.update(this, session, "Đang chuẩn bị…")) { finishRelay(); return }
+        demoLoading = session
+        val startedAt = SystemClock.elapsedRealtime()
+        attempt = scope.launch {
+            try {
+                while (true) {
+                    if (isFinishing || isDestroyed || !NotifyMeLiveUpdateProbe.isPending(this@NotifyReleaseOpenActivity, session)) return@launch
+                    if (NotifyReleaseDelivery.offline(this@NotifyReleaseOpenActivity)) {
+                        NotifyMeLiveUpdateProbe.update(this@NotifyReleaseOpenActivity, session, "Kết nối gián đoạn", "Thử lại")
+                        demoLoading = null
+                        return@launch
+                    }
+                    val remaining = NotifyOpenTiming.remainingMillis(startedAt, SystemClock.elapsedRealtime())
+                    if (remaining == 0L) break
+                    delay(minOf(remaining, NotifyOpenTiming.CONNECTION_CHECK_MS))
+                }
+                if (!resumed || isFinishing || isDestroyed) return@launch
+                if (NotifyMeLiveUpdateProbe.complete(this@NotifyReleaseOpenActivity, session)) {
+                    demoLoading = null
+                    startActivity(NotifyMeLiveUpdateProbe.resultIntent(this@NotifyReleaseOpenActivity, session))
+                    suppressRelayTransition()
+                }
+            } finally {
+                finishRelay()
+            }
+        }
+    }
+
     override fun onDestroy() {
         removeAccountObserver?.invoke()
         removeAccountObserver = null
         scope.cancel()
         loading?.let { (account, item) -> NotifyReleaseDelivery.restorePhaseOne(this, account, item) }
         loading = null
+        demoLoading?.let { NotifyMeLiveUpdateProbe.restore(this, it) }
+        demoLoading = null
         super.onDestroy()
     }
 
