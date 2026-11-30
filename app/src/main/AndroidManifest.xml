@@ -78,7 +78,9 @@
             android:name=".NotifyReleaseOpenActivity"
             android:exported="false"
             android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.NoDisplay" />
+            android:launchMode="singleTop"
+            android:taskAffinity="com.example.webedge.notifyopen"
+            android:theme="@style/NotifyOpenTheme" />
 
         <!--
             Link từ app khác (Facebook, Telegram...): hiện thành sheet ngay trên app đó, kiểu Chrome Custom Tabs.

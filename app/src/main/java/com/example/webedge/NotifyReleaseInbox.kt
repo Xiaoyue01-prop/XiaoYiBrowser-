@@ -9,6 +9,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.net.URI
 import org.json.JSONObject
 
@@ -96,7 +102,7 @@ internal object NotifyReleaseInbox {
 
 internal object NotifyReleaseActions {
     const val EXTRA_OPEN_RELEASE = "com.example.webedge.extra.OPEN_NOTIFY_RELEASE"
-    private const val OPEN = "com.example.webedge.action.NOTIFY_RELEASE_OPEN"
+    internal const val OPEN = "com.example.webedge.action.NOTIFY_RELEASE_OPEN"
     private const val LATER = "com.example.webedge.action.NOTIFY_RELEASE_LATER"
     private const val DISMISS = "com.example.webedge.action.NOTIFY_RELEASE_DISMISS"
     private const val FLAG = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -105,6 +111,7 @@ internal object NotifyReleaseActions {
 
     private fun intent(context: Context, target: Class<*>, action: String, account: String, item: NotifySavedRelease) =
         Intent(context, target).setAction(action)
+            .apply { if (action == OPEN) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION) }
             .setData(Uri.Builder().scheme("summit-release").authority("event").appendPath(account).appendPath(item.id).build())
             .putExtra("title", item.title).putExtra("label", item.label).putExtra("url", item.url)
 
@@ -116,6 +123,16 @@ internal object NotifyReleaseActions {
 
     fun dismiss(context: Context, account: String, item: NotifySavedRelease): PendingIntent =
         PendingIntent.getBroadcast(context, 0, intent(context, NotifyReleaseActionReceiver::class.java, DISMISS, account, item), FLAG)
+
+    internal fun pendingOpen(context: Context, intent: Intent): Pair<String, NotifySavedRelease>? {
+        if (intent.action != OPEN) return null
+        val data = intent.data ?: return null
+        if (data.scheme != "summit-release" || data.host != "event" || data.pathSegments.size != 2) return null
+        val (account, id) = data.pathSegments
+        val url = NotifySavedRelease.validUrl(intent.getStringExtra("url").orEmpty()) ?: return null
+        val item = NotifySavedRelease(id, intent.getStringExtra("title").orEmpty(), intent.getStringExtra("label").orEmpty(), url)
+        return (account to item).takeIf { NotifyReleaseDelivery.isPending(context, account, item) }
+    }
 
     fun run(context: Context, intent: Intent, open: Boolean): String? {
         val action = intent.action
@@ -143,20 +160,102 @@ internal object NotifyReleaseActions {
     }
 }
 
-/** The explicit app-owned activity forwards a tap to the browser's normal lock-aware entry point. */
+/** A short, transparent, user-launched relay. Never launches a browser from a background worker. */
 class NotifyReleaseOpenActivity : Activity() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var attempt: Job? = null
+    private var resumed = false
+    private var started = false
+    private var removeAccountObserver: (() -> Unit)? = null
+    private var loading: Pair<String, NotifySavedRelease>? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        try {
-            NotifyReleaseActions.run(this, intent, open = true)?.let { url ->
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url), this, MainActivity::class.java)
-                    .putExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, true)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-            }
-        } finally {
-            finish()
+        overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (!started) {
+            started = true
+            begin(intent)
         }
     }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (attempt?.isActive != true && resumed) begin(intent)
+    }
+
+    private fun begin(request: Intent) {
+        val (account, item) = NotifyReleaseActions.pendingOpen(this, request) ?: run { finishRelay(); return }
+        if (!NotifyReleaseDelivery.phaseTwo(this, account, item)) { finishRelay(); return }
+        loading = account to item
+        removeAccountObserver = AuthManager.observeAccount(this) {
+            if (AuthManager.subjectFor(this, account) == null) runOnUiThread { finishRelay() }
+        }
+        attempt = scope.launch {
+            try {
+                val result = NotifyReleaseDelivery.prepare(this@NotifyReleaseOpenActivity, account, item) {
+                    !isFinishing && !isDestroyed
+                }
+                if (!NotifyReleaseDelivery.isPending(this@NotifyReleaseOpenActivity, account, item)) return@launch
+                loading = null
+                when (result) {
+                    NotifyReleaseDelivery.Preparation.NETWORK_ERROR,
+                    NotifyReleaseDelivery.Preparation.SOURCE_ERROR -> {
+                        NotifyReleaseDelivery.phaseTwo(this@NotifyReleaseOpenActivity, account, item, result)
+                        return@launch
+                    }
+                    NotifyReleaseDelivery.Preparation.CANCELLED -> return@launch
+                    NotifyReleaseDelivery.Preparation.READY ->
+                        NotifyReleaseDelivery.phaseTwo(this@NotifyReleaseOpenActivity, account, item, result)
+                    NotifyReleaseDelivery.Preparation.FALLBACK -> Unit
+                }
+                // A tap grants the launch, not an asynchronous job after the user has left.
+                // If the window is no longer resumed, keep the card for another explicit tap.
+                if (!resumed || isFinishing || isDestroyed) {
+                    if (result == NotifyReleaseDelivery.Preparation.FALLBACK)
+                        NotifyReleaseDelivery.restorePhaseOne(this@NotifyReleaseOpenActivity, account, item)
+                    return@launch
+                }
+                NotifyReleaseActions.run(this@NotifyReleaseOpenActivity, request, open = true)?.let { url ->
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url), this@NotifyReleaseOpenActivity, MainActivity::class.java)
+                        .putExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+                    suppressRelayTransition()
+                }
+            } finally {
+                finishRelay()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        removeAccountObserver?.invoke()
+        removeAccountObserver = null
+        scope.cancel()
+        loading?.let { (account, item) -> NotifyReleaseDelivery.restorePhaseOne(this, account, item) }
+        loading = null
+        super.onDestroy()
+    }
+
+    private fun finishRelay() {
+        finish()
+        suppressRelayTransition()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun suppressRelayTransition() { overridePendingTransition(0, 0) }
 }
 
 class NotifyReleaseActionReceiver : BroadcastReceiver() {

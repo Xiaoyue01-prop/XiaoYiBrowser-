@@ -7,9 +7,13 @@ import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.SystemClock
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.webkit.PrefetchException
+import androidx.webkit.PrefetchNetworkException
 import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
@@ -20,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 /** Per-watch settings on this device, scoped to the current sign-in. */
@@ -75,16 +81,16 @@ internal object NotifyReleaseDelivery {
         val label = "$unit $number"
         val item = NotifySavedRelease.validUrl(event.optString("url"))?.let { NotifySavedRelease(id, title, label, it) }
         val options = NotifyReleaseOptions.get(context, account, event.optString("watch_id"))
-        if (allowPrefetch && options.instantOpen && item != null) prefetch(item.url, active)
-
-        return synchronized(NotifyReleaseInbox) {
+        val posted = synchronized(NotifyReleaseInbox) {
             if (!active()) return@synchronized false
-            if (NotifyReleaseInbox.wasHandled(context, subject, id)) return@synchronized true
+            if (NotifyReleaseInbox.wasHandled(context, subject, id) ||
+                manager.activeNotifications.any { it.tag == tag && it.id == 1 }) return@synchronized true
             val notification = NotifyMeNotifications.builder(context, title, "$label đã phát hành")
             if (item != null) {
                 val open = NotifyReleaseActions.open(context, account, item)
                 val later = NotifyReleaseActions.later(context, account, item)
                 notification.setContentIntent(open)
+                    .setAutoCancel(false)
                     .setDeleteIntent(NotifyReleaseActions.dismiss(context, account, item))
                     .addAction(Notification.Action.Builder(null, "Xem sau", later).build())
                     .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
@@ -103,21 +109,104 @@ internal object NotifyReleaseDelivery {
                 false
             }
         }
+        // Publish the release before any speculative network activity. Keep the original opt-in.
+        if (posted && allowPrefetch && options.instantOpen && item != null) {
+            prepare(context, account, item, active)
+        }
+        return posted
+    }
+
+    internal enum class Preparation { READY, NETWORK_ERROR, SOURCE_ERROR, FALLBACK, CANCELLED }
+    private val preparationLock = Mutex()
+    // Only one recently prepared release is remembered; Chromium owns the cache itself.
+    private data class Warm(val account: String, val item: NotifySavedRelease, val time: Long)
+    private var warm: Warm? = null
+
+    internal fun isPending(context: Context, account: String, item: NotifySavedRelease): Boolean =
+        synchronized(NotifyReleaseInbox) {
+            val subject = AuthManager.subjectFor(context, account) ?: return@synchronized false
+            !NotifyReleaseInbox.wasHandled(context, subject, item.id) &&
+                context.getSystemService(NotificationManager::class.java).activeNotifications.any {
+                    it.tag == NotifyReleaseActions.tag(item.id) && it.id == 1
+                }
+        }
+
+    internal fun phaseTwo(context: Context, account: String, item: NotifySavedRelease, state: Preparation? = null): Boolean =
+        synchronized(NotifyReleaseInbox) {
+            if (!isPending(context, account, item)) return@synchronized false
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val message = when (state) {
+                Preparation.READY -> "Sẵn sàng để mở"
+                Preparation.NETWORK_ERROR -> "Lỗi kết nối mạng"
+                Preparation.SOURCE_ERROR -> "Không thể tải trang · thử lại"
+                else -> "Đang chuẩn bị…"
+            }
+            val color = when (state) {
+                Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR -> Color.rgb(255, 159, 10)
+                else -> Color.rgb(184, 165, 255)
+            }
+            val open = NotifyReleaseActions.open(context, account, item)
+            val builder = NotifyMeNotifications.builder(context, "${item.title} · ${item.label}", message)
+                .setSmallIcon(R.drawable.ic_stat_intelligent)
+                .setSubText("Summit Intelligent")
+                .setContentIntent(open)
+                .setAutoCancel(false)
+                .setDeleteIntent(NotifyReleaseActions.dismiss(context, account, item))
+                .addAction(Notification.Action.Builder(null, "Xem sau", NotifyReleaseActions.later(context, account, item)).build())
+                .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
+            NotifyMeNotifications.requestLiveUpdate(builder, manager, when (state) {
+                Preparation.READY -> "Sẵn sàng"
+                Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR -> "Thử lại"
+                else -> "Đang chuẩn bị"
+            })
+            builder.setColor(color)
+            manager.notify(NotifyReleaseActions.tag(item.id), 1, builder.build())
+            true
+        }
+
+    internal fun restorePhaseOne(context: Context, account: String, item: NotifySavedRelease) =
+        synchronized(NotifyReleaseInbox) {
+            if (!isPending(context, account, item)) return@synchronized
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val open = NotifyReleaseActions.open(context, account, item)
+            val builder = NotifyMeNotifications.builder(context, item.title, "${item.label} đã phát hành")
+                .setContentIntent(open)
+                .setAutoCancel(false)
+                .setDeleteIntent(NotifyReleaseActions.dismiss(context, account, item))
+                .addAction(Notification.Action.Builder(null, "Xem sau", NotifyReleaseActions.later(context, account, item)).build())
+                .addAction(Notification.Action.Builder(null, "Xem ngay", open).build())
+            NotifyMeNotifications.requestLiveUpdate(builder, manager, "${item.label.substringAfter(' ')} mới")
+            manager.notify(NotifyReleaseActions.tag(item.id), 1, builder.build())
+        }
+
+    private fun offline(context: Context): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        return cm.activeNetwork?.let { cm.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } != true
     }
 
     @OptIn(Profile.ExperimentalUrlPrefetch::class)
-    private suspend fun prefetch(url: String, active: () -> Boolean) {
+    internal suspend fun prepare(context: Context, account: String, item: NotifySavedRelease,
+                                 active: () -> Boolean): Preparation {
         try {
-            withTimeoutOrNull(PREFETCH_TIMEOUT_MS) {
-                withContext(Dispatchers.Main) {
-                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
-                        !WebViewFeature.isFeatureSupported(WebViewFeature.PROFILE_URL_PREFETCH)) return@withContext
-                    val profile = ProfileStore.getInstance().getProfile(Profile.DEFAULT_PROFILE_NAME)
-                        ?: return@withContext
-                    if (!active()) return@withContext
-                    awaitPrefetch(profile, url)
+            return withTimeoutOrNull(PREFETCH_TIMEOUT_MS) {
+                preparationLock.withLock {
+                    withContext(Dispatchers.Main) {
+                        if (!active() || !isPending(context, account, item)) return@withContext Preparation.CANCELLED
+                        if (offline(context)) return@withContext Preparation.NETWORK_ERROR
+                        val cached = warm
+                        if (cached?.account == account && cached.item == item &&
+                            SystemClock.elapsedRealtime() - cached.time < 300_000L) return@withContext Preparation.READY
+                        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
+                            !WebViewFeature.isFeatureSupported(WebViewFeature.PROFILE_URL_PREFETCH)) return@withContext Preparation.FALLBACK
+                        val profile = ProfileStore.getInstance().getProfile(Profile.DEFAULT_PROFILE_NAME)
+                            ?: return@withContext Preparation.FALLBACK
+                        val result = awaitPrefetch(profile, item.url)
+                        if (!active() || !isPending(context, account, item)) return@withContext Preparation.CANCELLED
+                        if (result == Preparation.READY) warm = Warm(account, item, SystemClock.elapsedRealtime())
+                        result
+                    }
                 }
-            }
+            } ?: if (offline(context)) Preparation.NETWORK_ERROR else Preparation.FALLBACK
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -125,19 +214,28 @@ internal object NotifyReleaseDelivery {
         } catch (e: LinkageError) {
             Log.w(TAG, "WebView prefetch unavailable", e)
         }
+        return Preparation.FALLBACK
     }
 
     @OptIn(Profile.ExperimentalUrlPrefetch::class)
     @Suppress("DEPRECATION")
-    private suspend fun awaitPrefetch(profile: Profile, url: String) =
-        suspendCancellableCoroutine<Unit> { continuation ->
+    private suspend fun awaitPrefetch(profile: Profile, url: String): Preparation =
+        suspendCancellableCoroutine { continuation ->
             val signal = CancellationSignal()
             continuation.invokeOnCancellation { signal.cancel() }
             profile.prefetchUrlAsync(url, signal, null, object : WebViewOutcomeReceiver<Void?, PrefetchException> {
-                override fun onResult(result: Void?) = continuation.resume(Unit)
-                override fun onError(error: PrefetchException) = continuation.resume(Unit)
+                override fun onResult(result: Void?) {
+                    if (continuation.isActive) continuation.resume(Preparation.READY)
+                }
+                override fun onError(error: PrefetchException) {
+                    val result = if (error is PrefetchNetworkException) {
+                        if (error.httpResponseStatusCode == 0) Preparation.NETWORK_ERROR else Preparation.SOURCE_ERROR
+                    } else Preparation.FALLBACK
+                    if (continuation.isActive) continuation.resume(result)
+                }
             })
         }
+
 }
 
 

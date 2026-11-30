@@ -115,6 +115,28 @@ class NotifyLocalFirstTest {
         assertEquals(1, notifications.activeNotifications.size)
     }
 
+    @Test fun phaseTwoKeepsSameCardAndActionsAndNeverResurrectsHandledRelease() = runBlocking {
+        val item = NotifySavedRelease("phase-two-test", "Hành trình Summit", "Chương 12", "https://example.com/chap-12")
+        val tag = NotifyReleaseActions.tag(item.id)
+        notifications.notify(tag, 1, NotifyMeNotifications.builder(app, item.title, item.label).build())
+        assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item))
+        val pending = notifications.activeNotifications.single()
+        assertEquals(tag, pending.tag)
+        assertEquals(1, pending.id)
+        assertEquals("Đang chuẩn bị…", pending.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item, NotifyReleaseDelivery.Preparation.READY))
+        assertEquals("Sẵn sàng để mở", notifications.activeNotifications.single().notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item, NotifyReleaseDelivery.Preparation.NETWORK_ERROR))
+        val failed = notifications.activeNotifications.single().notification
+        assertEquals("Lỗi kết nối mạng", failed.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(listOf("Xem sau", "Xem ngay"), failed.actions.map { it.title.toString() })
+        assertEquals(NotifyReleaseInbox.Outcome.HANDLED, NotifyReleaseInbox.handle(app, login, item, true))
+        notifications.cancel(tag, 1)
+        assertFalse(NotifyReleaseDelivery.phaseTwo(app, login, item, NotifyReleaseDelivery.Preparation.READY))
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertEquals(item, NotifyReleaseInbox.list(app, login).single())
+    }
+
     @Test fun challengeReadErrorsAndLowerChapterNeverCreateEvents() = runBlocking {
         store.replace(subject, listOf(watch()))
         check(NotifyLocalCheck.Page("challenge", links("Chương 100" to "https://example.com/poison"))) { error("challenge") }
