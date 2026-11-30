@@ -18,7 +18,8 @@ internal data class GoogleAccountProfile(val name: String, val avatarUrl: String
 
 internal class GoogleAccountController(
     private val activity: ComponentActivity,
-    private val toast: (String) -> Unit
+    private val toast: (String) -> Unit,
+    private val dialogs: () -> GlassDialogController
 ) {
     private val preferences = activity.getSharedPreferences("google_account", Context.MODE_PRIVATE)
     init {
@@ -110,11 +111,7 @@ internal class GoogleAccountController(
     }
 
     private fun showError(detail: String) {
-        val dialog = android.app.AlertDialog.Builder(activity)
-            .setTitle("Đăng nhập Google chưa hoàn tất")
-            .setMessage(detail)
-            .setPositiveButton("Đóng", null)
-            .show()
-        dialog.findViewById<android.widget.TextView>(android.R.id.message)?.setTextIsSelectable(true)
+        if (!BrowserLockPolicy.allowBrowserWindow(activity) || activity.isFinishing || activity.isDestroyed) return
+        dialogs().showStyled("Đăng nhập Google chưa hoàn tất", detail, "Đóng", selectable = true) { }
     }
 }

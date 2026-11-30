@@ -1,8 +1,6 @@
 package com.example.webedge
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.view.WindowManager
 import android.webkit.WebView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,7 +23,6 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 
@@ -169,14 +166,14 @@ internal class NotifyMeSheetController(
             minHeight = dp(44); gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener {
                 if (!allowed()) return@setOnClickListener
-                PopupMenu(activity, this).apply {
-                    NotifyMeDraft.intervals.forEach { minutes -> menu.add(0, minutes, 0, intervalLabel(minutes)) }
-                    setOnMenuItemClickListener { item ->
-                        change(draft.copy(intervalMinutes = item.itemId))
-                        text = intervalLabel(item.itemId) + "  ▾"
-                        true
+                val intervals = NotifyMeDraft.intervals.toList()
+                val owner = AuthManager.account(activity)
+                sheet.choose("Chu kỳ kiểm tra", intervals.map(::intervalLabel), intervals.indexOf(draft.intervalMinutes)) { index ->
+                    if (allowed() && sheet.isShowing && AuthManager.account(activity) == owner) {
+                        val minutes = intervals[index]
+                        change(draft.copy(intervalMinutes = minutes))
+                        text = intervalLabel(minutes) + "  ▾"
                     }
-                    show()
                 }
             }
         }
@@ -209,99 +206,16 @@ internal class NotifyMeSheetController(
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val source = webView()
         val sheetAccount = AuthManager.account(activity)
-        var pendingDialog: AlertDialog? = null
         lateinit var redraw: () -> Unit
         fun active() = scope.isActive && !activity.isDestroyed && !activity.isFinishing && !isPrivate() && AuthManager.account(activity) == sheetAccount
         fun sourceOK(): Boolean = active() && source === webView() && source.url?.substringBefore('#') == current?.url
-        fun dialog(builder: AlertDialog.Builder) {
-            if (!active()) return
-            val dlg = builder.create()
-            pendingDialog = dlg
-            val host = activity as? BiometricBrowserActivity
-            host?.registerBrowserWindow(dlg) { dlg.dismiss() }
-            dlg.setOnDismissListener { host?.unregisterBrowserWindow(dlg); if (pendingDialog === dlg) pendingDialog = null }
-            dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            dlg.show()
-            dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
         fun consent(payload: JSONObject, onAllow: () -> Unit) {
             if (!active()) return
-            val dark = GlassSystem.isDarkPage()
-            val fg = if (dark) Color.WHITE else Color.rgb(25, 26, 30)
-            val muted = if (dark) Color.rgb(185, 185, 192) else Color.rgb(95, 96, 105)
-            fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
-                setColor(color); cornerRadius = dp(radius).toFloat()
+            sheet.styledDialog("Phân tích bằng AI",
+                "Cho phép gửi dữ liệu trang cần thiết đến Cloudflare AI để nhận diện nội dung mới",
+                "Cho phép", detail = payload.toString(2), secure = true) {
+                if (active()) onAllow()
             }
-            fun text(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(activity).apply {
-                this.text = value; textSize = size; setTextColor(color); gravity = Gravity.CENTER
-                if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            }
-            val panel = column().apply {
-                setPadding(dp(20), dp(18), dp(20), dp(18))
-                background = rounded(if (dark) Color.rgb(30, 31, 36) else Color.WHITE, 28)
-            }
-            add(panel, text("✦", 32f, accent))
-            add(panel, text("Phân tích bằng AI", 20f, fg, true), 6)
-            add(panel, text("Cho phép gửi dữ liệu trang cần thiết đến Cloudflare AI để nhận diện nội dung mới", 15f, muted), 10)
-            val detail = ScrollView(activity).apply {
-                visibility = View.GONE
-                background = rounded(if (dark) Color.rgb(43, 45, 52) else Color.rgb(244, 244, 247), 14)
-                addView(text(payload.toString(2), 12f, fg).apply {
-                    gravity = Gravity.START; setPadding(dp(10), dp(10), dp(10), dp(10))
-                    setTextIsSelectable(true)
-                })
-            }
-            val toggle = text("Xem dữ liệu gửi đi", 14f, accent, true).apply {
-                minHeight = dp(48)
-                setOnClickListener {
-                    val show = detail.visibility != View.VISIBLE
-                    detail.visibility = if (show) View.VISIBLE else View.GONE
-                    this.text = if (show) "Ẩn dữ liệu gửi đi" else "Xem dữ liệu gửi đi"
-                }
-            }
-            add(panel, toggle, 4)
-            panel.addView(detail, LinearLayout.LayoutParams(-1, dp(140)))
-            val actions = row()
-            val dlg = AlertDialog.Builder(activity).create()
-            var closing = false
-            fun close(allow: Boolean) {
-                if (closing) return
-                closing = true
-                AnimationSystem.exit(panel, toScale = 0.94f) {
-                    if (dlg.isShowing) {
-                        dlg.dismiss()
-                        if (allow && active()) onAllow()
-                    }
-                }
-            }
-            fun action(value: String, primary: Boolean) = text(value, 15f, if (primary) Color.WHITE else fg, true).apply {
-                minHeight = dp(48)
-                background = rounded(if (primary) Color.rgb(40, 120, 239) else if (dark) Color.rgb(48, 49, 56) else Color.rgb(239, 240, 244), 28)
-                setOnClickListener { close(primary) }
-                AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
-            }
-            actions.addView(action("Hủy", false), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
-            actions.addView(action("Cho phép", true), LinearLayout.LayoutParams(0, -2, 1f))
-            add(panel, actions, 10)
-            val viewport = ScrollView(activity).apply { addView(panel); isVerticalScrollBarEnabled = false }
-            dlg.setView(viewport, 0, 0, 0, 0)
-            pendingDialog?.dismiss()
-            pendingDialog = dlg
-            val host = activity as? BiometricBrowserActivity
-            host?.registerBrowserWindow(dlg) { dlg.dismiss() }
-            dlg.setOnDismissListener {
-                AnimationSystem.cancel(panel)
-                host?.unregisterBrowserWindow(dlg)
-                if (pendingDialog === dlg) pendingDialog = null
-            }
-            dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            dlg.show()
-            dlg.window?.apply {
-                addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-                setLayout(minOf(dp(340), (activity.resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(160))), -2)
-            }
-            AnimationSystem.enter(panel, fromScale = 0.94f)
         }
         fun network(action: suspend () -> Unit) {
             if (!active() || busy) return
@@ -507,17 +421,16 @@ internal class NotifyMeSheetController(
                                 }
                             }
                             add(item, button("Bỏ theo dõi") {
-                                dialog(AlertDialog.Builder(activity).setTitle("Bỏ theo dõi?").setMessage(rowDraft.title)
-                                    .setNegativeButton("Hủy", null).setPositiveButton("Xóa") { _, _ ->
-                                        network {
-                                            NotifyCatalog.delete(activity, sheetAccount, watchId) {
-                                                AuthManager.request(activity, sheetAccount, "/v1/watches/delete", JSONObject().put("id", watchId))
-                                            }
-                                            sheetAccount?.let { NotifyReleaseOptions().save(activity, it, watchId) }
-                                            loadLocalList()
-                                            expandedWatch = null
+                                sheet.styledDialog("Bỏ theo dõi?", rowDraft.title, "Xóa", destructive = true, secure = true) {
+                                    network {
+                                        NotifyCatalog.delete(activity, sheetAccount, watchId) {
+                                            AuthManager.request(activity, sheetAccount, "/v1/watches/delete", JSONObject().put("id", watchId))
                                         }
-                                    })
+                                        sheetAccount?.let { NotifyReleaseOptions().save(activity, it, watchId) }
+                                        loadLocalList()
+                                        expandedWatch = null
+                                    }
+                                }
                             }.apply { isEnabled = !busy }, 8)
                         }
                         add(body, item, 10)
@@ -585,7 +498,6 @@ internal class NotifyMeSheetController(
         val stopObserving = AuthManager.observeAccount(activity) {
             if (AuthManager.account(activity) != sheetAccount) {
                 page.visibility = View.INVISIBLE
-                pendingDialog?.dismiss()
                 sheet.dismiss(immediate = true)
             }
         }
@@ -596,7 +508,7 @@ internal class NotifyMeSheetController(
             }
         }
         scope.launch { loadLocalList() }
-        sheet.show("Notify Me", page, onDismiss = { stopObservingWorker(); stopObserving(); scope.cancel(); pendingDialog?.dismiss(); tones.clear() }, onPageToneChanged = { color ->
+        sheet.show("Notify Me", page, onDismiss = { stopObservingWorker(); stopObserving(); scope.cancel(); tones.clear() }, onPageToneChanged = { color ->
             control.applyPageTone(GlassSystem.isDarkPage(color), accent, GlassSystem.pageSecondaryText(color))
             tones.toList().forEach { it(color) }
         })

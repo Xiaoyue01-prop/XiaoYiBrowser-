@@ -20,11 +20,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import com.google.mlkit.vision.text.TextRecognizer
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -64,7 +62,8 @@ import java.util.Locale
 internal class VisualIntelligenceController(
     private val activity: Activity,
     private val isCurrent: (VisualImageCapture.Target) -> Boolean,
-    private val isPrivate: (VisualImageCapture.Target) -> Boolean
+    private val isPrivate: (VisualImageCapture.Target) -> Boolean,
+    private val dialogs: () -> GlassDialogController
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var probeJob: Job? = null
@@ -103,7 +102,7 @@ internal class VisualIntelligenceController(
         }
         fun recolor(view: View, color: Int?) {
             when (view) {
-                is Button, is Spinner -> view.background = roundedDrawable(dp(22).toFloat(), GlassSystem.pageSheetButtonColor(color))
+                is Button -> view.background = roundedDrawable(dp(22).toFloat(), GlassSystem.pageSheetButtonColor(color))
                 is ImagePreview -> view.background = roundedDrawable(dp(16).toFloat(), GlassSystem.pageCardColor(color))
             }
             if (view is ViewGroup) for (i in 0 until view.childCount) recolor(view.getChildAt(i), color)
@@ -189,13 +188,12 @@ internal class VisualIntelligenceController(
     fun confirmLens(target: VisualImageCapture.Target, open: () -> Unit) {
         if (!valid(target) || isPrivate(target)) return
         close()
-        val owner = newSheet(false)
-        val body = column()
-        body.addControl(label("Địa chỉ hình ảnh sẽ được gửi đến Google để tìm kiếm. Không tiếp tục nếu ảnh hoặc địa chỉ chứa thông tin riêng tư.", 15f))
-        body.addControl(button("Tìm bằng Google Lens").apply { setOnClickListener {
-            if (valid(target) && !isPrivate(target)) { close(); open() }
-        } })
-        showSheet(owner, "Tìm hình ảnh", body)
+        val token = generation
+        dialogs().showStyled("Tìm hình ảnh",
+            "Địa chỉ hình ảnh sẽ được gửi đến Google để tìm kiếm. Không tiếp tục nếu ảnh hoặc địa chỉ chứa thông tin riêng tư.",
+            "Tìm bằng Google Lens", "Hủy") { confirmed ->
+            if (confirmed && token == generation && valid(target) && !isPrivate(target)) { close(); open() }
+        }
     }
 
     fun showQr(target: VisualImageCapture.Target, values: List<String>) {
@@ -228,12 +226,15 @@ internal class VisualIntelligenceController(
             isIndeterminate = true; visibility = View.GONE
         }
         val scriptNames = listOf("Tự nhận diện hệ chữ", "Latin (Việt, Anh…)", "中文 (Trung)", "日本語 (Nhật)", "한국어 (Hàn)")
-        val script = Spinner(activity).apply {
-            background = roundedDrawable(dp(22).toFloat(), GlassSystem.pageSheetButtonColor())
-            setPadding(dp(12), 0, dp(12), 0)
-            adapter = object : ArrayAdapter<String>(activity, android.R.layout.simple_spinner_dropdown_item, scriptNames) {
-                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View = label(scriptNames[position] + "  ▾", 14f).apply {
-                    gravity = Gravity.CENTER_VERTICAL; minHeight = dp(44)
+        var selectedScript = 0
+        val script = button(scriptNames[selectedScript] + "  ▾").apply {
+            setOnClickListener {
+                if (sheet !== owner || !owner.isShowing || !valid(target)) return@setOnClickListener
+                owner.choose("Chọn hệ chữ", scriptNames, selectedScript) { index ->
+                    if (sheet === owner && owner.isShowing && valid(target) && isEnabled) {
+                        selectedScript = index
+                        text = scriptNames[index] + "  ▾"
+                    }
                 }
             }
         }
@@ -365,7 +366,7 @@ internal class VisualIntelligenceController(
                 hint.startsWith("ko") -> 4
                 else -> 1
             }
-            val manual = script.selectedItemPosition
+            val manual = selectedScript
             val first = if (manual > 0) manual else preferred
             val candidates = if (manual > 0) listOf(first) else listOf(first, 1, 2, 3, 4).distinct()
             var best = emptyList<VisualBlock>()

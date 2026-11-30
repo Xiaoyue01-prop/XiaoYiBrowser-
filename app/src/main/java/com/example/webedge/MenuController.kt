@@ -84,7 +84,8 @@ class MenuController(
     private val fg: Int,
     private val accent: Int,
     private val onVisibilityChanged: () -> Unit = {},
-    private val onOpenReader: () -> Unit = {}
+    private val onOpenReader: () -> Unit = {},
+    private val dialogs: () -> GlassDialogController
 ) {
     private class Panel(
         val page: LinearLayout,
@@ -114,7 +115,7 @@ class MenuController(
     private var toolbarCompact = false
     private var menuWasOpenBeforeCompact = false
     private var compactFallback: CompactFallback? = null
-    private val googleAccount = GoogleAccountController(activity, host::toast)
+    private val googleAccount = GoogleAccountController(activity, host::toast, dialogs)
     private val googleSync = GoogleSyncController(activity, store, googleAccount, { tabManager.isPrivateMode }, host::toast)
 
     private val browserTools by lazy(LazyThreadSafetyMode.NONE) {
@@ -1691,11 +1692,11 @@ class MenuController(
 
 
     private fun showNotifyMeProbe() {
-        android.app.AlertDialog.Builder(activity)
-            .setTitle("Notify Me – Live Update test")
-            .setMessage(NotifyMeLiveUpdateProbe.status(activity) +
-                "\n\nThông báo mẫu không tự hết hạn. Xem ngay/Xem sau đều kết thúc thông báo. Không dùng mạng.")
-            .setPositiveButton("Gửi mẫu") { _, _ ->
+        dialogs().showStyled("Notify Me – Live Update test",
+            NotifyMeLiveUpdateProbe.status(activity) +
+                "\n\nThông báo mẫu không tự hết hạn. Xem ngay/Xem sau đều kết thúc thông báo. Không dùng mạng.",
+            "Gửi mẫu", "Đóng", neutral = "Hủy mẫu", onNeutral = { NotifyMeLiveUpdateProbe.cancel(activity) }) { confirmed ->
+            if (confirmed) {
                 if (activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
                     android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4202)
@@ -1705,9 +1706,7 @@ class MenuController(
                     close()
                 }
             }
-            .setNegativeButton("Đóng", null)
-            .setNeutralButton("Hủy mẫu") { _, _ -> NotifyMeLiveUpdateProbe.cancel(activity) }
-            .show()
+        }
     }
 
     private fun chooseEngine() {

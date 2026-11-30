@@ -70,12 +70,14 @@ class ContextMenuController(
     private val onOpenLinkInBackground: (String) -> Unit,
     private val onFind: () -> Unit,
     private val isCurrentWebView: (WebView) -> Boolean,
-    private val isPrivateWebView: (WebView) -> Boolean
+    private val isPrivateWebView: (WebView) -> Boolean,
+    private val dialogs: () -> GlassDialogController
 ) {
     private val visual = VisualIntelligenceController(
         activity,
         isCurrent = { target -> isCurrentWebView(target.web) && target.web.url == target.page },
-        isPrivate = { target -> isPrivateWebView(target.web) }
+        isPrivate = { target -> isPrivateWebView(target.web) },
+        dialogs = dialogs
     )
     private var layer: FrameLayout? = null
     private var card: FrameLayout? = null

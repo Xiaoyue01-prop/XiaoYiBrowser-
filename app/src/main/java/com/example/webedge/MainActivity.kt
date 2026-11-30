@@ -955,7 +955,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             fg = fg,
             accent = accent,
             onVisibilityChanged = { syncOrbMenuVisibility() },
-            onOpenReader = ::requestReaderMode
+            onOpenReader = ::requestReaderMode,
+            dialogs = { glassDialog }
         )
         val pageActions = PageActions(
             activity = this,
@@ -980,7 +981,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onFind = ::openFind,
             isCurrentWebView = { candidate -> ::web.isInitialized && candidate === web &&
                 !isActivityDestroyed && !isLockUiActive() },
-            isPrivateWebView = { candidate -> tabManager.getForWebView(candidate)?.isPrivate != false }
+            isPrivateWebView = { candidate -> tabManager.getForWebView(candidate)?.isPrivate != false },
+            dialogs = { glassDialog }
         )
         if (::web.isInitialized) contextMenuController?.attach(web)
         glassDialog = GlassDialogController(

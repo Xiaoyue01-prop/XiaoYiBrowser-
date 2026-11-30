@@ -64,6 +64,16 @@ class BrowserBottomSheet(
         glassDialog?.show(title, message, positive, negative) { ok, _ -> if (ok) onConfirm() }
     }
 
+    fun styledDialog(title: String, message: String, positive: String, negative: String? = "Hủy",
+                     detail: String? = null, destructive: Boolean = false, secure: Boolean = false, onConfirm: () -> Unit) {
+        glassDialog?.showStyled(title, message, positive, negative, detail = detail,
+            destructive = destructive, secure = secure) { if (it) onConfirm() }
+    }
+
+    fun choose(title: String, labels: List<String>, selectedIndex: Int, onChoice: (Int) -> Unit) {
+        glassDialog?.choose(title, labels, selectedIndex, onChoice)
+    }
+
     @Suppress("ClickableViewAccessibility")
     fun show(
         title: String,
@@ -249,6 +259,7 @@ class BrowserBottomSheet(
                 blurBehindRadius = (GlassSystem.GLASS_BLUR_RADIUS_DP * density).toInt()
             }
         }
+        var secureOwnedByDialog = false
         val gd = GlassDialogController(
             activity = activity,
             root = windowRoot,
@@ -256,7 +267,19 @@ class BrowserBottomSheet(
             d = density,
             isNight = isNight,
             fg = foreground,
-            accent = accent
+            accent = accent,
+            onSecureChanged = { secure ->
+                val flag = WindowManager.LayoutParams.FLAG_SECURE
+                dlg.window?.let { window ->
+                    if (secure && (window.attributes.flags and flag) == 0) {
+                        window.addFlags(flag)
+                        secureOwnedByDialog = true
+                    } else if (!secure && secureOwnedByDialog) {
+                        if (!secureContent && BrowserLockPolicy.allowBrowserWindow(activity)) window.clearFlags(flag)
+                        secureOwnedByDialog = false
+                    }
+                }
+            }
         )
         var released = false
         val release = {

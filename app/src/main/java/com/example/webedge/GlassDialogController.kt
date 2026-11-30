@@ -32,7 +32,8 @@ class GlassDialogController(
     private val d: Float,
     private val isNight: () -> Boolean,
     private val fg: Int,
-    private val accent: Int
+    private val accent: Int,
+    private val onSecureChanged: (Boolean) -> Unit = {}
 ) {
     private class Request(
         val title: String?,
@@ -44,7 +45,14 @@ class GlassDialogController(
         val onNeutral: (() -> Unit)?,
         val onResult: (confirmed: Boolean, input: String?) -> Unit,
         /** Khác null: hộp đăng nhập (hai ô tên người dùng/mật khẩu), kết quả trả qua đây thay cho [onResult]. */
-        val onCredentials: ((confirmed: Boolean, user: String, password: String) -> Unit)? = null
+        val onCredentials: ((confirmed: Boolean, user: String, password: String) -> Unit)? = null,
+        val detail: String? = null,
+        val selectable: Boolean = false,
+        val destructive: Boolean = false,
+        val choices: List<String>? = null,
+        val selectedIndex: Int = -1,
+        val onChoice: ((Int) -> Unit)? = null,
+        val secure: Boolean = false
     )
 
     private val queue = ArrayDeque<Request>()
@@ -77,6 +85,25 @@ class GlassDialogController(
         if (active == null) showNext()
     }
 
+    /** Product dialogs share the existing card, palette, scrim and animation. */
+    fun showStyled(
+        title: String?, message: String, positive: String, negative: String? = null,
+        detail: String? = null, selectable: Boolean = false, destructive: Boolean = false,
+        neutral: String? = null, onNeutral: (() -> Unit)? = null, secure: Boolean = false,
+        onResult: (Boolean) -> Unit
+    ) {
+        queue.addLast(Request(title, message, positive, negative, null, neutral, onNeutral,
+            { ok, _ -> onResult(ok) }, detail = detail, selectable = selectable, destructive = destructive, secure = secure))
+        if (active == null) showNext()
+    }
+
+    fun choose(title: String, labels: List<String>, selectedIndex: Int, onChoice: (Int) -> Unit) {
+        if (labels.isEmpty()) return
+        queue.addLast(Request(title, "", "Hủy", null, null, null, null, { _, _ -> },
+            choices = labels.toList(), selectedIndex = selectedIndex, onChoice = onChoice))
+        if (active == null) showNext()
+    }
+
     /**
      * Hộp đăng nhập (HTTP Auth): ô tên người dùng và ô mật khẩu ẩn ký tự. [onResult] được gọi đúng một lần;
      * user/password chỉ có giá trị khi confirmed = true.
@@ -100,7 +127,7 @@ class GlassDialogController(
     /** Gọi khi Activity bị hủy: trả lời mọi yêu cầu còn treo để trang web không bị đơ. */
     fun cancelAll() {
         val pending = ArrayList<Request>()
-        active?.let { pending.add(it) }
+        active?.let { if (!finishing) pending.add(it) }
         pending.addAll(queue)
         queue.clear()
         active = null
@@ -113,6 +140,7 @@ class GlassDialogController(
         activeCard = null
         activeInput = null
         activePassword = null
+        onSecureChanged(false)
         for (r in pending) {
             runCatching {
                 val creds = r.onCredentials
@@ -128,6 +156,7 @@ class GlassDialogController(
         val req = queue.removeFirstOrNull() ?: return
         active = req
         finishing = false
+        onSecureChanged(req.secure)
         val night = GlassSystem.isDarkPage()
 
         // Lớp phủ KHÔNG có padding để lớp tối phủ kín cả mép trên/dưới (thanh trạng thái, vùng cử chỉ).
@@ -192,6 +221,7 @@ class GlassDialogController(
         // Nội dung dài (alert của trang) cuộn được thay vì tràn khỏi màn hình.
         val messageView = TextView(activity).apply {
             text = req.message
+            if (req.selectable) setTextIsSelectable(true)
             textSize = 14f
             GlassSystem.setGlassTextPalette(this)
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
@@ -200,9 +230,46 @@ class GlassDialogController(
             val bottom = if (req.defaultInput != null) dp(12) else dp(20)
             setPadding(dp(22), top, dp(22), bottom)
         }
-        val scroll = ScrollView(activity)
-        scroll.addView(messageView)
-        content.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (req.choices == null && req.detail == null) {
+            val scroll = ScrollView(activity)
+            scroll.addView(messageView)
+            content.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else if (req.choices == null) {
+            val scroll = ScrollView(activity)
+            val messages = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            messages.addView(messageView)
+            req.detail?.let { raw ->
+                val details = TextView(activity).apply {
+                    text = raw
+                    textSize = 12f
+                    gravity = Gravity.START
+                    setPadding(dp(22), dp(8), dp(22), dp(16))
+                    setTextIsSelectable(true)
+                    GlassSystem.setGlassTextPalette(this)
+                    visibility = View.GONE
+                }
+                val toggle = TextView(activity).apply {
+                    text = "Xem dữ liệu gửi đi"
+                    textSize = 14f
+                    gravity = Gravity.CENTER
+                    minHeight = dp(48)
+                    setTextColor(accent)
+                    background = ripple()
+                    setOnClickListener {
+                        val expand = details.visibility != View.VISIBLE
+                        details.visibility = if (expand) View.VISIBLE else View.GONE
+                        text = if (expand) "Ẩn dữ liệu gửi đi" else "Xem dữ liệu gửi đi"
+                    }
+                    AnimationSystem.press(this, Constants.PRESS_SCALE_ROW)
+                }
+                messages.addView(toggle, LinearLayout.LayoutParams(-1, -2))
+                messages.addView(details, LinearLayout.LayoutParams(-1, -2))
+            }
+            scroll.addView(messages)
+            content.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else {
+            content.addView(View(activity), LinearLayout.LayoutParams(-1, dp(16)))
+        }
 
         activeInput = null
         activePassword = null
@@ -255,12 +322,12 @@ class GlassDialogController(
 
         content.addView(gapView(), LinearLayout.LayoutParams(-1, 1))
 
-        fun button(label: String, bold: Boolean, onClick: () -> Unit): TextView {
+        fun button(label: String, bold: Boolean, destructive: Boolean = false, onClick: () -> Unit): TextView {
             val b = TextView(activity)
             b.text = label
             b.textSize = 16f
             if (bold) b.setTypeface(null, Typeface.BOLD)
-            b.setTextColor(accent)
+            b.setTextColor(if (destructive) Theme.DANGER_RED else accent)
             b.gravity = Gravity.CENTER
             b.background = ripple()
             b.setOnClickListener { onClick() }
@@ -268,10 +335,22 @@ class GlassDialogController(
             return b
         }
 
-        if (req.neutral != null) {
+        if (req.choices != null) {
+            val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            req.choices.forEachIndexed { index, label ->
+                val selected = index == req.selectedIndex
+                column.addView(button(if (selected) "✓  $label" else label, selected) {
+                    finish(false, choice = index)
+                }, LinearLayout.LayoutParams(-1, dp(50)))
+                column.addView(gapView(), LinearLayout.LayoutParams(-1, 1))
+            }
+            val options = ScrollView(activity).apply { addView(column) }
+            content.addView(options, LinearLayout.LayoutParams(-1, 0, 1f))
+            content.addView(button("Hủy", false) { finish(false) }, LinearLayout.LayoutParams(-1, dp(50)))
+        } else if (req.neutral != null) {
             // Ba lựa chọn xếp dọc (như alert iOS): khẳng định, chỉ lần này, từ chối.
             val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            column.addView(button(req.positive, true) { finish(true) }, LinearLayout.LayoutParams(-1, dp(50)))
+            column.addView(button(req.positive, true, req.destructive) { finish(true) }, LinearLayout.LayoutParams(-1, dp(50)))
             column.addView(gapView(), LinearLayout.LayoutParams(-1, 1))
             column.addView(button(req.neutral, false) { finish(false, neutral = true) }, LinearLayout.LayoutParams(-1, dp(50)))
             if (req.negative != null) {
@@ -285,7 +364,7 @@ class GlassDialogController(
                 row.addView(button(req.negative, false) { finish(false) }, LinearLayout.LayoutParams(0, dp(50), 1f))
                 row.addView(gapView(), LinearLayout.LayoutParams(1, dp(50)))
             }
-            row.addView(button(req.positive, true) { finish(true) }, LinearLayout.LayoutParams(0, dp(50), 1f))
+            row.addView(button(req.positive, true, req.destructive) { finish(true) }, LinearLayout.LayoutParams(0, dp(50), 1f))
             content.addView(row, LinearLayout.LayoutParams(-1, dp(50)))
         }
 
@@ -318,7 +397,7 @@ class GlassDialogController(
         }
     }
 
-    private fun finish(confirmed: Boolean, neutral: Boolean = false) {
+    private fun finish(confirmed: Boolean, neutral: Boolean = false, choice: Int? = null) {
         val req = active ?: return
         if (finishing) return
         finishing = true
@@ -334,14 +413,17 @@ class GlassDialogController(
         runCatching {
             val creds = req.onCredentials
             when {
+                choice != null -> req.onChoice?.invoke(choice)
                 neutral -> req.onNeutral?.invoke()
                 creds != null -> creds(confirmed, text.orEmpty(), password)
                 else -> req.onResult(confirmed, text)
             }
         }
 
+        if (active !== req) return
         if (layer == null) {
             active = null
+            onSecureChanged(false)
             showNext()
             return
         }
@@ -357,8 +439,9 @@ class GlassDialogController(
                 activeCard = null
                 activeInput = null
                 activePassword = null
+                onSecureChanged(false)
+                showNext()
             }
-            showNext()
         }
         // Lớp tối là con đầu của lớp phủ: mờ đi, còn thẻ thu nhỏ rồi gỡ ra.
         val card = activeCard
