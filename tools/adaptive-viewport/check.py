@@ -8,6 +8,7 @@ edge = (root / 'app/src/main/assets/edge_script.js').read_text()
 fixtures = [
     ('normal document', '<main style="height:1800px">article</main>', False),
     ('fixed header only', '<header style="position:fixed;top:0;left:0;right:0;height:54px">top</header>', False),
+    ('already lifted bottom dock', '<nav style="position:fixed;bottom:0;left:0;right:0;height:48px;--summit-edge-lift:150px;translate:0 -150px">nav</nav>', True),
     ('fixed bottom nav', '<nav style="position:fixed;bottom:0;left:0;right:0;height:56px;background:#222">nav</nav>', True),
     ('right-side video action', '<button style="position:fixed;right:8px;bottom:50px;width:44px;height:44px">share</button>', True),
     ('full screen fixed overlay', '<div style="position:fixed;inset:0;background:#111">fullscreen</div>', False),

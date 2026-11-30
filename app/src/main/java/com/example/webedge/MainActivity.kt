@@ -61,6 +61,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private lateinit var urlPillBlur: BlurView
     private var pillBackdropSampler: PillBackdropSampler? = null
     private lateinit var ambientBottom: AmbientBottomView
+    private var legacyBottomFade: android.graphics.drawable.Drawable? = null
     private val adaptiveViewport by lazy { AdaptiveViewportController(this) { owner ->
         if (!isActivityDestroyed && ::web.isInitialized && owner === web && ::ambientBottom.isInitialized) {
             applyAdaptiveLayout()
@@ -81,10 +82,24 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val bottom = maxOf(imeBottom, reserve)
         if (lp.bottomMargin != bottom) { lp.bottomMargin = bottom; web.layoutParams = lp }
         val visible = reserve > 0
+        val wasVisible = ambientBottom.visibility == View.VISIBLE
+        if (wasVisible != visible) {
+            pillBackdropSampler?.reset()
+            if (!visible) GlassSystem.setPillBackdropTone(null)
+        }
         val ambientLp = ambientBottom.layoutParams as FrameLayout.LayoutParams
         if (ambientLp.height != reserve) { ambientLp.height = reserve; ambientBottom.layoutParams = ambientLp }
         ambientBottom.visibility = if (visible) View.VISIBLE else View.GONE
-        ambientBottom.bind(web.takeIf { visible }, pageBackgrounds[web]?.color ?: if (store.webDarkMode) 0xFF141416.toInt() else Color.WHITE)
+        if (visible) {
+            val dark = pageBackgrounds[web]?.color?.let { GlassSystem.isDarkPage(it) } ?: store.webDarkMode
+            ambientBottom.setTone(dark)
+            GlassSystem.setPillBackdropTone(dark)
+        }
+        // Disable the old shadow over the solid adaptive region, not the existing toolbar animations.
+        if (::bottomFade.isInitialized) {
+            val desired = if (visible) null else legacyBottomFade
+            if (bottomFade.background !== desired) bottomFade.background = desired
+        }
     }
 
     private fun updateBottomReserve() {
@@ -341,6 +356,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun clearWindowPageBackground(url: String?) {
             pillBackdropSampler?.reset()
             GlassSystem.setPageBackground(initialPageTone(url), window.decorView, resetPillSample = true)
+            if (this@MainActivity::ambientBottom.isInitialized) applyAdaptiveLayout()
         }
         override fun confirmHttpFallback(view: WebView, httpUrl: String) {
             val hostName = runCatching { Uri.parse(httpUrl).host }.getOrNull() ?: httpUrl
@@ -368,8 +384,6 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun adaptiveStart(view: WebView, url: String) {
             adaptiveViewport.start(view, url)
             if (this@MainActivity::ambientBottom.isInitialized && this@MainActivity::web.isInitialized && view === web) {
-                // Do not carry sampled colors from the old document into the next one.
-                ambientBottom.bind(null, Color.BLACK)
                 applyAdaptiveLayout()
             }
         }
@@ -789,7 +803,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val botStart = Color.argb(if (isNight) 90 else 40, 0, 0, 0)
         val botEnd = Color.argb(0, 0, 0, 0)
         bottomFade = View(this)
-        bottomFade.background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(botStart, botEnd))
+        legacyBottomFade = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(botStart, botEnd))
+        bottomFade.background = legacyBottomFade
 
     }
 
@@ -923,22 +938,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                         !(::glassDialog.isInitialized && glassDialog.isShowing) &&
                         !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing) &&
                         !pageTransition.isRunning && !tabSwipe.isRunning && it.parent === blurTarget
-                }?.let { if (ambientBottom.visibility == View.VISIBLE) ambientBottom else it }
+                }?.takeUnless { ambientBottom.visibility == View.VISIBLE }
             },
             pillIsAbsorbed = { ::menu.isInitialized && menu.isOpen && !menu.isPageMenu },
             menuCard = { if (::menu.isInitialized) menu.openCard else null },
-            onToneChanged = GlassSystem::setPillBackdropTone,
-            onFrame = {
-                if (ambientBottom.visibility == View.VISIBLE) {
-                    val owner = web
-                    fun allowed() = !isActivityDestroyed && web === owner && ambientBottom.visibility == View.VISIBLE &&
-                        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
-                        !isLockUiActive() && overlaysIdle() && contextMenuController?.isShowing != true &&
-                        orbController?.isLiveCardShowing != true && !pageTransition.isRunning && !tabSwipe.isRunning &&
-                        owner.parent === blurTarget
-                    ambientBottom.sample(window, owner, ::allowed)
-                }
-            }
+            onToneChanged = GlassSystem::setPillBackdropTone
         )
         // Xin gộp quyền ở lần mở đầu tiên, đợi UI vẽ xong rồi mới hiện hộp thoại hệ thống.
         root.post {
@@ -1979,7 +1983,6 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onDestroy() {
         if (!browserStarted) { super.onDestroy(); return }
         isActivityDestroyed = true
-        if (::ambientBottom.isInitialized) ambientBottom.dispose()
         pillBackdropSampler?.destroy()
         pillBackdropSampler = null
         GlassSystem.setPageBackground(null, window.decorView, animate = false, resetPillSample = true)

@@ -5,7 +5,7 @@
   var w = window.innerWidth, h = window.innerHeight;
   if (w < 1 || h < 160) return false;
   var seen = new Set(), xs = [.08,.28,.5,.72,.92];
-  var ys = [3, 24, 52, 86, 120].map(function (v) { return h - Math.min(v, h * .22); });
+  var ys = [3, 24, 52, 86, 120, 160, 200].map(function (v) { return h - Math.min(v, h * .28); });
   function parent(el) { return el.parentElement || (el.getRootNode && el.getRootNode().host) || null; }
   function valid(el) {
     if (seen.has(el)) return false;
@@ -15,7 +15,9 @@
     if (s.display === 'none' || s.visibility !== 'visible' || Number(s.opacity) < .05 || s.pointerEvents === 'none') return false;
     if (el.closest('[role="dialog"], [aria-modal="true"], dialog, [role="alert"], [role="tooltip"]')) return false;
     var r = el.getBoundingClientRect();
-    if (r.width < 22 || r.height < 12 || r.height > h * .45 || r.top < h * .52 || r.bottom < h - Math.min(130,h*.23)) return false;
+    var lifted = parseFloat(s.getPropertyValue('--summit-edge-lift')) || 0;
+    var naturalBottom = r.bottom + lifted, naturalTop = r.top + lifted;
+    if (r.width < 22 || r.height < 12 || r.height > h * .45 || naturalTop < h * .52 || naturalBottom < h - Math.min(130,h*.23)) return false;
     if (s.position === 'sticky') {
       if (s.bottom === 'auto') return false;
       for (var p = parent(el); p && p !== document.body && p !== document.documentElement; p = parent(p)) {
@@ -24,11 +26,10 @@
           break;
         }
       }
-      var lifted = parseFloat(s.getPropertyValue('--summit-edge-lift')) || 0;
       if (Math.abs(h - r.bottom - lifted - (parseFloat(s.bottom) || 0)) > 4) return false;
     }
     // Ignore a fixed full-page layer, but accept short bottom controls and wide nav bars.
-    return r.right > 0 && r.left < w && (s.bottom !== 'auto' || r.bottom >= h - 16);
+    return r.right > 0 && r.left < w && (s.bottom !== 'auto' || naturalBottom >= h - 16);
   }
   for (var y of ys) for (var x of xs) {
     var stack = document.elementsFromPoint(w*x,y);
