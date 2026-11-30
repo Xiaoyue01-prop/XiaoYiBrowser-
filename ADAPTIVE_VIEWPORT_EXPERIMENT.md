@@ -1,0 +1,17 @@
+# Adaptive Viewport + Ambient Gradient (experimental)
+
+Base: Summit-NotifyMe-Nebula-StablePhase-DemoSync.zip.
+
+## Implementation
+- `adaptive_bottom_probe.js` uses bounded hit tests near the bottom, stops at the first valid fixed/sticky candidate, and ignores full-screen overlays, hidden elements, dialogs and sticky controls in unrelated scroll containers. No per-scroll scan, no hardcoded site names.
+- `AdaptiveViewportController` makes one decision per document; a negative first scan may be retried once after 85 ms, with a 180 ms detection deadline. Same-document route changes reported by WebView get a bounded new decision. The early hook is `onPageCommitVisible`, with `onPageFinished` as a fallback; this is not a document-start injection. If geometry changes, the existing reveal waits for layout and renderer visual state, bounded by another 120 ms. The existing 0.6-alpha loading transition is preserved, so no-flash behavior is not guaranteed.
+- `MainActivity` changes only the WebView layout margin, reserving the expanded toolbar height plus bottom inset. Compact toolbar animation does not resize the WebView. IME, Find, Reader, full-screen video and PiP can suspend the adaptive reserve; the normal inset path remains available. State belongs to each live WebView.
+- `PageEdgeController` sends zero bottom lift, zero bottom scroll padding and disables compact website-nav animation while the adaptive reserve is active. The original `edge_script.js` is byte-identical to the base.
+- `AmbientBottomView` is a native child of the original full-size BlurTarget. It samples a tiny strip inside the displayed WebView via PixelCopy, averages it into five colors and blends the palette over 220 ms. At most one sample per 850 ms when drawing is active, with a page-color fallback, no file storage, no network. Sampling is skipped for FLAG_SECURE or visible browser overlays, and stale results are rejected. The existing pill tone sampler reads the ambient region when it is active. Gradient may be flat when the source is flat; video pixels depend on the compositor.
+- No changes to Notify Me, Nebula, security, or individual glass menu controllers. `AdaptiveViewportController.ENABLED = false` disables the experiment without rewriting Edge JS.
+
+## Verification (local Chromium; not Android)
+`python tools/adaptive-viewport/check.py` — PASS: 11 detector fixtures and one simulated resize integration scenario: fixed bottom navigation, Shorts-style right action, sticky bottom, negative controls, no double lift, top edge retained, and 100vh resizing. `node --check` passes for the new probe. Original edge_script.js verified byte-identical.
+
+## Device/CI checks required
+No Android SDK, Gradle or generated wrapper JAR is installed in this environment. Kotlin/Android build and physical device verification remain pending. In particular test YouTube Home, Shorts and TikTok with cold navigation and SPA transitions; pages that create controls late or use absolute positioning may not be recognized by this deliberately bounded detector. Test normal articles, scrolling/compact pill, keyboard, Find, Reader, video fullscreen, tab changes, back swipe, theme changes, private/secure mode, and the actual blur across the web/gradient boundary in Pill, Orb and MenuController. Page transition thumbnails may also need adjustment for the shorter viewport; this experiment does not change that subsystem.

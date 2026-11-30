@@ -23,7 +23,8 @@ internal class PillBackdropSampler(
     private val activePage: () -> View?,
     private val pillIsAbsorbed: () -> Boolean,
     private val menuCard: () -> View?,
-    private val onToneChanged: (Boolean) -> Unit
+    private val onToneChanged: (Boolean) -> Unit,
+    private val onFrame: () -> Unit = {}
 ) : ViewTreeObserver.OnDrawListener {
     private val main = Handler(Looper.getMainLooper())
     private val detector = PillToneDetector()
@@ -47,6 +48,7 @@ internal class PillBackdropSampler(
     private val sample = Runnable {
         queued = false
         framePending = false
+        onFrame()
         nextCopyAt = SystemClock.uptimeMillis() + SAMPLE_INTERVAL_MS
         val page = visiblePage()
         if (page == null || !findStrip(page)) detector.update(null) else copy(page)

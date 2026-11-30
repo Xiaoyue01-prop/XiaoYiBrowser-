@@ -13,6 +13,7 @@ interface PageEdgeHost {
     val barHidden: Boolean
     val barPresent: Boolean
     val isEdgeMode: Boolean
+    val isAdaptiveViewport: Boolean get() = false
     val isDestroyed: Boolean
     val isFullscreenVideoShowing: Boolean
     /** Thanh địa chỉ nổi đã được dựng chưa. */
@@ -32,14 +33,16 @@ class PageEdgeController(
     private val host: PageEdgeHost,
     private val bottomBarHeightDp: Int
 ) {
+    private var injectionGeneration = 0L
     // Chừa chỗ đầu/cuối trang cho các thanh và chạy script xử lý thanh menu cố định
     fun injectInsets() {
         val target = host.web ?: return
+        val generation = ++injectionGeneration
         val d = host.density
         val edge = host.isEdgeMode
         val insetCss = (host.insetTop / d).toInt()
         // Giữ khoảng cuộn cuối trang theo toolbar mở rộng để thanh thu gọn không làm bố cục nhảy.
-        val scrollBottom = if (host.imeBottom > 0 || host.isFullscreenVideoShowing) 0
+        val scrollBottom = if (host.isAdaptiveViewport || host.imeBottom > 0 || host.isFullscreenVideoShowing) 0
             else ((host.insetBottom + dp(bottomBarHeightDp + 16)) / d).toInt()
         val mode = if (edge) "1" else "0"
         val bottom = bottomReserveCss()
@@ -51,7 +54,7 @@ class PageEdgeController(
                 ";window.__edgeCompact=" + shouldHideWebsiteBottomNav() + ";" + compactPillMetricsJs() +
                 "if(window.__edgeRun)window.__edgeRun();return 1})()"
         ) { result ->
-            if (result != "1" && !host.isDestroyed) {
+            if (result != "1" && !host.isDestroyed && target === host.web && generation == injectionGeneration) {
                 target.evaluateJavascript(
                     EdgeScript.template(context).replace("%INSET%", insetCss.toString())
                         .replace("%MODE%", mode)
@@ -68,12 +71,12 @@ class PageEdgeController(
     // Chỉ ẩn thanh điều hướng của website khi viên thuốc thực sự ở trạng thái thu gọn.
     // Khi bàn phím, FindBar hoặc video toàn màn hình chiếm UI thì không giữ trạng thái compact cũ.
     private fun shouldHideWebsiteBottomNav(): Boolean =
-        host.barHidden && host.barPresent && !host.isFullscreenVideoShowing
+        !host.isAdaptiveViewport && host.barHidden && host.barPresent && !host.isFullscreenVideoShowing
 
     // Khoảng (px CSS) từ mép dưới WebView lên tới đỉnh thanh địa chỉ nổi. Các thanh cố định ở đáy trang
     // được nâng lên đúng khoảng này để không bị thanh địa chỉ đè lên, giống Safari.
     private fun bottomReserveCss(): Int {
-        if (!host.hasBar || !host.barPresent || host.isFullscreenVideoShowing) return 0
+        if (host.isAdaptiveViewport || !host.hasBar || !host.barPresent || host.isFullscreenVideoShowing) return 0
         val half = dp(bottomBarHeightDp) / 2f
         val barTop = maxOf(host.insetBottom, host.imeBottom) + dp(10) + half +
             half * (if (host.barHidden) 0.62f else 1f) + dp(6)

@@ -44,6 +44,10 @@ internal interface BrowserWebViewHost {
     fun setBarHidden(hide: Boolean)
     fun updateNav()
     fun injectInsets()
+    fun adaptiveStart(view: WebView, url: String)
+    fun adaptiveHistory(view: WebView, url: String)
+    fun adaptiveReady(view: WebView, url: String, reveal: () -> Unit)
+    fun adaptiveForget(view: WebView)
     fun updateTabDescription()
     fun activateTab(tab: TabManager.Tab)
     /** Trang chính vừa tải xong: xem có nên gợi ý Chế độ đọc không. */
@@ -166,6 +170,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         host.applyTextZoom(view, url)
         // A navigation must not reuse the previous document's background tone.
         host.forgetPageBackground(view)
+        host.adaptiveStart(view, url)
         if (view === host.web) host.clearWindowPageBackground(url)
         if (view !== host.web) return
         host.dismissReaderHint()
@@ -182,6 +187,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        host.adaptiveHistory(view, url)
         YouTubeAdBlocker.onMainFrameNavigation(view, url)
         AdBlocker.onMainFrameNavigation(view, url)
         host.tabManager.updateForWebView(view, url, view.title ?: url)
@@ -197,11 +203,14 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         if (adBlockActiveFor(url)) view.evaluateJavascript(AdBlocker.HIDE_CSS, null)
         YouTubeAdBlocker.sync(view, url, host.store.youtubeAdBlockEnabled)
         view.evaluateJavascript(MEDIA_JS, null)
-        if (view !== host.web) return
-        host.injectInsets()
-        AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
-        host.pageTransition.onPageReady()
-        host.tabSwipe.onPageReady()
+        host.adaptiveReady(view, url) {
+            if (view === host.web && !host.isDestroyed) {
+                host.injectInsets()
+                AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
+                host.pageTransition.onPageReady()
+                host.tabSwipe.onPageReady()
+            }
+        }
     }
 
     override fun shouldInterceptRequest(
@@ -230,12 +239,16 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         if (adBlockActiveFor(url)) view.evaluateJavascript(AdBlocker.HIDE_CSS, null)
         YouTubeAdBlocker.sync(view, url, host.store.youtubeAdBlockEnabled)
         view.evaluateJavascript(MEDIA_JS, null)
+        host.adaptiveReady(view, url) {
+            if (view === host.web && !host.isDestroyed) {
+                host.injectInsets()
+                AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
+                host.pageTransition.onPageReady()
+                host.tabSwipe.onPageReady()
+            }
+        }
         if (view !== host.web) return
         host.pullRefresh?.finish()
-        host.injectInsets()
-        AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
-        host.pageTransition.onPageReady()
-        host.tabSwipe.onPageReady()
         host.currentUrl = url
         host.updateTabDescription()
         host.checkReaderHint(view, url)
@@ -244,6 +257,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         YouTubeAdBlocker.forget(view)
         AdBlocker.forget(view)
+        host.adaptiveForget(view)
         host.forgetPageBackground(view)
         if (view === host.web) host.clearWindowPageBackground(null)
         val tab = host.tabManager.getForWebView(view)

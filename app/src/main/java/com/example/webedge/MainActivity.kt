@@ -60,6 +60,39 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private val urlPillFrame: FrameLayout get() = toolbar.urlPillFrame
     private lateinit var urlPillBlur: BlurView
     private var pillBackdropSampler: PillBackdropSampler? = null
+    private lateinit var ambientBottom: AmbientBottomView
+    private val adaptiveViewport by lazy { AdaptiveViewportController(this) { owner ->
+        if (!isActivityDestroyed && ::web.isInitialized && owner === web && ::ambientBottom.isInitialized) {
+            applyAdaptiveLayout()
+            if (toolbar.isCreated) pageEdge.injectInsets()
+        }
+    } }
+
+    private fun adaptiveBottomReserve(): Int = if (::web.isInitialized && ::ambientBottom.isInitialized &&
+        toolbar.isCreated && adaptiveViewport.isAdaptive(web) && barPresent && !isFullscreenVideoShowing() &&
+        imeBottom == 0 && readerModeController?.isActive != true && !isInPictureInPictureMode) {
+        insetBottom + dp(BOTTOM_BAR_HEIGHT_DP + 10)
+    } else 0
+
+    private fun applyAdaptiveLayout() {
+        if (!::ambientBottom.isInitialized || !::web.isInitialized) return
+        val lp = web.layoutParams as? FrameLayout.LayoutParams ?: return
+        val reserve = adaptiveBottomReserve()
+        val bottom = maxOf(imeBottom, reserve)
+        if (lp.bottomMargin != bottom) { lp.bottomMargin = bottom; web.layoutParams = lp }
+        val visible = reserve > 0
+        val ambientLp = ambientBottom.layoutParams as FrameLayout.LayoutParams
+        if (ambientLp.height != reserve) { ambientLp.height = reserve; ambientBottom.layoutParams = ambientLp }
+        ambientBottom.visibility = if (visible) View.VISIBLE else View.GONE
+        ambientBottom.bind(web.takeIf { visible }, pageBackgrounds[web]?.color ?: if (store.webDarkMode) 0xFF141416.toInt() else Color.WHITE)
+    }
+
+    private fun updateBottomReserve() {
+        val wasAdaptive = ::ambientBottom.isInitialized && ambientBottom.visibility == View.VISIBLE
+        applyAdaptiveLayout()
+        val isAdaptive = ::ambientBottom.isInitialized && ambientBottom.visibility == View.VISIBLE
+        if (wasAdaptive != isAdaptive) pageEdge.injectInsets() else pageEdge.pushBottomReserve()
+    }
     private val urlBar: EditText get() = toolbar.urlBar
     private val bar: LinearLayout get() = toolbar.bar
     private val backBtn: FrameLayout get() = toolbar.backBtn
@@ -216,6 +249,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (owner === web && !isActivityDestroyed) {
             GlassSystem.setPageBackground(color, window.decorView)
             topFadeController.refreshPalette()
+            if (::ambientBottom.isInitialized && ambientBottom.visibility == View.VISIBLE) applyAdaptiveLayout()
         }
     }
 
@@ -331,6 +365,17 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun setBarHidden(hide: Boolean) = this@MainActivity.setBarHidden(hide)
         override fun updateNav() = this@MainActivity.updateNav()
         override fun injectInsets() = pageEdge.injectInsets()
+        override fun adaptiveStart(view: WebView, url: String) {
+            adaptiveViewport.start(view, url)
+            if (this@MainActivity::ambientBottom.isInitialized && this@MainActivity::web.isInitialized && view === web) {
+                // Do not carry sampled colors from the old document into the next one.
+                ambientBottom.bind(null, Color.BLACK)
+                applyAdaptiveLayout()
+            }
+        }
+        override fun adaptiveHistory(view: WebView, url: String) = adaptiveViewport.history(view, url)
+        override fun adaptiveReady(view: WebView, url: String, reveal: () -> Unit) = adaptiveViewport.ready(view, url, reveal)
+        override fun adaptiveForget(view: WebView) = adaptiveViewport.forget(view)
         override fun updateTabDescription() = this@MainActivity.updateTabDescription()
         override fun activateTab(tab: TabManager.Tab) = this@MainActivity.activateTab(tab)
         override fun checkReaderHint(view: WebView, url: String) {
@@ -506,6 +551,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             override val barHidden: Boolean get() = this@MainActivity.barHidden
             override val barPresent: Boolean get() = this@MainActivity.barPresent
             override val isEdgeMode: Boolean get() = store.edgeMode
+            override val isAdaptiveViewport: Boolean get() = adaptiveBottomReserve() > 0
             override val isDestroyed: Boolean get() = isActivityDestroyed
             override val isFullscreenVideoShowing: Boolean get() = this@MainActivity.isFullscreenVideoShowing()
             override val hasBar: Boolean get() = toolbar.isCreated
@@ -541,7 +587,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun scheduleSuggest(query: String) = this@MainActivity.scheduleSuggest(query)
         override fun hideSuggestions() = this@MainActivity.hideSuggestions()
         override fun syncOrbMenuVisibility() = this@MainActivity.syncOrbMenuVisibility()
-        override fun pushBottomReserve() = pageEdge.pushBottomReserve()
+        override fun pushBottomReserve() = updateBottomReserve()
         override fun syncBlur(durationMs: Long) = toolbarBlurSync.hold(durationMs)
         override fun copyText(value: String) {
             val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -698,7 +744,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 }
             },
             configureWebView = tabConfigurator::configure,
-            beforeDestroy = { view -> if (::pageTransition.isInitialized) pageTransition.forget(view) }
+            beforeDestroy = { view -> adaptiveViewport.forget(view); if (::pageTransition.isInitialized) pageTransition.forget(view) }
         )
         tabOperations = TabOperationsController(
             tabManager = tabManager,
@@ -775,6 +821,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
         // BlurTarget wraps the web content; glass surfaces are siblings above it.
         blurTarget = BlurTarget(this)
+        ambientBottom = AmbientBottomView(this).apply { visibility = View.GONE; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        blurTarget.addView(ambientBottom, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
         blurTarget.addView(web, FrameLayout.LayoutParams(-1, -1))
         root.addView(blurTarget, FrameLayout.LayoutParams(-1, -1))
         // Lớp chuyển trang nằm trong blurTarget, ngay trên/dưới WebView, để kính mờ lấy đúng nền khi trang đang trượt.
@@ -875,11 +923,22 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                         !(::glassDialog.isInitialized && glassDialog.isShowing) &&
                         !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing) &&
                         !pageTransition.isRunning && !tabSwipe.isRunning && it.parent === blurTarget
-                }
+                }?.let { if (ambientBottom.visibility == View.VISIBLE) ambientBottom else it }
             },
             pillIsAbsorbed = { ::menu.isInitialized && menu.isOpen && !menu.isPageMenu },
             menuCard = { if (::menu.isInitialized) menu.openCard else null },
-            onToneChanged = GlassSystem::setPillBackdropTone
+            onToneChanged = GlassSystem::setPillBackdropTone,
+            onFrame = {
+                if (ambientBottom.visibility == View.VISIBLE) {
+                    val owner = web
+                    fun allowed() = !isActivityDestroyed && web === owner && ambientBottom.visibility == View.VISIBLE &&
+                        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                        !isLockUiActive() && overlaysIdle() && contextMenuController?.isShowing != true &&
+                        orbController?.isLiveCardShowing != true && !pageTransition.isRunning && !tabSwipe.isRunning &&
+                        owner.parent === blurTarget
+                    ambientBottom.sample(window, owner, ::allowed)
+                }
+            }
         )
         // Xin gộp quyền ở lần mở đầu tiên, đợi UI vẽ xong rồi mới hiện hộp thoại hệ thống.
         root.post {
@@ -897,7 +956,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             activity = this,
             container = fullscreenContainer,
             pipController = pipController,
-            onBottomReserveChanged = pageEdge::pushBottomReserve,
+            onBottomReserveChanged = ::updateBottomReserve,
             onOrbTemporarilyHidden = { hidden -> orbController?.setTemporarilyHidden(hidden) },
             onOrbVisibilitySync = ::syncOrbMenuVisibility,
             isHostDestroyed = { isActivityDestroyed },
@@ -1180,8 +1239,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
         val webLp = web.layoutParams as FrameLayout.LayoutParams
         webLp.topMargin = if (store.edgeMode) 0 else insetTop
-        webLp.bottomMargin = imeBottom
+        webLp.bottomMargin = maxOf(imeBottom, adaptiveBottomReserve())
         web.layoutParams = webLp
+        applyAdaptiveLayout()
 
         topFadeController.update()
         updateBarVisibility()
@@ -1847,6 +1907,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             bottomFade.visibility = View.GONE
             orbController?.setToolbarAvailable(false)
             orbController?.setTemporarilyHidden(true)
+            updateBottomReserve()
         } else {
             ReaderLiveUpdate.cancel(this)
             if (readerStatusWasVisible) controller.show(WindowInsetsCompat.Type.statusBars())
@@ -1918,6 +1979,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onDestroy() {
         if (!browserStarted) { super.onDestroy(); return }
         isActivityDestroyed = true
+        if (::ambientBottom.isInitialized) ambientBottom.dispose()
         pillBackdropSampler?.destroy()
         pillBackdropSampler = null
         GlassSystem.setPageBackground(null, window.decorView, animate = false, resetPillSample = true)
