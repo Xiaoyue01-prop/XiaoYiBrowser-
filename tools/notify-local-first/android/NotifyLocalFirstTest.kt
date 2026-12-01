@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -167,6 +168,91 @@ class NotifyLocalFirstTest {
         assertEquals(item, NotifyReleaseInbox.list(app, login).single())
     }
 
+    private suspend fun postReleaseForOpen(id: String): NotifySavedRelease {
+        val item = NotifySavedRelease(id, "Truyện kiểm thử", "Chương 12", "https://example.com/chap-12")
+        val event = JSONObject().put("id", item.id).put("title", item.title).put("kind", "chapter")
+            .put("number", "12").put("url", item.url).put("watch_id", "test-watch")
+        assertTrue(NotifyReleaseDelivery.post(app, notifications, login, event, false) { true })
+        return item
+    }
+
+    private fun readyIntent(item: NotifySavedRelease): Intent {
+        assertTrue(NotifyReleaseDelivery.ready(app, login, item, loaded = true))
+        val n = notifications.activeNotifications.single().notification
+        assertEquals("Đã tải xong", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(listOf("Xem sau", "Mở ngay"), n.actions.map { it.title.toString() })
+        assertEquals(n.contentIntent, n.actions[1].actionIntent)
+        val request = Intent(Shadows.shadowOf(n.contentIntent).savedIntent)
+        assertEquals(MainActivity::class.java.name, request.component?.className)
+        assertEquals(NotifyReleaseActions.OPEN, request.action)
+        assertTrue(request.getBooleanExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, false))
+        assertEquals(0, request.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        assertEquals(listOf(login, item.id), request.data?.pathSegments)
+        assertEquals(item.url, request.getStringExtra("url"))
+        return request
+    }
+
+    @Test fun readyButtonAndCardOpenDirectlyAndOnlyOnce() = runBlocking {
+        val item = postReleaseForOpen("direct-open-test")
+        val request = readyIntent(item)
+        val replay = Intent(request)
+        assertTrue(NotifyReleaseActions.authorizeDirectOpen(app, request))
+        assertEquals(item.url, NotifyReleaseActions.run(app, request, open = true))
+        NotifyReleaseActions.clearOpenIntent(request)
+        assertNull(request.action)
+        assertNull(request.data)
+        assertFalse(request.hasExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE))
+        assertFalse(request.hasExtra("url"))
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertFalse(NotifyReleaseActions.authorizeDirectOpen(app, replay))
+        assertNull(NotifyReleaseActions.run(app, replay, open = true))
+    }
+
+    @Test fun directOpenRejectsTamperedIntentAndStaleAccount() = runBlocking {
+        val item = postReleaseForOpen("direct-open-security-test")
+        val request = readyIntent(item)
+        assertFalse(NotifyReleaseActions.authorizeDirectOpen(app, Intent(request).putExtra("url", "https://example.com/other")))
+        assertFalse(NotifyReleaseActions.authorizeDirectOpen(app, Intent(request).putExtra("title", "Other")))
+        val forged = Intent(app, MainActivity::class.java).setAction(NotifyReleaseActions.OPEN)
+            .setData(request.data).putExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, true)
+            .putExtra("url", item.url).putExtra("title", item.title).putExtra("label", item.label)
+        assertFalse(NotifyReleaseActions.authorizeDirectOpen(app, forged))
+        assertTrue(NotifyReleaseActions.authorizeDirectOpen(app, request))
+        signIn("session-B", "google-B")
+        assertFalse(NotifyReleaseActions.authorizeDirectOpen(app, request))
+        assertNull(NotifyReleaseActions.run(app, request, open = true))
+        app.getSharedPreferences("google_account", Context.MODE_PRIVATE).edit().clear().commit()
+        assertFalse(NotifyReleaseActions.authorizeDirectOpen(app, request))
+        assertNull(NotifyReleaseActions.run(app, request, open = true))
+    }
+
+    @Test fun laterDuringPreparationPreventsReadyAndOpening() = runBlocking {
+        val item = postReleaseForOpen("direct-open-later-test")
+        assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item))
+        val n = notifications.activeNotifications.single().notification
+        val later = Shadows.shadowOf(n.actions[0].actionIntent).savedIntent
+        val staleOpen = Shadows.shadowOf(NotifyReleaseActions.open(app, login, item)).savedIntent
+        NotifyReleaseActionReceiver().onReceive(app, later)
+        assertEquals(item, NotifyReleaseInbox.list(app, login).single())
+        assertFalse(NotifyReleaseDelivery.ready(app, login, item, loaded = true))
+        assertFalse(NotifyReleaseActions.authorizeDirectOpen(app, staleOpen))
+        assertNull(NotifyReleaseActions.run(app, staleOpen, open = true))
+        assertTrue(notifications.activeNotifications.isEmpty())
+    }
+
+    @Test fun oldReleaseRelayCanStillConsumeAnUnsignedLegacyAction() = runBlocking {
+        val item = postReleaseForOpen("legacy-open-test")
+        val legacy = Intent(app, NotifyReleaseOpenActivity::class.java)
+            .setAction(NotifyReleaseActions.OPEN)
+            .setData(android.net.Uri.Builder().scheme("summit-release").authority("event")
+                .appendPath(login).appendPath(item.id).build())
+            .putExtra("title", item.title).putExtra("label", item.label).putExtra("url", item.url)
+        assertNotNull(NotifyReleaseActions.pendingOpen(app, legacy))
+        assertEquals(item.url, NotifyReleaseActions.run(app, legacy, open = true))
+        assertNull(NotifyReleaseActions.pendingOpen(app, legacy))
+        assertNull(NotifyReleaseActions.run(app, legacy, open = true))
+    }
+
     @Test fun challengeReadErrorsAndLowerChapterNeverCreateEvents() = runBlocking {
         store.replace(subject, listOf(watch()))
         check(NotifyLocalCheck.Page("challenge", links("Chương 100" to "https://example.com/poison"))) { error("challenge") }
@@ -244,7 +330,8 @@ class NotifyLocalFirstTest {
         val first = notifications.activeNotifications.single()
         val initial = first.notification
         val open = Shadows.shadowOf(initial.actions[1].actionIntent).savedIntent
-        assertEquals(NotifyReleaseOpenActivity::class.java.name, open.component?.className)
+        assertEquals(NotifyMeProbeReceiver::class.java.name, open.component?.className)
+        assertEquals(NotifyMeLiveUpdateProbe.ACTION_PREPARE, open.action)
         val session = requireNotNull(NotifyMeLiveUpdateProbe.session(app, open))
         assertEquals(R.drawable.ic_notify_nebula_large, initial.getLargeIcon().resId)
         assertEquals(R.drawable.ic_stat_reader, initial.smallIcon.resId)
@@ -284,6 +371,32 @@ class NotifyLocalFirstTest {
         assertFalse(NotifyMeLiveUpdateProbe.update(app, freshSession, "Đang chuẩn bị…"))
         assertTrue(notifications.activeNotifications.isEmpty())
         assertTrue(store.watches(subject).isEmpty())
+    }
+
+    @Test fun demoReadyButtonAndCardOpenMainAndCompleteOnlyMatchingSession() = runBlocking {
+        assertTrue(NotifyMeLiveUpdateProbe.post(app).startsWith("Đã gửi thông báo mẫu"))
+        val first = notifications.activeNotifications.single().notification
+        val prepare = Shadows.shadowOf(first.actions[1].actionIntent).savedIntent
+        val session = requireNotNull(NotifyMeLiveUpdateProbe.session(app, prepare))
+        // Use the same factory as simulatePrepare, but don't require an online network in this test.
+        val open = NotifyMeLiveUpdateProbe.openIntent(app, session)
+        assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Đã tải xong", "Mở ngay", open))
+        val ready = notifications.activeNotifications.single().notification
+        assertEquals(ready.actions[1].actionIntent, ready.contentIntent)
+        val request = Intent(Shadows.shadowOf(ready.contentIntent).savedIntent)
+        assertEquals(MainActivity::class.java.name, request.component?.className)
+        assertEquals(NotifyMeLiveUpdateProbe.ACTION_OPEN, request.action)
+        assertEquals(0, request.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        assertNull(request.getStringExtra("url"))
+        val replay = Intent(request)
+        NotifyMeLiveUpdateProbe.handleOpen(app, request)
+        assertNull(request.action)
+        assertNull(request.data)
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertTrue(NotifyMeLiveUpdateProbe.post(app).startsWith("Đã gửi thông báo mẫu"))
+        NotifyMeLiveUpdateProbe.handleOpen(app, replay)
+        assertEquals(1, notifications.activeNotifications.size)
+        assertNull(replay.action)
     }
 
     @Test fun demoStillPostsAndSavesItsOwnSample() {

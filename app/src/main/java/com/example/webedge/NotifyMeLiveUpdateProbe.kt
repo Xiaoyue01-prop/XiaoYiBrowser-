@@ -21,7 +21,7 @@ import java.util.UUID
 import android.util.Log
 import android.widget.Toast
 
-/** Local-only probe using the same Live Update and opening relay as real releases. */
+/** Local-only probe using the same Live Update and direct opening as real releases. */
 internal object NotifyMeLiveUpdateProbe {
     private const val ID = 0x4E4D
     const val ACTION_OPEN = "com.example.webedge.action.NOTIFY_ME_PROBE_OPEN"
@@ -78,12 +78,12 @@ internal object NotifyMeLiveUpdateProbe {
             putExtra(EXTRA_SESSION, session)
         }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-    private fun openIntent(context: Context, session: String): PendingIntent =
-        PendingIntent.getActivity(context, REQUEST_OPEN, Intent(context, NotifyReleaseOpenActivity::class.java).apply {
+    internal fun openIntent(context: Context, session: String): PendingIntent =
+        PendingIntent.getActivity(context, REQUEST_OPEN, Intent(context, MainActivity::class.java).apply {
             action = ACTION_OPEN
             data = identityUri(session)
             putExtra(EXTRA_SESSION, session)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     fun status(context: Context): String {
@@ -183,13 +183,22 @@ internal object NotifyMeLiveUpdateProbe {
     }
 
     fun handleOpen(context: Context, intent: Intent?) {
-        if (intent?.action == ACTION_OPEN) {
-            // Compatibility with an old demo PendingIntent, without cancelling a newer demo.
-            if (intent.getStringExtra(EXTRA_SESSION) == null && current(context)?.extras?.getString(EXTRA_SESSION) == null) cancel(context)
-            // Fixed demo content only; no URL or browser navigation, no lock bypass.
+        if (intent?.action != ACTION_OPEN) return
+        val session = intent.getStringExtra(EXTRA_SESSION)
+        val completed = try {
+            if (session != null) complete(context, session)
+            else if (current(context)?.let { it.extras.getString(EXTRA_SESSION) == null } == true) {
+                // Compatibility with a pre-session demo PendingIntent only.
+                cancel(context)
+                true
+            } else false
+        } finally {
             intent.action = null
-            Toast.makeText(context, "DEMO: Xem ngay – đã kết thúc thông báo", Toast.LENGTH_SHORT).show()
+            intent.data = null
+            intent.removeExtra(EXTRA_SESSION)
         }
+        // Fixed demo content only; no URL or browser navigation, no lock bypass.
+        if (completed) Toast.makeText(context, "DEMO: Xem ngay – đã kết thúc thông báo", Toast.LENGTH_SHORT).show()
     }
 }
 

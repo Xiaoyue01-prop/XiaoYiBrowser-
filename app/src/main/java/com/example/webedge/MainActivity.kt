@@ -714,6 +714,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Match the app's own theme for notification launches without changing the
+        // global starting-window theme or constructing Store before the lock gate.
+        if ((isNotifyReleaseOpen(intent) || intent.action == NotifyMeLiveUpdateProbe.ACTION_OPEN) &&
+            !BrowserLockPolicy.enabled(this)) {
+            val dark = getSharedPreferences("edge", MODE_PRIVATE).getBoolean("web_dark_mode", false)
+            window.setBackgroundDrawable(ColorDrawable(if (dark) 0xFF141416.toInt() else Color.WHITE))
+        }
         NotifyMeLiveUpdateProbe.handleOpen(this, intent)
         // Fresh launcher only; never bypass an enabled biometric policy or initialize Store before restore.
         if (intent.action == Intent.ACTION_MAIN && !BrowserLockPolicy.enabled(this) && RecoveryArchiveActivity.shouldOffer(this)) {
@@ -1203,15 +1210,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     /** Nạp trang đầu: link từ app khác, tab đã lưu hoặc trạng thái WebView được khôi phục. */
     private fun loadStartPage(savedInstanceState: Bundle?) {
-        // A notification tap is a new navigation even if Android is restoring a killed Activity.
-        if (intent.getBooleanExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, false)) {
-            intent.removeExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE)
-            incomingLink(intent)?.let {
-                intent.action = null
-                openLinkInNewTab(it)
-                return
-            }
-        }
+        // A notification tap is a new navigation even when Android restores an Activity.
+        // A rejected/consumed OPEN must never fall through to generic ACTION_VIEW handling.
+        if (isNotifyReleaseOpen(intent) && handleNotifyReleaseOpen(intent)) return
         if (savedInstanceState == null) {
             val activeTab = tabManager.getActive()
             val savedUrl = activeTab?.url.orEmpty()
@@ -1543,20 +1544,59 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         tabOperations.openInBackground(url)
     }
 
-    // launchMode=singleTask: link mới tới khi app đang chạy sẽ vào đây thay vì mở thêm một cửa sổ.
+    private fun isNotifyReleaseOpen(request: Intent): Boolean =
+        request.action == NotifyReleaseActions.OPEN ||
+            request.getBooleanExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, false)
+
+    // A validated release may be waiting behind the lock even before the browser is initialized.
     private var pendingLockedLink: String? = null
+    private var pendingLockedReleaseAccount: String? = null
+
+    /** True only when a new tab was actually opened. Consume even rejected intents so a
+     * duplicate delivery or Activity restore cannot replay them or clear a valid queued link. */
+    private fun handleNotifyReleaseOpen(request: Intent): Boolean {
+        val direct = request.action == NotifyReleaseActions.OPEN
+        val account = if (direct) request.data?.pathSegments?.firstOrNull() else null
+        val link = try {
+            if (direct) {
+                if (NotifyReleaseActions.authorizeDirectOpen(this, request)) {
+                    NotifyReleaseActions.run(this, request, open = true)
+                } else null
+            } else {
+                // An old relay already ran the inbox action and forwards an ACTION_VIEW URL.
+                incomingLink(request)
+            }
+        } finally {
+            NotifyReleaseActions.clearOpenIntent(request)
+        } ?: return false
+        if (!browserStarted || deferBrowserAction()) {
+            pendingLockedLink = link
+            pendingLockedReleaseAccount = account
+            return false
+        }
+        pendingLockedLink = null
+        pendingLockedReleaseAccount = null
+        openLinkInNewTab(link)
+        return true
+    }
+
+    // launchMode=singleTask: link mới tới khi app đang chạy sẽ vào đây thay vì mở thêm một cửa sổ.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         NotifyMeLiveUpdateProbe.handleOpen(this, intent)
         setIntent(intent)
-        if (!browserStarted) return // initializeBrowser consumes the most recent Intent.
-        val link = incomingLink(intent)
-        if (intent.getBooleanExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, false)) {
-            intent.removeExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE)
-            intent.action = null
+        if (isNotifyReleaseOpen(intent)) {
+            handleNotifyReleaseOpen(intent)
+            return
         }
-        if (deferBrowserAction()) { pendingLockedLink = link; return }
-        link?.let(::openLinkInNewTab)
+        if (!browserStarted) return // initializeBrowser consumes the most recent ordinary Intent.
+        val link = incomingLink(intent) ?: return
+        if (deferBrowserAction()) {
+            pendingLockedLink = link
+            pendingLockedReleaseAccount = null
+            return
+        }
+        openLinkInNewTab(link)
     }
 
     override fun unlockVisualWebView(): WebView? = if (::web.isInitialized) web else null
@@ -1575,8 +1615,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             if (!isLockUiActive() && !isFinishing && !isDestroyed) firstRunPermissions.requestIfFirstRun()
         }
         val link = pendingLockedLink
+        val account = pendingLockedReleaseAccount
         pendingLockedLink = null
-        if (browserStarted) link?.let(::openLinkInNewTab)
+        pendingLockedReleaseAccount = null
+        if (browserStarted && (account == null || AuthManager.account(this) == account)) {
+            link?.let(::openLinkInNewTab)
+        }
     }
 
     private var secureRecentsAppearanceApplied = false

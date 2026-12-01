@@ -8,6 +8,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.util.AtomicFile
+import android.util.Base64
+import java.io.File
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+import org.json.JSONArray
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,17 +113,69 @@ internal object NotifyReleaseActions {
     private const val LATER = "com.example.webedge.action.NOTIFY_RELEASE_LATER"
     private const val DISMISS = "com.example.webedge.action.NOTIFY_RELEASE_DISMISS"
     private const val FLAG = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    private const val EXTRA_OPEN_PROOF = "com.example.webedge.extra.NOTIFY_RELEASE_OPEN_PROOF"
+
+    // MainActivity is exported for the launcher. Authenticate the new direct entry point,
+    // rather than trusting caller-supplied account/id/url extras. The key survives process
+    // death, stays device-local (no backup), and is not used by the inbox or backend.
+    @Synchronized
+    private fun openKey(context: Context, create: Boolean): ByteArray? = runCatching {
+        val file = AtomicFile(File(context.noBackupFilesDir, "notify_open_key_v1"))
+        val existing = try { file.readFully() } catch (_: java.io.FileNotFoundException) { null }
+        if (existing != null) return@runCatching existing.takeIf { it.size == 32 }
+        if (!create) return@runCatching null
+        val key = ByteArray(32).also(SecureRandom()::nextBytes)
+        val output = file.startWrite()
+        try {
+            output.write(key)
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
+        key
+    }.getOrNull()
+
+    private fun openProof(context: Context, account: String, item: NotifySavedRelease, create: Boolean): String? {
+        val key = openKey(context, create) ?: return null
+        val payload = JSONArray().put(OPEN).put(account).put(item.id).put(item.title)
+            .put(item.label).put(item.url).toString().toByteArray(Charsets.UTF_8)
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        return Base64.encodeToString(mac.doFinal(payload), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    }
+
+    internal fun authorizeDirectOpen(context: Context, request: Intent): Boolean {
+        if (!request.getBooleanExtra(EXTRA_OPEN_RELEASE, false)) return false
+        val (account, item) = parse(request, OPEN) ?: return false
+        val proof = request.getStringExtra(EXTRA_OPEN_PROOF) ?: return false
+        val expected = openProof(context, account, item, create = false) ?: return false
+        if (!MessageDigest.isEqual(proof.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))) return false
+        return pendingOpen(context, request) != null
+    }
+
+    internal fun clearOpenIntent(request: Intent) {
+        request.action = null
+        request.data = null
+        request.removeExtra(EXTRA_OPEN_RELEASE)
+        request.removeExtra(EXTRA_OPEN_PROOF)
+        request.removeExtra("title")
+        request.removeExtra("label")
+        request.removeExtra("url")
+    }
 
     fun tag(id: String) = "summit-release:$id"
 
     private fun intent(context: Context, target: Class<*>, action: String, account: String, item: NotifySavedRelease) =
         Intent(context, target).setAction(action)
-            .apply { if (action == OPEN) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION) }
+            .apply { if (action == OPEN) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP) }
             .setData(Uri.Builder().scheme("summit-release").authority("event").appendPath(account).appendPath(item.id).build())
             .putExtra("title", item.title).putExtra("label", item.label).putExtra("url", item.url)
 
     fun open(context: Context, account: String, item: NotifySavedRelease): PendingIntent =
-        PendingIntent.getActivity(context, 0, intent(context, NotifyReleaseOpenActivity::class.java, OPEN, account, item), FLAG)
+        PendingIntent.getActivity(context, 0, intent(context, MainActivity::class.java, OPEN, account, item)
+            .putExtra(EXTRA_OPEN_RELEASE, true)
+            .putExtra(EXTRA_OPEN_PROOF, openProof(context, account, item, create = true)), FLAG)
 
     /** First tap on Xem ngay: prepares in the background with no window, so the chip stays visible. */
     fun prepare(context: Context, account: String, item: NotifySavedRelease): PendingIntent =
@@ -169,9 +229,8 @@ internal object NotifyReleaseActions {
 }
 
 /**
- * The second tap (Mở ngay) lands here. It only hands over to the browser and finishes at once.
- * Preparation no longer runs in this window: any window of ours makes Android hide the app's own
- * status-bar chip. Never launches a browser from a background worker.
+ * Compatibility relay for PendingIntents posted by older versions. New Mở ngay actions
+ * launch MainActivity directly. Never launches a browser from a background worker.
  */
 class NotifyReleaseOpenActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -201,9 +260,8 @@ class NotifyReleaseOpenActivity : Activity() {
         try {
             if (request.action == NotifyMeLiveUpdateProbe.ACTION_OPEN) {
                 val session = NotifyMeLiveUpdateProbe.session(this, request) ?: return
-                if (NotifyMeLiveUpdateProbe.complete(this, session)) {
-                    startActivity(NotifyMeLiveUpdateProbe.resultIntent(this, session))
-                }
+                // MainActivity now completes the session itself (also for legacy relay taps).
+                startActivity(NotifyMeLiveUpdateProbe.resultIntent(this, session))
                 return
             }
             if (NotifyReleaseActions.pendingOpen(this, request) == null) return
