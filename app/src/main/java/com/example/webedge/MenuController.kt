@@ -3,6 +3,7 @@ package com.example.webedge
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Animatable
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.Settings
@@ -760,7 +761,7 @@ class MenuController(
         }
 
         // closes = true: đóng menu rồi thực hiện; false: mở trang mới ngay trong khung menu
-        fun item(label: String, path: String?, closes: Boolean, action: () -> Unit) {
+        fun item(label: String, path: String?, closes: Boolean, nebula: Boolean = false, action: () -> Unit) {
             val r = LinearLayout(activity)
             r.orientation = LinearLayout.HORIZONTAL
             r.gravity = Gravity.CENTER_VERTICAL
@@ -771,7 +772,9 @@ class MenuController(
             t.textSize = 15f
             stylePrimary(t)
             r.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            if (path != null) {
+            if (nebula) {
+                r.addView(makeSenseNebula(animated = false), LinearLayout.LayoutParams(dp(26), dp(26)))
+            } else if (path != null) {
                 val iv = ImageView(activity)
                 iv.setImageDrawable(PathIcon(path, fg))
                 r.addView(iv, LinearLayout.LayoutParams(dp(22), dp(22)))
@@ -853,7 +856,7 @@ class MenuController(
             item("Lịch sử", Icons.HISTORY, true) { entrySheet.show("Lịch sử", "history") }
             item("Tải xuống", Icons.DOWNLOAD, true) { browserTools.showDownloads() }
             item("Privacy Dashboard", Icons.SHIELD, true) { browserTools.showPrivacy() }
-            item("Visual Sense", Icons.SCAN_TEXT, false) { showVisualSense() }
+            item("Visual Sense", null, false, nebula = true) { showVisualSense() }
 
             gap()
             item("Cài đặt", Icons.TUNE, false) { showSettings() }
@@ -979,9 +982,30 @@ class MenuController(
         })
     }
 
+    /** Reuse the Nebula orbit artwork, without the SystemUI notification tint or a backing disc. */
+    private fun makeSenseNebula(animated: Boolean): ImageView = ImageView(activity).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        setImageResource(if (animated) R.drawable.ic_stat_intelligent_idle else R.drawable.ic_stat_intelligent_orbits)
+        imageTintList = android.content.res.ColorStateList.valueOf(
+            if (isNight()) Color.rgb(190, 166, 250) else Color.rgb(130, 96, 197)
+        )
+        if (animated) {
+            addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) { (drawable as? Animatable)?.start() }
+                override fun onViewDetachedFromWindow(v: View) { (drawable as? Animatable)?.stop() }
+            })
+        }
+    }
+
     /** Same in-place spring resize and back navigation as the Google account panel. */
     private fun showVisualSense() {
         val panel = makePanel("Visual Sense", null, 340) { showMainPage() }
+        panel.body.addView(makeSenseNebula(animated = true), LinearLayout.LayoutParams(dp(72), dp(72)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(2)
+            bottomMargin = dp(10)
+        })
         fun entry(title: String, description: String, path: String, action: () -> Unit) {
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
