@@ -58,6 +58,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private lateinit var webPermissions: WebPermissionController
     private lateinit var blurTarget: BlurTarget
     private var screenTranslate: ScreenTranslateController? = null
+    private var pageTranslate: PageTranslateController? = null
     private val urlPillFrame: FrameLayout get() = toolbar.urlPillFrame
     private lateinit var urlPillBlur: BlurView
     private var pillBackdropSampler: PillBackdropSampler? = null
@@ -363,6 +364,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             contextMenuController?.invalidateBridgeGesture(view)
             if (this@MainActivity::web.isInitialized && view === web) {
                 screenTranslate?.stop()
+                pageTranslate?.stop()
                 contextMenuController?.closeVisual()
                 contextMenuController?.dismiss(false)
                 fullscreenTouchAt = 0L
@@ -1087,6 +1089,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onVisibilityChanged = { syncOrbMenuVisibility() },
             onOpenReader = ::requestReaderMode,
             onScreenTranslate = ::requestScreenTranslate,
+            onPageTranslate = ::requestPageTranslate,
+            isPageTranslated = { pageTranslate?.isActive == true },
             dialogs = { glassDialog }
         )
         val pageActions = PageActions(
@@ -1257,7 +1261,27 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             !(::menu.isInitialized && menu.isOpen) && !findBarController.isShown && !urlBar.hasFocus() &&
             !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing)
 
+    private fun requestPageTranslate() {
+        if (pageTranslate?.isActive == true) { pageTranslate?.stop(); toast("Đã khôi phục trang gốc"); return }
+        if (tabManager.isPrivateMode || tabManager.getForWebView(web)?.isPrivate != false || isLockUiActive() ||
+            (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0) {
+            toast("Không thể dịch trang trong chế độ bảo vệ hoặc tab riêng tư."); return
+        }
+        if (HomePage.isHome(web.url) || web.url?.let { it.startsWith("https://") || it.startsWith("http://") } != true) {
+            toast("Hãy mở một trang web để dịch."); return
+        }
+        screenTranslate?.stop()
+        val controller = pageTranslate ?: PageTranslateController(
+            activity = this, webProvider = { web },
+            allowed = { !isLockUiActive() && !tabManager.isPrivateMode && tabManager.getForWebView(web)?.isPrivate == false &&
+                (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) == 0 },
+            dialogs = { glassDialog }, toast = ::toast
+        ).also { pageTranslate = it }
+        controller.start(web)
+    }
+
     private fun requestScreenTranslate() {
+        pageTranslate?.stop()
         if (tabManager.isPrivateMode || tabManager.getForWebView(web)?.isPrivate != false ||
             (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0 || isLockUiActive()) {
             toast("Không thể dịch màn hình trong chế độ bảo vệ hoặc tab riêng tư.")
@@ -1500,6 +1524,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun activateTab(tab: TabManager.Tab) {
         screenTranslate?.stop()
+        pageTranslate?.stop()
         contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)
         if (::pageTransition.isInitialized) pageTransition.cancelNow()
@@ -1711,6 +1736,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onBrowserStartedWhileLocked() {
         screenTranslate?.stop()
+        pageTranslate?.stop()
         setLockedAutoplayGuard(true)
     }
 
@@ -1776,6 +1802,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onBrowserLockPolicyChanged(enabled: Boolean) {
         screenTranslate?.stop()
+        pageTranslate?.stop()
         updateSecureRecentsAppearance(enabled)
         if (enabled && ::pipController.isInitialized) pipController.setAutoEnter(false)
         if (enabled) ReaderLiveUpdate.cancel(this)
@@ -1961,6 +1988,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onPause() {
         screenTranslate?.stop()
+        pageTranslate?.stop()
         if (::web.isInitialized) selectionPill.close()
         contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)
@@ -2154,6 +2182,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onDestroy() {
         if (!browserStarted) { super.onDestroy(); return }
         isActivityDestroyed = true
+        pageTranslate?.destroy()
+        pageTranslate = null
         screenTranslate?.destroy()
         screenTranslate = null
         pillBackdropSampler?.destroy()

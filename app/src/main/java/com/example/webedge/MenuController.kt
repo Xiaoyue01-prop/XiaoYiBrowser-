@@ -87,6 +87,8 @@ class MenuController(
     private val onVisibilityChanged: () -> Unit = {},
     private val onOpenReader: () -> Unit = {},
     private val onScreenTranslate: () -> Unit = {},
+    private val onPageTranslate: () -> Unit = {},
+    private val isPageTranslated: () -> Boolean = { false },
     private val dialogs: () -> GlassDialogController
 ) {
     private class Panel(
@@ -1032,6 +1034,8 @@ class MenuController(
         }
         entry("LiveSense", "Tỷ số bóng đá trực tiếp", Icons.FOOTBALL) { footballSheet.show() }
         entry("LinguaSense", "Dịch văn bản trên thiết bị", Icons.TRANSLATE) { linguaSheet.show() }
+        entry(if (isPageTranslated()) "Xem bản gốc" else "Dịch trang web",
+            if (isPageTranslated()) "Tắt dịch và khôi phục văn bản" else "Dịch trang sang tiếng Việt · Offline", Icons.TRANSLATE) { onPageTranslate() }
         entry("Dịch màn hình", "Dịch vùng trang đang hiển thị", Icons.TRANSLATE) { onScreenTranslate() }
         showPanel(panel)
     }
