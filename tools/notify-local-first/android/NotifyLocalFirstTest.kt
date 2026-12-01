@@ -158,8 +158,18 @@ class NotifyLocalFirstTest {
             assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item))
             assertCard("Đang chuẩn bị…", "Xem ngay")
         }
+        assertTrue(NotifyReleaseDelivery.ready(app, login, item, loaded = false))
+        val ready = notifications.activeNotifications.single().notification
+        assertTrue(ready.actions.isNullOrEmpty())
+        assertEquals("Sẵn sàng mở · Chạm để mở", ready.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(initial.deleteIntent, ready.deleteIntent)
+        assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item, NotifyReleaseDelivery.Preparation.NETWORK_ERROR))
+        assertCard("Kết nối gián đoạn", "Thử lại")
+        assertEquals(initialIntents[1], notifications.activeNotifications.single().notification.contentIntent)
+        assertTrue(NotifyReleaseDelivery.ready(app, login, item, loaded = true))
         NotifyReleaseDelivery.restorePhaseOne(app, login, item)
         assertCard("Chương 12 đã phát hành", "Xem ngay")
+        assertEquals(initialIntents[1], notifications.activeNotifications.single().notification.contentIntent)
         assertEquals(NotifyReleaseInbox.Outcome.HANDLED, NotifyReleaseInbox.handle(app, login, item, true))
         notifications.cancel(tag, 1)
         assertFalse(NotifyReleaseDelivery.phaseTwo(app, login, item))
@@ -179,9 +189,9 @@ class NotifyLocalFirstTest {
     private fun readyIntent(item: NotifySavedRelease): Intent {
         assertTrue(NotifyReleaseDelivery.ready(app, login, item, loaded = true))
         val n = notifications.activeNotifications.single().notification
-        assertEquals("Đã tải xong", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-        assertEquals(listOf("Xem sau", "Mở ngay"), n.actions.map { it.title.toString() })
-        assertEquals(n.contentIntent, n.actions[1].actionIntent)
+        assertEquals("Đã tải xong · Chạm để mở", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertTrue(n.actions.isNullOrEmpty())
+        assertNotNull(n.deleteIntent)
         val request = Intent(Shadows.shadowOf(n.contentIntent).savedIntent)
         assertEquals(MainActivity::class.java.name, request.component?.className)
         assertEquals(NotifyReleaseActions.OPEN, request.action)
@@ -192,7 +202,7 @@ class NotifyLocalFirstTest {
         return request
     }
 
-    @Test fun readyButtonAndCardOpenDirectlyAndOnlyOnce() = runBlocking {
+    @Test fun readyCardOpensDirectlyAndOnlyOnce() = runBlocking {
         val item = postReleaseForOpen("direct-open-test")
         val request = readyIntent(item)
         val replay = Intent(request)
@@ -206,6 +216,24 @@ class NotifyLocalFirstTest {
         assertTrue(notifications.activeNotifications.isEmpty())
         assertFalse(NotifyReleaseActions.authorizeDirectOpen(app, replay))
         assertNull(NotifyReleaseActions.run(app, replay, open = true))
+    }
+
+    @Test fun dismissReadyCardMarksHandledWithoutSavingOrOpening() = runBlocking {
+        val item = postReleaseForOpen("ready-dismiss-test")
+        val initial = notifications.activeNotifications.single().notification
+        val request = readyIntent(item)
+        val ready = notifications.activeNotifications.single().notification
+        assertEquals(initial.deleteIntent, ready.deleteIntent)
+        val dismiss = Shadows.shadowOf(ready.deleteIntent).savedIntent
+        assertEquals(NotifyReleaseActions.DISMISS, dismiss.action)
+        // Simulate the platform removing the card, then delivering its deleteIntent.
+        notifications.cancel(NotifyReleaseActions.tag(item.id), 1)
+        NotifyReleaseActionReceiver().onReceive(app, dismiss)
+        assertTrue(NotifyReleaseInbox.wasHandled(app, subject, item.id))
+        assertTrue(NotifyReleaseInbox.list(app, login).isEmpty())
+        assertFalse(NotifyReleaseActions.authorizeDirectOpen(app, request))
+        assertFalse(NotifyReleaseDelivery.ready(app, login, item, loaded = true))
+        assertTrue(notifications.activeNotifications.isEmpty())
     }
 
     @Test fun directOpenRejectsTamperedIntentAndStaleAccount() = runBlocking {
@@ -362,6 +390,15 @@ class NotifyLocalFirstTest {
         assertDemo("Kết nối gián đoạn", "Thử lại")
         assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Đang chuẩn bị…"))
         assertDemo("Đang chuẩn bị…", "Xem ngay")
+        assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Đã tải xong · Chạm để mở", openLabel = null))
+        assertTrue(notifications.activeNotifications.single().notification.actions.isNullOrEmpty())
+        assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Kết nối gián đoạn", "Thử lại"))
+        assertDemo("Kết nối gián đoạn", "Thử lại")
+        assertEquals(initial.contentIntent, notifications.activeNotifications.single().notification.contentIntent)
+        assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Đã tải xong · Chạm để mở", openLabel = null))
+        NotifyMeLiveUpdateProbe.restore(app, session)
+        assertDemo("Chương 129 đã phát hành · DEMO", "Xem ngay")
+        assertEquals(initial.contentIntent, notifications.activeNotifications.single().notification.contentIntent)
         assertTrue(NotifyMeLiveUpdateProbe.post(app).startsWith("Đã gửi thông báo mẫu"))
         assertFalse(NotifyMeLiveUpdateProbe.update(app, session, "Đang chuẩn bị…"))
         assertFalse(NotifyMeLiveUpdateProbe.complete(app, session))
@@ -373,16 +410,17 @@ class NotifyLocalFirstTest {
         assertTrue(store.watches(subject).isEmpty())
     }
 
-    @Test fun demoReadyButtonAndCardOpenMainAndCompleteOnlyMatchingSession() = runBlocking {
+    @Test fun demoReadyCardOpensMainAndCompletesOnlyMatchingSession() = runBlocking {
         assertTrue(NotifyMeLiveUpdateProbe.post(app).startsWith("Đã gửi thông báo mẫu"))
         val first = notifications.activeNotifications.single().notification
         val prepare = Shadows.shadowOf(first.actions[1].actionIntent).savedIntent
         val session = requireNotNull(NotifyMeLiveUpdateProbe.session(app, prepare))
-        // Use the same factory as simulatePrepare, but don't require an online network in this test.
-        val open = NotifyMeLiveUpdateProbe.openIntent(app, session)
-        assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Đã tải xong", "Mở ngay", open))
+        // Use the same update as simulatePrepare, without requiring a live network.
+        assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Đã tải xong · Chạm để mở", openLabel = null))
         val ready = notifications.activeNotifications.single().notification
-        assertEquals(ready.actions[1].actionIntent, ready.contentIntent)
+        assertTrue(ready.actions.isNullOrEmpty())
+        assertEquals("Đã tải xong · Chạm để mở", ready.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(NotifyMeLiveUpdateProbe.openIntent(app, session), ready.contentIntent)
         val request = Intent(Shadows.shadowOf(ready.contentIntent).savedIntent)
         assertEquals(MainActivity::class.java.name, request.component?.className)
         assertEquals(NotifyMeLiveUpdateProbe.ACTION_OPEN, request.action)

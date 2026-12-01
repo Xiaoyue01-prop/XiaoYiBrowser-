@@ -3,7 +3,6 @@ package com.example.webedge
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.Icon
@@ -94,7 +93,7 @@ internal object NotifyReleaseDelivery {
                 // icon or try to control the OEM's large-icon position/playback.
                 notification.setLargeIcon(Icon.createWithResource(context, R.drawable.ic_notify_nebula_large))
                 // Xem ngay prepares in the background first (no window, so the chip stays);
-                // a second tap on "Mở ngay" then opens the page.
+                // a second tap on the ready card body then opens the page.
                 val open = NotifyReleaseActions.prepare(context, account, item)
                 val later = NotifyReleaseActions.later(context, account, item)
                 notification.setContentIntent(open)
@@ -148,16 +147,14 @@ internal object NotifyReleaseDelivery {
             if (failed) "Thử lại" else "Xem ngay")
     }
 
-    /** Prepared: the next tap (button or card) opens the page. [loaded] is false when this WebView cannot prefetch. */
+    /** Prepared: only the card body opens the page. [loaded] is false when this WebView cannot prefetch. */
     internal fun ready(context: Context, account: String, item: NotifySavedRelease, loaded: Boolean): Boolean {
-        val open = NotifyReleaseActions.open(context, account, item)
         return updateReleaseText(context, account, item,
-            if (loaded) "Đã tải xong" else "Sẵn sàng mở", "Mở ngay", open)
+            if (loaded) "Đã tải xong · Chạm để mở" else "Sẵn sàng mở · Chạm để mở", null)
     }
 
     internal fun restorePhaseOne(context: Context, account: String, item: NotifySavedRelease) {
-        updateReleaseText(context, account, item, "${item.label} đã phát hành", "Xem ngay",
-            NotifyReleaseActions.prepare(context, account, item))
+        updateReleaseText(context, account, item, "${item.label} đã phát hành", "Xem ngay")
     }
 
     private val preparing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -187,22 +184,30 @@ internal object NotifyReleaseDelivery {
 
     /** Edit the existing notification, not a new phase-specific template. Keep the
      * chip text, small/large icon, time, channel, promotion request and ongoing state.
-     * [openIntent] replaces the Xem ngay action and the card tap when the stage changes. */
+     * A null [openLabel] means ready: only the card body launches MainActivity.
+     * Other states rebuild both broadcast actions, even after a ready card had none. */
     private fun updateReleaseText(context: Context, account: String, item: NotifySavedRelease,
-                                  message: String, openLabel: String,
-                                  openIntent: PendingIntent? = null): Boolean = synchronized(NotifyReleaseInbox) {
+                                  message: String, openLabel: String?): Boolean = synchronized(NotifyReleaseInbox) {
         if (!isPending(context, account, item)) return@synchronized false
         val manager = context.getSystemService(NotificationManager::class.java)
         val tag = NotifyReleaseActions.tag(item.id)
         val previous = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 1 }?.notification
             ?: return@synchronized false
         val builder = Notification.Builder.recoverBuilder(context, previous).setContentText(message)
-        val actions = previous.actions
-        if (actions != null && actions.size == 2 && (actions[1].title.toString() != openLabel || openIntent != null)) {
-            val open = actions[1]
-            builder.setActions(actions[0], Notification.Action.Builder(open.getIcon(), openLabel, openIntent ?: open.actionIntent).build())
+        // recoverBuilder retains the original card; explicitly retain its dismissal action.
+        builder.setDeleteIntent(previous.deleteIntent)
+        if (openLabel == null) {
+            builder.setActions()
+            builder.setContentIntent(NotifyReleaseActions.open(context, account, item))
+        } else {
+            val later = NotifyReleaseActions.later(context, account, item)
+            val prepare = NotifyReleaseActions.prepare(context, account, item)
+            builder.setActions(
+                Notification.Action.Builder(null, "Xem sau", later).build(),
+                Notification.Action.Builder(null, openLabel, prepare).build()
+            )
+            builder.setContentIntent(prepare)
         }
-        if (openIntent != null) builder.setContentIntent(openIntent)
         val updated = builder.build()
         manager.notify(tag, 1, updated)
         Log.i(TAG, "Release text update: eligible=${updated.hasPromotableCharacteristics()}, " +

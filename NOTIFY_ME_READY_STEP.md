@@ -50,3 +50,24 @@ Chưa kiểm tra: chưa build (không có Android SDK/Gradle ở môi trường 
 5. Bấm Mở ngay hai lần thật nhanh (hoặc replay thẻ/callback sau khi Activity được khôi phục): tối đa một tab mới. Intent đã xử lý không được mở lại. Đăng xuất/sai account không điều hướng.
 6. DEMO: Xem ngay chạy 3 giây giả lập không cửa sổ, Đã tải xong; Mở ngay hoặc bấm thẻ mở MainActivity trực tiếp, kết thúc đúng session, Toast cố định và không điều hướng URL. Tắt mạng, Thử lại, Xem sau và session cũ không ảnh hưởng DEMO mới.
 7. Cập nhật APK trong khi có thông báo thật/DEMO của bản trước: nếu hệ thống vẫn giữ PendingIntent cũ, relay còn trong manifest phải xử lý được. Thử cả nút Xem ngay cũ và Mở ngay cũ (không kỳ vọng relay cũ có animation direct).
+
+## Cập nhật 01/12/2026 — chạm thân thẻ khi sẵn sàng (DirectOpen)
+
+- Nền sửa: `Summit-NotifyMe-DirectOpen.zip`, không gộp các nhánh thay đổi giao diện Comfort Pill sau đó.
+- Luồng thật: `ready()` dùng “Đã tải xong · Chạm để mở” khi prefetch thành công, hoặc “Sẵn sàng mở · Chạm để mở” khi fallback. `updateReleaseText` lấy builder từ thông báo đang tồn tại, xóa cả hai action bằng `setActions()` không đối số, đặt `contentIntent` bằng `NotifyReleaseActions.open(...)` trỏ trực tiếp MainActivity như trước. Không tự mở trang khi tải xong.
+- Giữ `deleteIntent` cũ để DISMISS đánh dấu sự kiện đã xử lý, không lưu vào Xem sau. Khả năng vuốt bỏ thẻ ongoing phụ thuộc hệ thống; nếu OEM cho phép vuốt bỏ, callback giữ nguyên. Không đổi ongoing để ép vuốt.
+- Khi chuẩn bị, lỗi hoặc `restorePhaseOne`, dựng lại hai action bằng `later` và `prepare` (không dựa vào `previous.actions`); contentIntent quay về PREPARE. Lỗi có nhãn “Thử lại”, các trạng thái thường có “Xem ngay”. Giữ kiểm tra pending và khóa đồng bộ inbox hiện có.
+- DEMO: dùng cùng quy tắc xóa/khôi phục action, giữ session và 3 giây mô phỏng. Chạm thân thẻ đã tải xong dùng `openIntent` trực tiếp MainActivity; Toast và không điều hướng vẫn như cũ. DEMO không có deleteIntent riêng trong baseline, khi bị vuốt khỏi danh sách thì kiểm tra active notification/session ngăn thao tác cũ tiếp tục. Không tạo bản ghi inbox thật cho DEMO.
+- Không đổi MainActivity, xác thực intent, màn khóa, inbox, ACK, thời hạn prefetch 5 giây, Worker/D1, ID/kênh, chip, icon Nebula, flag ongoing, manifest. Không service, overlay, vòng lặp hoặc full-screen intent mới. Các đoạn lịch sử bên trên còn mô tả nút “Mở ngay”; hành vi mới thay thế nút đó bằng chạm thân thẻ.
+
+### Kiểm thử lượt này
+- `python3 security-eval/NotifyDirectOpenPolicyTest.py`: 10/10 kiểm tra tĩnh đạt. Cập nhật assertion card-only, khôi phục nút, deleteIntent và DEMO; giữ các kiểm tra DirectOpen, lock gate, chống replay và relay cũ.
+- Đã sửa test Robolectric trong `tools/notify-local-first/android/NotifyLocalFirstTest.kt`: kiểm tra 0 action, fallback, hồi phục action từ trạng thái ready, deleteIntent và DISMISS, mở trực tiếp không lặp, DEMO đúng session. Chưa chạy các test này.
+- Thử `./gradlew :app:assembleDebug :app:testDebugUnitTest` nhưng ZIP không có wrapper; `gradle` cũng không được cài. Không có Android SDK cấu hình. Chưa build APK, chưa chạy Android unit/Robolectric, chưa kiểm tra animation hay vuốt bỏ trên MagicOS. Không coi kiểm tra tĩnh là kết quả test thiết bị.
+
+### Checklist thử tay
+1. Tạo chap mới, Xem ngay, đợi ready. Cả hai nút biến mất, chạm thân thẻ mở đúng URL trực tiếp MainActivity, một tab, kiểm tra animation MagicOS. Thử cold/warm start và khóa Summit; fallback có dòng “Sẵn sàng mở · Chạm để mở”.
+2. Vuốt bỏ ở ready nếu MagicOS cho phép: không mở trang, không lưu Xem sau, không tái tạo thẻ cho cùng sự kiện; kiểm tra DISMISS. Nếu OEM không cho vuốt ongoing, ghi nhận giới hạn này, không đổi cờ.
+3. Bấm Xem sau khi đang tải: lưu đúng một lần, thẻ không trở lại khi prefetch kết thúc.
+4. Tắt mạng, Xem ngay: “Kết nối gián đoạn” với Xem sau/Thử lại; bật mạng, Thử lại, ready lại không có action. Kiểm tra quay về Phase 1 nếu tác vụ bị hủy.
+5. DEMO: chuẩn bị 3 giây, ready không có nút; chạm thân thẻ mở thẳng Summit, hiện Toast và không điều hướng. Thử lỗi mạng, thử lại, Xem sau và vuốt bỏ nếu được.

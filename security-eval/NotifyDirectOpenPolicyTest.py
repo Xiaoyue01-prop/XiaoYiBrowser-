@@ -30,16 +30,50 @@ class NotifyDirectOpenPolicyTest(unittest.TestCase):
         for extra in ('title', 'label', 'url'):
             self.assertIn(f'.putExtra("{extra}", item.{extra})', factory)
 
-    def test_first_tap_is_still_broadcast_and_both_ready_taps_match(self):
+    def test_first_tap_is_still_broadcast_and_ready_is_card_only(self):
         prepare = body(self.actions, '    fun prepare(context:', '    fun later(')
         self.assertIn('PendingIntent.getBroadcast', prepare)
         self.assertIn('NotifyReleaseActionReceiver::class.java, PREPARE', prepare)
         ready = body(self.delivery, '    internal fun ready(', '    internal fun restorePhaseOne')
-        self.assertIn('NotifyReleaseActions.open(context, account, item)', ready)
-        self.assertIn('"Mở ngay", open)', ready)
+        self.assertIn('"Đã tải xong · Chạm để mở"', ready)
+        self.assertIn('"Sẵn sàng mở · Chạm để mở", null)', ready)
         update = body(self.delivery, '    private fun updateReleaseText(', '    internal fun offline(')
-        self.assertIn('openIntent ?: open.actionIntent', update)
-        self.assertIn('builder.setContentIntent(openIntent)', update)
+        self.assertIn('Notification.Builder.recoverBuilder(context, previous)', update)
+        self.assertIn('if (openLabel == null)', update)
+        self.assertIn('builder.setActions()', update)
+        self.assertIn('builder.setContentIntent(NotifyReleaseActions.open(context, account, item))', update)
+        self.assertNotIn('actions.size', update)
+
+    def test_release_keeps_dismiss_and_rebuilds_broadcast_actions(self):
+        update = body(self.delivery, '    private fun updateReleaseText(', '    internal fun offline(')
+        self.assertIn('builder.setDeleteIntent(previous.deleteIntent)', update)
+        self.assertIn('NotifyReleaseActions.dismiss(context, account, item)', self.delivery)
+        self.assertIn('if (!isPending(context, account, item)) return@synchronized false', update)
+        self.assertIn('NotifyReleaseActions.later(context, account, item)', update)
+        self.assertIn('NotifyReleaseActions.prepare(context, account, item)', update)
+        self.assertIn('Notification.Action.Builder(null, "Xem sau", later)', update)
+        self.assertIn('Notification.Action.Builder(null, openLabel, prepare)', update)
+        self.assertIn('builder.setContentIntent(prepare)', update)
+        self.assertIn('manager.notify(tag, 1, updated)', update)
+        restore = body(self.delivery, '    internal fun restorePhaseOne(', '    private val preparing')
+        self.assertIn('"${item.label} đã phát hành", "Xem ngay")', restore)
+        phase = body(self.delivery, '    internal fun phaseTwo(', '    /** Prepared:')
+        self.assertIn('if (failed) "Thử lại" else "Xem ngay"', phase)
+
+    def test_demo_card_only_ready_and_restore(self):
+        update = body(self.demo, '    internal fun update(', '    fun restore(')
+        self.assertIn('if (openLabel == null)', update)
+        self.assertIn('builder.setActions()', update)
+        self.assertIn('builder.setContentIntent(openIntent(context, session))', update)
+        self.assertIn('builder.setDeleteIntent(previous.deleteIntent)', update)
+        self.assertIn('Notification.Action.Builder(null, "Xem sau", later)', update)
+        self.assertIn('Notification.Action.Builder(null, openLabel, prepare)', update)
+        self.assertIn('builder.setContentIntent(prepare)', update)
+        self.assertNotIn('actions.size', update)
+        self.assertIn('update(context, session, INITIAL_TEXT)', self.demo)
+        self.assertIn('update(context, session, "Đã tải xong · Chạm để mở", openLabel = null)', self.demo)
+        self.assertIn('update(context, session, "Kết nối gián đoạn", "Thử lại")', self.demo)
+        self.assertIn('NotifyOpenTiming.remainingMillis', self.demo)
 
     def test_exported_entry_checks_signed_payload_and_pending_state(self):
         proof = body(self.actions, '    private fun openProof(', '    internal fun authorizeDirectOpen(')

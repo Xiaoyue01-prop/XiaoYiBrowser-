@@ -50,12 +50,12 @@ object AnimationSystem {
     val DISMISS = SpringSpec(0.40f, 0.90f)
 
     /** Material changes must not overshoot; respect Android's animator duration scale. */
-    const val GLASS_TONE_DURATION_MS = 600L
+    const val GLASS_TONE_DURATION_MS = 360L
 
     fun glassToneAnimator(from: Float, to: Float): android.animation.ValueAnimator =
         android.animation.ValueAnimator.ofFloat(from, to).apply {
             duration = GLASS_TONE_DURATION_MS
-            interpolator = android.view.animation.PathInterpolator(0.35f, 0f, 0.65f, 1f)
+            interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0.2f, 1f)
         }
 
     // === Hằng số ===

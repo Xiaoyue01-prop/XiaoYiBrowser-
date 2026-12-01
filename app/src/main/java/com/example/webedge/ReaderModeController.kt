@@ -427,11 +427,11 @@ internal class ReaderModeController(
         val barHeight = Constants.BOTTOM_BAR_HEIGHT_DP
 
         val back = glassCircle(
-            glassTarget, GlassSystem.Preset.TOOLBAR_BUTTON, Icons.ARROW_BACK, 13, "Thoát Reader"
+            glassTarget, GlassSystem.Preset.TOOLBAR_BUTTON, Icons.ARROW_BACK, 11, "Thoát Reader"
         ) { exit() }
         backButton = back
         val more = glassCircle(
-            glassTarget, GlassSystem.Preset.ORB_BUTTON, Icons.MORE_HORIZ, 12, "Mở menu Reader"
+            glassTarget, GlassSystem.Preset.ORB_BUTTON, Icons.MORE_HORIZ, 10, "Mở menu Reader"
         ) { openMenu() }
         moreButton = more
 
@@ -462,7 +462,7 @@ internal class ReaderModeController(
             text = "Aa"
             contentDescription = "Kiểu hiển thị"
             gravity = Gravity.CENTER
-            textSize = 16f
+            textSize = 15f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             GlassSystem.setGlassTextPalette(this)
             background = activity.roundedPressBackground(GlassSystem.isDarkPage(), PILL_RADIUS_DP.toFloat(), 2f, 3f)
@@ -475,7 +475,7 @@ internal class ReaderModeController(
         pillRow.addView(aa, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT))
         val host = TextView(activity).apply {
             text = value.source
-            textSize = Constants.ADDRESS_TEXT_SIZE_SP
+            textSize = 13.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             GlassSystem.setGlassTextPalette(this)
             gravity = Gravity.CENTER

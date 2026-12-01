@@ -47,14 +47,9 @@ internal object NotifyMeLiveUpdateProbe {
             return "Kênh thông báo Notify Me đang bị tắt"
         }
         val session = UUID.randomUUID().toString()
-        val identity = identityUri(session)
-        // First tap prepares with no window (chip stays); the second tap, Mở ngay, opens.
+        // First tap prepares with no window; the second tap on the ready card opens.
         val open = prepareIntent(app, session)
-        val later = PendingIntent.getBroadcast(app, REQUEST_LATER, Intent(app, NotifyMeProbeReceiver::class.java).apply {
-            action = ACTION_LATER
-            data = identity
-            putExtra(EXTRA_SESSION, session)
-        }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val later = laterIntent(app, session)
         val notification = NotifyMeNotifications.builder(app, "Đấu Phá Thương Khung", INITIAL_TEXT)
             .setLargeIcon(Icon.createWithResource(app, R.drawable.ic_notify_nebula_large))
             .addExtras(android.os.Bundle().apply { putString(EXTRA_SESSION, session) })
@@ -74,6 +69,13 @@ internal object NotifyMeLiveUpdateProbe {
     private fun prepareIntent(context: Context, session: String): PendingIntent =
         PendingIntent.getBroadcast(context, REQUEST_PREPARE, Intent(context, NotifyMeProbeReceiver::class.java).apply {
             action = ACTION_PREPARE
+            data = identityUri(session)
+            putExtra(EXTRA_SESSION, session)
+        }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    private fun laterIntent(context: Context, session: String): PendingIntent =
+        PendingIntent.getBroadcast(context, REQUEST_LATER, Intent(context, NotifyMeProbeReceiver::class.java).apply {
+            action = ACTION_LATER
             data = identityUri(session)
             putExtra(EXTRA_SESSION, session)
         }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -122,17 +124,23 @@ internal object NotifyMeLiveUpdateProbe {
     fun isPending(context: Context, session: String): Boolean =
         current(context)?.extras?.getString(EXTRA_SESSION) == session
 
-    // Like the production release, keep the card and change only its text and retry label.
-    internal fun update(context: Context, session: String, text: String, openLabel: String = "Xem ngay",
-                        openIntent: PendingIntent? = null): Boolean {
+    // Like the real release, null openLabel means card-only ready; otherwise restore both actions.
+    internal fun update(context: Context, session: String, text: String, openLabel: String? = "Xem ngay"): Boolean {
         val previous = current(context)?.takeIf { it.extras.getString(EXTRA_SESSION) == session } ?: return false
         val builder = Notification.Builder.recoverBuilder(context, previous).setContentText(text)
-        val actions = previous.actions
-        if (actions != null && actions.size == 2 && (actions[1].title.toString() != openLabel || openIntent != null)) {
-            val open = actions[1]
-            builder.setActions(actions[0], Notification.Action.Builder(open.getIcon(), openLabel, openIntent ?: open.actionIntent).build())
+        builder.setDeleteIntent(previous.deleteIntent)
+        if (openLabel == null) {
+            builder.setActions()
+            builder.setContentIntent(openIntent(context, session))
+        } else {
+            val later = laterIntent(context, session)
+            val prepare = prepareIntent(context, session)
+            builder.setActions(
+                Notification.Action.Builder(null, "Xem sau", later).build(),
+                Notification.Action.Builder(null, openLabel, prepare).build()
+            )
+            builder.setContentIntent(prepare)
         }
-        if (openIntent != null) builder.setContentIntent(openIntent)
         val updated = builder.build()
         manager(context).notify(ID, updated)
         Log.i("SummitNotifyDemo", "Text update: eligible=${updated.hasPromotableCharacteristics()}, " +
@@ -141,10 +149,10 @@ internal object NotifyMeLiveUpdateProbe {
     }
 
     fun restore(context: Context, session: String) {
-        update(context, session, INITIAL_TEXT, openIntent = prepareIntent(context, session))
+        update(context, session, INITIAL_TEXT)
     }
 
-    /** Fake preparation (no WebView, no network): 3 s, a local offline check, then "Đã tải xong" and Mở ngay. */
+    /** Fake preparation (no WebView, no network): 3 s, a local offline check, then a ready card with no buttons. */
     internal suspend fun simulatePrepare(context: Context, session: String) {
         if (preparing == session) return
         preparing = session
@@ -161,7 +169,7 @@ internal object NotifyMeLiveUpdateProbe {
                 if (remaining == 0L) break
                 delay(minOf(remaining, NotifyOpenTiming.CONNECTION_CHECK_MS))
             }
-            update(context, session, "Đã tải xong", "Mở ngay", openIntent(context, session))
+            update(context, session, "Đã tải xong · Chạm để mở", openLabel = null)
         } catch (e: CancellationException) {
             restore(context, session)
             throw e
