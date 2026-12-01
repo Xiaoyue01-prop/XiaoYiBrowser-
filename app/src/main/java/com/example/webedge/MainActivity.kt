@@ -604,7 +604,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun onAddressFocusChanged(focused: Boolean) {
             val previous = addressIme.addressSession
             addressIme.focusChanged(focused)
-            if (previous != addressIme.addressSession && ::blurTarget.isInitialized) {
+            if (previous != addressIme.addressSession && this@MainActivity::blurTarget.isInitialized) {
                 ViewCompat.requestApplyInsets(blurTarget)
             }
         }
