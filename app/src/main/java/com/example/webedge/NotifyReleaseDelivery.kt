@@ -193,7 +193,11 @@ internal object NotifyReleaseDelivery {
         val tag = NotifyReleaseActions.tag(item.id)
         val previous = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 1 }?.notification
             ?: return@synchronized false
-        val builder = Notification.Builder.recoverBuilder(context, previous).setContentText(message)
+        // AOSP recoverBuilder retains the backing Notification.actions array.
+        // setActions() clears the builder list, but buildUnstyled may leave the
+        // old array intact when the list is empty. Clear it on a copy first.
+        val source = previous.clone().apply { if (openLabel == null) actions = null }
+        val builder = Notification.Builder.recoverBuilder(context, source).setContentText(message)
         // recoverBuilder retains the original card; explicitly retain its dismissal action.
         builder.setDeleteIntent(previous.deleteIntent)
         if (openLabel == null) {
@@ -211,7 +215,8 @@ internal object NotifyReleaseDelivery {
         val updated = builder.build()
         manager.notify(tag, 1, updated)
         Log.i(TAG, "Release text update: eligible=${updated.hasPromotableCharacteristics()}, " +
-            "previouslyPromoted=${(previous.flags and Notification.FLAG_PROMOTED_ONGOING) != 0}")
+            "previouslyPromoted=${(previous.flags and Notification.FLAG_PROMOTED_ONGOING) != 0}, " +
+            "actions=${updated.actions?.size ?: 0}")
         true
     }
 

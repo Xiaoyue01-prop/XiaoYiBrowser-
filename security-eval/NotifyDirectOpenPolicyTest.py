@@ -38,7 +38,7 @@ class NotifyDirectOpenPolicyTest(unittest.TestCase):
         self.assertIn('"Đã tải xong · Chạm để mở"', ready)
         self.assertIn('"Sẵn sàng mở · Chạm để mở", null)', ready)
         update = body(self.delivery, '    private fun updateReleaseText(', '    internal fun offline(')
-        self.assertIn('Notification.Builder.recoverBuilder(context, previous)', update)
+        self.assertIn('Notification.Builder.recoverBuilder(context, source)', update)
         self.assertIn('if (openLabel == null)', update)
         self.assertIn('builder.setActions()', update)
         self.assertIn('builder.setContentIntent(NotifyReleaseActions.open(context, account, item))', update)
@@ -74,6 +74,20 @@ class NotifyDirectOpenPolicyTest(unittest.TestCase):
         self.assertIn('update(context, session, "Đã tải xong · Chạm để mở", openLabel = null)', self.demo)
         self.assertIn('update(context, session, "Kết nối gián đoạn", "Thử lại")', self.demo)
         self.assertIn('NotifyOpenTiming.remainingMillis', self.demo)
+
+    def test_ready_clears_backing_action_array_before_recovery(self):
+        for update in (
+            body(self.delivery, '    private fun updateReleaseText(', '    internal fun offline('),
+            body(self.demo, '    internal fun update(', '    fun restore('),
+        ):
+            with self.subTest(update=update[:120]):
+                clear = 'val source = previous.clone().apply { if (openLabel == null) actions = null }'
+                recover = 'Notification.Builder.recoverBuilder(context, source)'
+                self.assertIn(clear, update)
+                self.assertIn(recover, update)
+                self.assertLess(update.index(clear), update.index(recover))
+                self.assertNotIn('previous.actions =', update)
+                self.assertIn('actions=${updated.actions?.size ?: 0}', update)
 
     def test_exported_entry_checks_signed_payload_and_pending_state(self):
         proof = body(self.actions, '    private fun openProof(', '    internal fun authorizeDirectOpen(')

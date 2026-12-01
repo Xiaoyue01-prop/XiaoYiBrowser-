@@ -71,3 +71,11 @@ Chưa kiểm tra: chưa build (không có Android SDK/Gradle ở môi trường 
 3. Bấm Xem sau khi đang tải: lưu đúng một lần, thẻ không trở lại khi prefetch kết thúc.
 4. Tắt mạng, Xem ngay: “Kết nối gián đoạn” với Xem sau/Thử lại; bật mạng, Thử lại, ready lại không có action. Kiểm tra quay về Phase 1 nếu tác vụ bị hủy.
 5. DEMO: chuẩn bị 3 giây, ready không có nút; chạm thân thẻ mở thẳng Summit, hiện Toast và không điều hướng. Thử lỗi mạng, thử lại, Xem sau và vuốt bỏ nếu được.
+
+## Hotfix — action cũ còn hiện sau ready
+
+- Báo lỗi trên Honor: DEMO chuẩn bị xong nhưng hai nút vẫn hiện. Trong AOSP Android 17 `Notification.Builder.setActions()` chỉ xóa danh sách nội bộ; `buildUnstyled()` chỉ ghi đè `Notification.actions` khi danh sách không rỗng. Vì `recoverBuilder()` sử dụng thông báo đã có action, lời gọi `setActions()` không đối số có thể giữ mảng action cũ. Tham chiếu: https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android17-release/core/java/android/app/Notification.java (setActions/buildUnstyled).
+- Sửa cả `NotifyReleaseDelivery.updateReleaseText` và `NotifyMeLiveUpdateProbe.update`: clone thông báo cũ, đặt `source.actions = null` khi ready trước khi recoverBuilder, vẫn gọi setActions() và đặt contentIntent trực tiếp MainActivity. Không sửa trực tiếp thông báo gốc. Các trạng thái khác vẫn dựng đủ hai nút. Giữ ID, channel, chip, ongoing, deleteIntent, icon, prefetch và DEMO timing; không đổi MainActivity/Worker.
+- Log cập nhật thêm số action thực tế trong notification vừa build. Phần trạng thái DEMO trong cài đặt hiện thêm `Số nút DEMO` (ready phải là 0). Nếu hệ thống báo 0 mà Magic Capsule vẫn vẽ nút, cần phân biệt lỗi cache/render OEM, chưa kết luận ở lượt này.
+- Chạy DirectOpen Policy 11/11, 7 bộ chính sách cũ 45/45 và JVM WebOrigin/BridgeTouch 26/26. Bổ sung assertion Android kiểm tra bản gốc vẫn có 2 action sau khi ready xóa trên bản sao. Chưa chạy Robolectric/build APK do môi trường thiếu Gradle Wrapper, Gradle và Android SDK. Chưa xác nhận trên MagicOS.
+- Thử bằng DEMO mới sau cập nhật APK: Xem ngay, đợi 3 giây; thân thẻ phải hiện “Đã tải xong · Chạm để mở” với 0 action, chạm mở trực tiếp; lỗi/Thử lại và Xem sau vẫn có hai nút ở các phase tương ứng. Thử cả thẻ thông báo hệ thống lẫn Magic Capsule.

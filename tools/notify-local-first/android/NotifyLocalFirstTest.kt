@@ -161,6 +161,7 @@ class NotifyLocalFirstTest {
         assertTrue(NotifyReleaseDelivery.ready(app, login, item, loaded = false))
         val ready = notifications.activeNotifications.single().notification
         assertTrue(ready.actions.isNullOrEmpty())
+        assertEquals(2, initial.actions.size) // Clearing ready must not mutate the original card.
         assertEquals("Sẵn sàng mở · Chạm để mở", ready.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(initial.deleteIntent, ready.deleteIntent)
         assertTrue(NotifyReleaseDelivery.phaseTwo(app, login, item, NotifyReleaseDelivery.Preparation.NETWORK_ERROR))
@@ -419,6 +420,7 @@ class NotifyLocalFirstTest {
         assertTrue(NotifyMeLiveUpdateProbe.update(app, session, "Đã tải xong · Chạm để mở", openLabel = null))
         val ready = notifications.activeNotifications.single().notification
         assertTrue(ready.actions.isNullOrEmpty())
+        assertEquals(2, first.actions.size) // Previous card remains unchanged.
         assertEquals("Đã tải xong · Chạm để mở", ready.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(NotifyMeLiveUpdateProbe.openIntent(app, session), ready.contentIntent)
         val request = Intent(Shadows.shadowOf(ready.contentIntent).savedIntent)

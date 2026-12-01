@@ -105,6 +105,7 @@ internal object NotifyMeLiveUpdateProbe {
             "Live Update được phép: ${label(allowed)}\n" +
             "Mức ưu tiên kênh Notify Me: ${nm.getNotificationChannel(NotifyBackground.CHANNEL)?.importance ?: "—"}\n" +
             "Thông báo mẫu đang tồn tại: ${label(n != null)}\n" +
+            "Số nút DEMO: ${n?.let { it.actions?.size ?: 0 } ?: "—"}\n" +
             "Đủ đặc tính promote: ${label(eligible)}\n" +
             "FLAG_PROMOTED_ONGOING: ${label(promoted)}\n\n" +
             "Thông báo thật đang tồn tại: ${real.size}\n" +
@@ -127,7 +128,11 @@ internal object NotifyMeLiveUpdateProbe {
     // Like the real release, null openLabel means card-only ready; otherwise restore both actions.
     internal fun update(context: Context, session: String, text: String, openLabel: String? = "Xem ngay"): Boolean {
         val previous = current(context)?.takeIf { it.extras.getString(EXTRA_SESSION) == session } ?: return false
-        val builder = Notification.Builder.recoverBuilder(context, previous).setContentText(text)
+        // AOSP recoverBuilder retains the backing Notification.actions array.
+        // setActions() clears the builder list, but buildUnstyled may leave the
+        // old array intact when the list is empty. Clear it on a copy first.
+        val source = previous.clone().apply { if (openLabel == null) actions = null }
+        val builder = Notification.Builder.recoverBuilder(context, source).setContentText(text)
         builder.setDeleteIntent(previous.deleteIntent)
         if (openLabel == null) {
             builder.setActions()
@@ -144,7 +149,8 @@ internal object NotifyMeLiveUpdateProbe {
         val updated = builder.build()
         manager(context).notify(ID, updated)
         Log.i("SummitNotifyDemo", "Text update: eligible=${updated.hasPromotableCharacteristics()}, " +
-            "previouslyPromoted=${(previous.flags and Notification.FLAG_PROMOTED_ONGOING) != 0}")
+            "previouslyPromoted=${(previous.flags and Notification.FLAG_PROMOTED_ONGOING) != 0}, " +
+            "actions=${updated.actions?.size ?: 0}")
         return true
     }
 
