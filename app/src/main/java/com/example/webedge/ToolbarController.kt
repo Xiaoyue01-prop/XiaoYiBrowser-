@@ -99,6 +99,9 @@ internal class ToolbarController(
     /** Toàn bộ view của thanh được dựng cùng lúc trong [createToolbar]. */
     val isCreated: Boolean get() = ::bar.isInitialized
 
+    private var addressPull: ((MotionEvent) -> Unit)? = null
+    fun observeAddressPull(event: MotionEvent) { addressPull?.invoke(event) }
+
     private var programmatic = false
     private var searchMode = false
     private var backVisibilityBeforeSearch = View.VISIBLE
@@ -285,6 +288,17 @@ internal class ToolbarController(
         // This is the first migrated surface. Other glass surfaces remain on the old
         // drawable helper until they can be converted and visually checked one by one.
         urlPillFrame = FrameLayout(activity)
+        addressPull = ElasticPull.observer(urlPillFrame, canStart = { event ->
+            val bounds = android.graphics.Rect()
+            // Leave cursor placement and selection-handle drags in partially selected input alone.
+            val fullSelection = urlBar.length() > 0 &&
+                minOf(urlBar.selectionStart, urlBar.selectionEnd) == 0 &&
+                maxOf(urlBar.selectionStart, urlBar.selectionEnd) == urlBar.length()
+            val touchSurface = if (urlBar.hasFocus()) urlBar else urlPillFrame
+            !host.isMenuOpen && urlPillFrame.isShown &&
+                (!urlBar.hasFocus() || fullSelection) &&
+                touchSurface.getGlobalVisibleRect(bounds) && bounds.contains(event.rawX.toInt(), event.rawY.toInt())
+        }, onMotion = { host.syncBlur(350L) })
         urlPill = LinearLayout(activity)
         urlPill.orientation = LinearLayout.HORIZONTAL
         urlPill.gravity = Gravity.CENTER_VERTICAL

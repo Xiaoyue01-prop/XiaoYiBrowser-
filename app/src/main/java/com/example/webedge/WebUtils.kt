@@ -167,6 +167,13 @@ fun Activity.openExternalUrl(url: String, fallbackView: WebView, hasGesture: Boo
  */
 class SummitWebView(context: android.content.Context) : WebView(context) {
     var onTopOverscroll: (() -> Unit)? = null
+    internal var selectionPill: SelectionPillController? = null
+
+    override fun startActionMode(callback: android.view.ActionMode.Callback, type: Int): android.view.ActionMode? {
+        val wrapped = if (type == android.view.ActionMode.TYPE_FLOATING)
+            selectionPill?.wrap(this, callback) ?: callback else callback
+        return super.startActionMode(wrapped, type)
+    }
     internal var beforePageNavigation: ((String) -> String?)? = null
 
     override fun loadUrl(url: String) {

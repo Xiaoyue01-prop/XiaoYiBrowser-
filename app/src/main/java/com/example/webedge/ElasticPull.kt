@@ -84,6 +84,40 @@ internal object ElasticPull {
         }
     }
 
+    /** Observe an existing gesture without owning it. Used by the address and horizontal selection pills. */
+    fun observer(view: View, canStart: (MotionEvent) -> Boolean = { true },
+                 onMotion: () -> Unit = {}): (MotionEvent) -> Unit {
+        val surface = Surface(view, 12f)
+        val slop = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat()
+        var tracking = false
+        var dragging = false
+        var x = 0f
+        var y = 0f
+        return { e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (dragging) surface.release()
+                    tracking = canStart(e)
+                    dragging = false
+                    x = e.rawX; y = e.rawY
+                }
+                MotionEvent.ACTION_MOVE -> if (tracking) {
+                    val dx = e.rawX - x; val dy = e.rawY - y
+                    val distance = hypot(dx, dy)
+                    if (!dragging && distance > slop) {
+                        dragging = true
+                        surface.begin(x, y)
+                    }
+                    if (dragging) { surface.move(dx, dy, distance, slop); onMotion() }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (dragging) { surface.release(); onMotion() }
+                    tracking = false; dragging = false
+                }
+            }
+        }
+    }
+
     fun menu(view: View) {
         view.setTag(R.id.elastic_menu_pull, Surface(view, 12f))
         bind(view)

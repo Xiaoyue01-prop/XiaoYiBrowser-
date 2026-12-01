@@ -597,6 +597,7 @@ class MenuController(
     /** Deep links from the in-app Live Activity card (not from Android notifications). */
     fun showLiveDownloads() = browserTools.showDownloads()
     fun showLiveFootball() = footballSheet.show()
+    fun showSelectedTranslation(text: String) = linguaSheet.show(text)
 
     fun close() {
         val layer = menuLayer ?: return

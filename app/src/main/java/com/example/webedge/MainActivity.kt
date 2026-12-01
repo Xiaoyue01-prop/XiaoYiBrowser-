@@ -457,6 +457,20 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun press(v: View, scale: Float) = AnimationSystem.press(v, scale)
 
     private lateinit var menu: MenuController
+    private val selectionPill by lazy(LazyThreadSafetyMode.NONE) {
+        SelectionPillController(
+            activity = this, root = { root }, blurTarget = { blurTarget }, density = d,
+            allowed = { candidate ->
+                ::root.isInitialized && ::blurTarget.isInitialized && ::web.isInitialized &&
+                    candidate === web && candidate.isShown && !isActivityDestroyed && !isLockUiActive() &&
+                    !isFullscreenVideoShowing() && !(::menu.isInitialized && menu.isOpen) &&
+                    !urlBar.hasFocus() && readerModeController?.isActive != true
+            },
+            translate = { value -> if (::menu.isInitialized) menu.showSelectedTranslation(value) },
+            search = { value -> openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value)) },
+            message = ::toast
+        )
+    }
     private var contextMenuController: ContextMenuController? = null
     private lateinit var glassDialog: GlassDialogController
 
@@ -772,6 +786,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         tabWebViewLifecycle = TabWebViewLifecycleController(
             createWebView = { tab ->
                 SummitWebView(webViewContext(store.webDarkMode)).also { view ->
+                    view.selectionPill = selectionPill
                     if (store.webDarkMode && HomePage.isHome(tab.url.ifBlank { store.homeUrl })) {
                         view.setBackgroundColor(0xFF141416.toInt())
                     }
@@ -1765,6 +1780,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 android.view.MotionEvent.ACTION_CANCEL, android.view.MotionEvent.ACTION_POINTER_DOWN -> fullscreenTouchAt = 0L
             }
         }
+        if (toolbar.isCreated) toolbar.observeAddressPull(ev)
         pullRefresh?.onTouch(ev)
         if (::tabSwipe.isInitialized) {
             when (tabSwipe.onTouch(ev)) {
@@ -1901,6 +1917,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onPause() {
+        if (::web.isInitialized) selectionPill.close()
         contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)
         fullscreenTouchAt = 0L

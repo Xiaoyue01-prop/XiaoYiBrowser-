@@ -49,7 +49,7 @@ internal class LinguaSenseSheetController(
         old?.dismiss(immediate = true)
     }
 
-    fun show() {
+    fun show(initialText: String = "") {
         dismiss()
         if (activity.isFinishing || activity.isDestroyed || !BrowserLockPolicy.allowBrowserWindow(activity)) return
         val privateTab = isPrivate()
@@ -111,6 +111,7 @@ internal class LinguaSenseSheetController(
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             if (privateTab) imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             filters = arrayOf(InputFilter.LengthFilter(5000))
+            setText(initialText.take(5000))
             isSaveEnabled = false
             setPadding(dp(15), dp(14), dp(15), dp(14)); surface(this)
             GlassSystem.setGlassTextPalette(this)
