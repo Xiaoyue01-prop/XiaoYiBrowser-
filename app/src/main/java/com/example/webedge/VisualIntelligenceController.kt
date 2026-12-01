@@ -120,7 +120,11 @@ internal class VisualIntelligenceController(
     }
     private fun failure(stage: String, e: Throwable) {
         // Do not log URLs, recognized text or raw exception messages (private browsing).
-        Log.w("SummitVisual", "$stage: ${diagnostic(e)}")
+        // Only log stack frame metadata, not exception messages or page data.
+        val frames = e.stackTrace.take(8).joinToString(" <- ") {
+            "${it.className}.${it.methodName}:${it.lineNumber}"
+        }
+        Log.w("SummitVisual", "$stage: ${diagnostic(e)}; $frames")
     }
     private fun closeVisual(stage: String, close: () -> Unit) {
         try { close() }

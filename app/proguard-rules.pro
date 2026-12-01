@@ -29,3 +29,10 @@
 -keep class com.example.webedge.NotifySyncWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+
+# ML Kit uses Firebase component discovery to instantiate registrars by name.
+# R8 full mode can strip the no-arg constructors from older consumer rules.
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}
+-keep,allowshrinking interface com.google.firebase.components.ComponentRegistrar
