@@ -30,6 +30,8 @@ import com.google.android.gms.common.api.OptionalModuleApi
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.android.gms.tasks.Task
+import com.google.mlkit.common.MlKitException
+import com.google.android.gms.common.api.ApiException
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.languageid.LanguageIdentification
@@ -111,10 +113,19 @@ internal class VisualIntelligenceController(
             if (sheet === owner) { sheet = null; viewerJob?.cancel(); viewerJob = null; onDismiss() }
         }, onPageToneChanged = { color -> recolor(body, color) })
     }
-    private fun failure(stage: String, e: Exception) {
-        // Do not log URLs, recognized text or exception messages (private browsing).
-        Log.w("SummitVisual", "$stage: ${e.javaClass.simpleName}" +
-            if (e is com.google.mlkit.common.MlKitException) " code=${e.errorCode}" else "")
+    private fun diagnostic(e: Throwable): String = when (e) {
+        is MlKitException -> "ML Kit ${e.errorCode}"
+        is ApiException -> "Google Play ${e.statusCode}"
+        else -> e.javaClass.simpleName
+    }
+    private fun failure(stage: String, e: Throwable) {
+        // Do not log URLs, recognized text or raw exception messages (private browsing).
+        Log.w("SummitVisual", "$stage: ${diagnostic(e)}")
+    }
+    private fun closeVisual(stage: String, close: () -> Unit) {
+        try { close() }
+        catch (e: Exception) { failure(stage, e) }
+        catch (e: LinkageError) { failure(stage, e) }
     }
 
     private fun hasPlayServices() = GoogleApiAvailability.getInstance()
@@ -152,7 +163,7 @@ internal class VisualIntelligenceController(
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             failure("module", e)
-            if (active()) status.text = "Không thể chuẩn bị $label. Kiểm tra Google Play Services và mạng."
+            if (active()) status.text = "Không thể chuẩn bị $label (${diagnostic(e)}). Kiểm tra Google Play Services và mạng."
             false
         }
     }
@@ -289,13 +300,16 @@ internal class VisualIntelligenceController(
         }
         suspend fun translateBlocks(allowDownload: Boolean) {
             if (!active() || blocks.isEmpty()) return
-            val identifier = LanguageIdentification.getClient()
+            val identifier = try { LanguageIdentification.getClient() }
+            catch (e: Exception) { failure("language ID init", e); if (active()) status.text = "Không khởi tạo được nhận diện ngôn ngữ (${diagnostic(e)})."; return }
+            catch (e: LinkageError) { failure("language ID init", e); if (active()) status.text = "Lỗi thư viện nhận diện ngôn ngữ (${diagnostic(e)})."; return }
             val tag = try {
-                if (!ensureModule(identifier, "nhận diện ngôn ngữ", privateTab, status, ::active)) return
+                if (!ensureModule(identifier, "nhận diện ngôn ngữ", privateTab, status, ::active) && (privateTab || !active())) return
+                status.text = "Đang xác định ngôn ngữ…"
                 identifier.identifyLanguage(blocks.joinToString("\n") { it.text }.take(4000)).awaitVisual()
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { failure("language identification", e); if (active()) status.text = "Không nhận diện được ngôn ngữ."; return }
-            finally { identifier.close() }
+            catch (e: Exception) { failure("language identification", e); if (active()) status.text = "Không nhận diện được ngôn ngữ (${diagnostic(e)}). Thử dịch lại."; return }
+            finally { closeVisual("language ID close") { identifier.close() } }
             val source = TranslateLanguage.fromLanguageTag(tag)
             if (source == null || tag == "und") { status.text = "Chưa xác định được ngôn ngữ. Chọn bộ chữ rồi thử lại."; return }
             if (source == TranslateLanguage.VIETNAMESE) { status.text = "Văn bản đã là tiếng Việt."; return }
@@ -308,11 +322,13 @@ internal class VisualIntelligenceController(
                 status.text = "Cần tải model dịch lần đầu qua Wi-Fi."
                 owner.confirm("Tải model dịch?", "ML Kit cần tải model ngôn ngữ (có thể vài chục MB mỗi model). Văn bản được dịch trên thiết bị.", "Tải qua Wi-Fi") {
                     if (active()) {
+                        viewerJob?.cancel()
                         viewerJob = scope.launch {
                             busy(true)
                             try { translateBlocks(true) }
                             catch (e: CancellationException) { throw e }
-                            catch (e: Exception) { failure("translation model", e); if (active()) status.text = "Không thể tải model hoặc dịch. Hãy thử lại." }
+                            catch (e: Exception) { failure("translation model", e); if (active()) status.text = "Không thể tải model hoặc dịch (${diagnostic(e)}). Hãy thử lại." }
+                            catch (e: LinkageError) { failure("translation library", e); if (active()) status.text = "Lỗi thư viện dịch (${diagnostic(e)})." }
                             finally { if (active()) busy(false) }
                         }
                     }
@@ -334,8 +350,8 @@ internal class VisualIntelligenceController(
                 status.text = "Bản dịch trên thiết bị · Bản dịch của Google Translate"
                 translateButton.text = "Hiện văn bản gốc"
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { failure("translation or model download", e); if (active()) status.text = "Không thể tải model hoặc dịch. Hãy thử lại." }
-            finally { translator.close() }
+            catch (e: Exception) { failure("translation or model download", e); if (active()) status.text = "Không thể tải model hoặc dịch (${diagnostic(e)}). Hãy thử lại." }
+            finally { closeVisual("translator close") { translator.close() } }
         }
         fun launchWork(work: suspend () -> Unit) {
             viewerJob?.cancel()
@@ -343,7 +359,8 @@ internal class VisualIntelligenceController(
                 busy(true)
                 try { work() }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { failure("visual task", e); if (active()) status.text = "Không thể hoàn tất thao tác. Kiểm tra mạng/model rồi thử lại." }
+                catch (e: Exception) { failure("visual task", e); if (active()) status.text = "Thao tác thất bại (${diagnostic(e)}). Nhận diện hoặc dịch lại." }
+                catch (e: LinkageError) { failure("visual library", e); if (active()) status.text = "Lỗi thư viện ML Kit (${diagnostic(e)})." }
                 finally { if (active()) busy(false) }
             }
         }
@@ -371,33 +388,64 @@ internal class VisualIntelligenceController(
             val candidates = if (manual > 0) listOf(first) else listOf(first, 1, 2, 3, 4).distinct()
             var best = emptyList<VisualBlock>()
             var bestScore = -1
+            var lastError: String? = null
+            var preferredError: String? = null
             for (index in candidates) {
                 if (!active()) return
-                val recognizer = recognizerFor(index)
-                val result = try {
-                    // Auto mode installs only the preferred script. Other scripts are tried only if ready.
+                var recognizer: TextRecognizer? = null
+                var stage = "khởi tạo OCR"
+                try {
+                    val client = recognizerFor(index)
+                    recognizer = client
+                    stage = "chuẩn bị model OCR"
                     if (index == first) {
-                        if (!ensureModule(recognizer, "OCR ${scriptNames[index]}", privateTab, status, ::active)) {
-                            if (manual > 0) return
-                            continue
+                        val ready = ensureModule(client, "OCR ${scriptNames[index]}", privateTab, status, ::active)
+                        if (!active()) return
+                        if (!ready) {
+                            preferredError = status.text.toString()
+                            if (privateTab) { if (manual > 0) return; continue }
+                            // Explicit normal-tab request: SDK can also request its own model.
+                            // Do not let a failed availability API block the actual recognizer.
                         }
-                    } else if (!withTimeoutOrNull(1800L) { moduleReady(recognizer) }.let { it == true }) continue
+                    } else if (withTimeoutOrNull(1800L) { moduleReady(client) } != true) continue
+                    if (!active()) return
+                    stage = "nhận diện OCR"
                     status.text = "Đang nhận diện · ${scriptNames[index]}…"
-                    recognizer.process(InputImage.fromBitmap(image.bitmap, 0)).awaitVisual()
+                    val input = InputImage.fromBitmap(image.bitmap, 0)
+                    val result = withTimeoutOrNull(30_000L) { client.process(input).awaitVisual() }
+                    if (!active()) return
+                    if (result == null) {
+                        lastError = "OCR ${scriptNames[index]} quá thời gian xử lý. Hãy thử lại."
+                        if (index == first) preferredError = lastError
+                        if (manual > 0) break
+                        continue
+                    }
+                    stage = "đọc kết quả OCR"
+                    val found = result.textBlocks.mapNotNull { block -> block.boundingBox?.let { VisualBlock(Rect(it), block.text.take(2000)) } }
+                        .filter { it.text.isNotBlank() }.take(60)
+                    val score = found.sumOf { block -> block.text.count { it.isLetterOrDigit() } }
+                    if (score > bestScore) { bestScore = score; best = found }
+                    if (manual > 0 || (index == preferred && score >= 12)) break
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
-                    failure("OCR script=$index", e)
-                    if (manual > 0) { status.text = "Nhận diện thất bại. Kiểm tra model OCR rồi thử lại."; return }
-                    continue
-                } finally { recognizer.close() }
-                val found = result.textBlocks.mapNotNull { block -> block.boundingBox?.let { VisualBlock(Rect(it), block.text.take(2000)) } }
-                    .filter { it.text.isNotBlank() }.take(60)
-                val score = found.sumOf { block -> block.text.count { it.isLetterOrDigit() } }
-                if (score > bestScore) { bestScore = score; best = found }
-                if (manual > 0 || (index == preferred && score >= 12)) break
+                    failure("$stage script=$index", e)
+                    lastError = if (e is MlKitException && e.errorCode == MlKitException.UNAVAILABLE)
+                        "Model OCR ${scriptNames[index]} chưa sẵn sàng (${diagnostic(e)}). Hãy nhận diện lại sau khi tải xong."
+                    else "$stage ${scriptNames[index]} thất bại (${diagnostic(e)})."
+                    if (index == first) preferredError = lastError
+                    if (manual > 0) break
+                } catch (e: LinkageError) {
+                    failure("$stage script=$index", e)
+                    lastError = "Lỗi thư viện OCR ${scriptNames[index]} (${diagnostic(e)})."
+                    if (index == first) preferredError = lastError
+                    if (manual > 0) break
+                } finally { recognizer?.let { client -> closeVisual("OCR close script=$index") { client.close() } } }
             }
             if (!active()) return
-            if (bestScore < 0) { status.text = "Chưa có bộ OCR sẵn sàng. Chọn bộ chữ để thử lại."; return }
+            if (bestScore < 0 || (best.isEmpty() && preferredError != null)) {
+                status.text = preferredError ?: lastError ?: "Chưa có bộ OCR sẵn sàng. Chọn bộ chữ để thử lại."
+                return
+            }
             blocks = best
             translated = emptyList(); preview.showTranslation = false; display(blocks)
             translateButton.text = "Dịch sang tiếng Việt"
