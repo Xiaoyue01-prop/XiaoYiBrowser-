@@ -93,7 +93,7 @@ class PageEdgeController(
             web.width <= 0 || web.height <= 0 || pill.width <= 0 || pill.height <= 0 || d <= 0f
         ) {
             return "window.__edgePillX=(window.innerWidth||0)/2;window.__edgePillY=(window.innerHeight||0)-34;" +
-                "window.__edgePillW=(window.innerWidth||0)*0.40;window.__edgePillH=25;"
+                "window.__edgePillW=(window.innerWidth||0)*0.40;window.__edgePillH=${bottomBarHeightDp * 0.62f};"
         }
         val webPos = IntArray(2)
         val pillPos = IntArray(2)

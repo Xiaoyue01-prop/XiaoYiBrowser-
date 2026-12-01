@@ -118,7 +118,7 @@ internal class ToolbarController(
         pillProgress = PillProgress(accent, 2.5f * host.density)
         // Cùng kiểu với nút ba chấm: khung bo góc + BlurView gắn sau khi blurTarget được khởi tạo.
         backBtn = glassToolbarButton(
-            GlassSystem.Preset.TOOLBAR_BUTTON, Icons.ARROW_BACK, 11, "Quay lại"
+            GlassSystem.Preset.TOOLBAR_BUTTON, Icons.ARROW_BACK, 13, "Quay lại"
         )
         backBtn.alpha = 0.3f
         backBtn.setOnClickListener { host.goBack() }
@@ -127,7 +127,7 @@ internal class ToolbarController(
         // Nút ba chấm dùng cùng bộ render kính blur thật với OrbMenu.
         // BlurView được gắn sau khi blurTarget được khởi tạo bên dưới.
         menuBtn = glassToolbarButton(
-            GlassSystem.Preset.ORB_BUTTON, Icons.MORE_HORIZ, 10, "Mở menu"
+            GlassSystem.Preset.ORB_BUTTON, Icons.MORE_HORIZ, 12, "Mở menu"
         )
         menuBtn.setOnClickListener { host.toggleMenu() }
         AnimationSystem.press(menuBtn, Constants.PRESS_SCALE_BTN)
@@ -152,7 +152,7 @@ internal class ToolbarController(
         urlBar.hint = "Tìm kiếm hoặc nhập địa chỉ"
         urlBar.setTextColor(host.foreground)
         urlBar.setHintTextColor(Color.GRAY)
-        urlBar.textSize = 13.5f
+        urlBar.textSize = Constants.ADDRESS_TEXT_SIZE_SP
         urlBar.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
         urlBar.gravity = Gravity.CENTER
         urlBar.minHeight = 0
@@ -267,7 +267,7 @@ internal class ToolbarController(
         }
 
         cancelSearchBtn = glassToolbarButton(
-            GlassSystem.Preset.TOOLBAR_BUTTON, Icons.CLOSE, 10, "Thoát tìm kiếm"
+            GlassSystem.Preset.TOOLBAR_BUTTON, Icons.CLOSE, 12, "Thoát tìm kiếm"
         ).apply {
             visibility = View.GONE
             setOnClickListener {
@@ -294,11 +294,11 @@ internal class ToolbarController(
             pillProgress.setBounds(0, 0, r - l, b - t)
         }
         urlPill.setOnClickListener { setBarHidden(false) }
-        urlPill.addView(tabBtn, LinearLayout.LayoutParams(dp(32), dp(32)))
+        urlPill.addView(tabBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
         urlPill.addView(searchIcon, LinearLayout.LayoutParams(dp(30), dp(30)))
         urlPill.addView(urlBar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         urlPill.addView(clearQueryBtn, LinearLayout.LayoutParams(dp(30), dp(30)))
-        urlPill.addView(pageMenuBtn, LinearLayout.LayoutParams(dp(32), dp(32)))
+        urlPill.addView(pageMenuBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
 
         // Thanh dưới: chế độ thường có Back / Pill / Menu; Search Mode chuyển thành Pill / Cancel.
         bar = LinearLayout(activity)
@@ -347,9 +347,9 @@ internal class ToolbarController(
         setWidth(cancelSearchBtn, (h * p).toInt())
         cancelSearchBtn.alpha = fadeIn
 
-        setWidth(tabBtn, (dp(32) * (1f - p)).toInt())
+        setWidth(tabBtn, (dp(34) * (1f - p)).toInt())
         tabBtn.alpha = fadeOut
-        setWidth(pageMenuBtn, (dp(32) * (1f - p)).toInt())
+        setWidth(pageMenuBtn, (dp(34) * (1f - p)).toInt())
         pageMenuBtn.alpha = fadeOut
         setWidth(searchIcon, (dp(30) * p).toInt())
         searchIcon.alpha = fadeIn
@@ -360,7 +360,7 @@ internal class ToolbarController(
     private fun finishSearchMode(active: Boolean) {
         val h = dp(bottomBarHeightDp)
         setWidth(backBtn, h); setWidth(menuBtn, h); setWidth(cancelSearchBtn, h)
-        setWidth(tabBtn, dp(32)); setWidth(pageMenuBtn, dp(32))
+        setWidth(tabBtn, dp(34)); setWidth(pageMenuBtn, dp(34))
         setWidth(searchIcon, dp(30)); setWidth(clearQueryBtn, dp(30))
         if (active) {
             backBtn.visibility = View.GONE
