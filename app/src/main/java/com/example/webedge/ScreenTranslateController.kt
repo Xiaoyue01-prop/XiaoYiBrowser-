@@ -66,7 +66,7 @@ internal class ScreenTranslateController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var generation = 0L
     private var job: Job? = null
-    private var overlay: TranslationView? = null
+    private var translationOverlay: TranslationView? = null
     private var controls: LinearLayout? = null
     private var observer: ViewTreeObserver? = null
     private var listener: ViewTreeObserver.OnPreDrawListener? = null
@@ -98,7 +98,7 @@ internal class ScreenTranslateController(
         job?.cancel(); job = null
         listener?.let { if (observer?.isAlive == true) observer?.removeOnPreDrawListener(it) }
         listener = null; observer = null
-        overlay?.let(root::removeView); overlay = null
+        translationOverlay?.let(root::removeView); translationOverlay = null
         controls?.let(root::removeView); controls = null
         return wasActive
     }
@@ -347,7 +347,7 @@ internal class ScreenTranslateController(
     }
     private fun showOverlay(frame: Snapshot, w: Int, h: Int, patches: List<Patch>) {
         val view = TranslationView(activity, w, h, patches)
-        overlay = view
+        translationOverlay = view
         val loc = IntArray(2); root.getLocationInWindow(loc)
         val lp = FrameLayout.LayoutParams(frame.rect.width(), frame.rect.height(), Gravity.TOP or Gravity.LEFT).apply {
             leftMargin = frame.rect.left - loc[0]; topMargin = frame.rect.top - loc[1]
@@ -376,7 +376,7 @@ internal class ScreenTranslateController(
             isEnabled = false; alpha = .45f
             contentDescription = "Hiện văn bản gốc hoặc bản dịch"
             setOnClickListener {
-                val view = overlay ?: return@setOnClickListener
+                val view = this@ScreenTranslateController.translationOverlay ?: return@setOnClickListener
                 val show = view.visibility != View.VISIBLE
                 view.visibility = if (show) View.VISIBLE else View.INVISIBLE
                 text = if (show) "Gốc" else "Dịch"
