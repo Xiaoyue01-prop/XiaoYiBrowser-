@@ -168,6 +168,11 @@ class MenuController(
         )
     }
 
+    private val linguaSheet by lazy(LazyThreadSafetyMode.NONE) {
+        LinguaSenseSheetController(activity, d, isNight, fg, accent,
+            isPrivate = { tabManager.isPrivateMode || tabManager.getForWebView(host.web)?.isPrivate != false })
+    }
+
     private data class CompactFallback(
         val translationX: Float,
         val translationY: Float,
@@ -585,6 +590,7 @@ class MenuController(
         entrySheet.dismiss()
         footballSheet.dismiss()
         notifyMeSheet.dismiss()
+        linguaSheet.dismiss()
     }
 
     /** Deep links from the in-app Live Activity card (not from Android notifications). */
@@ -847,7 +853,7 @@ class MenuController(
             item("Lịch sử", Icons.HISTORY, true) { entrySheet.show("Lịch sử", "history") }
             item("Tải xuống", Icons.DOWNLOAD, true) { browserTools.showDownloads() }
             item("Privacy Dashboard", Icons.SHIELD, true) { browserTools.showPrivacy() }
-            item("Tỉ số bóng đá", Icons.FOOTBALL, true) { footballSheet.show() }
+            item("Visual Sense", Icons.SCAN_TEXT, false) { showVisualSense() }
 
             gap()
             item("Cài đặt", Icons.TUNE, false) { showSettings() }
@@ -971,6 +977,36 @@ class MenuController(
             styleSecondary(this)
             setPadding(dp(22), dp(8), dp(22), dp(8))
         })
+    }
+
+    /** Same in-place spring resize and back navigation as the Google account panel. */
+    private fun showVisualSense() {
+        val panel = makePanel("Visual Sense", null, 340) { showMainPage() }
+        fun entry(title: String, description: String, path: String, action: () -> Unit) {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(22), dp(8), dp(18), dp(8))
+                background = ripple()
+                minimumHeight = dp(60)
+            }
+            val labels = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(activity).apply { text = title; textSize = 16f; stylePrimary(this) })
+                addView(TextView(activity).apply { text = description; textSize = 12f; styleSecondary(this) })
+            }
+            row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(ImageView(activity).apply {
+                setImageDrawable(PathIcon(path, GlassSystem.pagePrimaryText(Color.WHITE)))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(23), dp(23)).apply { marginStart = dp(12) })
+            row.setOnClickListener { close(); action() }
+            AnimationSystem.press(row, Constants.PRESS_SCALE_ROW)
+            panel.body.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+        entry("LiveSense", "Tỷ số bóng đá trực tiếp", Icons.FOOTBALL) { footballSheet.show() }
+        entry("LinguaSense", "Dịch văn bản trên thiết bị", Icons.TRANSLATE) { linguaSheet.show() }
+        showPanel(panel)
     }
 
     private fun showGoogleAccount(account: GoogleAccountProfile?, startSync: Boolean = false) {

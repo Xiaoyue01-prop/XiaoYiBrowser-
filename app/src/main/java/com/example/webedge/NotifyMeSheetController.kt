@@ -88,7 +88,7 @@ internal class NotifyMeSheetController(
         val update: (Int?) -> Unit = { color ->
             val dark = GlassSystem.isDarkPage(color)
             drawable.setColor(if (primary) { if (dark) Color.WHITE else Color.rgb(25, 26, 30) }
-                else { if (dark) Color.rgb(43, 45, 52) else Color.rgb(244, 244, 247) })
+                else SenseSheetStyle.cardColor(color))
         }
         update(GlassSystem.currentPageBackground())
         tones += update

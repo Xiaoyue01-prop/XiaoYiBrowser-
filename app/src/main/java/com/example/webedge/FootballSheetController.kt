@@ -79,7 +79,7 @@ class FootballSheetController(
         cache = emptyList(); errorText = null; query = ""
         savedKey = ""; keyError = false; keyBusy = true
         page.addView(text("Đang đọc khóa bảo mật…", 13f, muted))
-        sheet.show("Tỉ số bóng đá", content, onDismiss = {
+        sheet.show("LiveSense", content, onDismiss = {
             s.cancel(); if (scope === s) { scope = null; savedKey = "" }
         })
         s.launch {

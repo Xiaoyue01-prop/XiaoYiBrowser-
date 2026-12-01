@@ -29,7 +29,8 @@ class BrowserBottomSheet(
     private val accent: Int,
     // Fixed controls (e.g. Notify Me segments) need their own space below the header.
     private val overlayHeader: Boolean = true,
-    private val secureContent: Boolean = false
+    private val secureContent: Boolean = false,
+    private val opaqueSurface: Boolean = false
 ) {
     private var dialog: Dialog? = null
     private var sheetView: View? = null
@@ -111,7 +112,8 @@ class BrowserBottomSheet(
 
         val corner = dp(36)
         val sheet = FrameLayout(activity).apply {
-            background = GlassSystem.createSheetTint()
+            background = if (opaqueSurface) GradientDrawable().apply { setColor(GlassSystem.pageSurfaceColor()) }
+                else GlassSystem.createSheetTint()
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
                     outline.setRoundRect(0, 0, view.width, view.height + corner, corner.toFloat())
@@ -315,6 +317,7 @@ class BrowserBottomSheet(
         GlassSystem.bindForegroundRoot(windowRoot)
         GlassSystem.observePageTone(windowRoot) { color ->
             val dark = GlassSystem.isDarkPage(color)
+            if (opaqueSurface) (sheet.background as? GradientDrawable)?.setColor(GlassSystem.pageSurfaceColor(color))
             if (closeButton is ImageView) {
                 closeButton.background = ovalDrawable(GlassSystem.pageSheetButtonColor(color))
             }

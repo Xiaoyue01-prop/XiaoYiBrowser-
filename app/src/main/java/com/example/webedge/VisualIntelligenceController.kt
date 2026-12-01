@@ -79,19 +79,19 @@ internal class VisualIntelligenceController(
     private fun valid(target: VisualImageCapture.Target) = alive() && BrowserLockPolicy.allowBrowserWindow(activity) && isCurrent(target)
     private fun newSheet(privateTab: Boolean) = BrowserBottomSheet(activity, density,
         { GlassSystem.isDarkPage() }, GlassSystem.pagePrimaryText(), Color.rgb(0, 122, 255),
-        overlayHeader = false, secureContent = privateTab)
+        secureContent = privateTab, opaqueSurface = true)
     private fun label(value: String, size: Float = 14f, secondary: Boolean = false) = TextView(activity).apply {
         text = value; textSize = size; GlassSystem.setGlassTextPalette(this, secondary)
     }
     private fun button(value: String) = Button(activity).apply {
         text = value; isAllCaps = false; textSize = 14f; minHeight = dp(44); minimumHeight = dp(44)
         setPadding(dp(12), 0, dp(12), 0); backgroundTintList = null
-        background = roundedDrawable(dp(22).toFloat(), GlassSystem.pageSheetButtonColor())
+        background = roundedDrawable(dp(22).toFloat(), SenseSheetStyle.cardColor())
         GlassSystem.setGlassTextPalette(this)
         AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
     }
     private fun column() = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(16))
+        orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(22))
     }
     private fun LinearLayout.addControl(view: View, height: Int = -2) {
         addView(view, LinearLayout.LayoutParams(-1, if (height < 0) height else dp(height)).apply { bottomMargin = dp(8) })
@@ -100,12 +100,12 @@ internal class VisualIntelligenceController(
         sheet = owner
         val page = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            addView(ScrollView(activity).apply { isFillViewport = true; addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(ScrollView(activity).apply { isFillViewport = false; isVerticalScrollBarEnabled = false; clipToPadding = false; addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         fun recolor(view: View, color: Int?) {
             when (view) {
-                is Button -> view.background = roundedDrawable(dp(22).toFloat(), GlassSystem.pageSheetButtonColor(color))
-                is ImagePreview -> view.background = roundedDrawable(dp(16).toFloat(), GlassSystem.pageCardColor(color))
+                is Button -> view.background = roundedDrawable(dp(22).toFloat(), SenseSheetStyle.cardColor(color))
+                is ImagePreview -> view.background = roundedDrawable(dp(16).toFloat(), SenseSheetStyle.cardColor(color))
             }
             if (view is ViewGroup) for (i in 0 until view.childCount) recolor(view.getChildAt(i), color)
         }
@@ -256,11 +256,10 @@ internal class VisualIntelligenceController(
         val action = button(if (captured == null) "Lấy ảnh lại" else "Nhận diện lại")
         val translateButton = button("Dịch sang tiếng Việt")
         val qrButton = button("Quét QR")
-        val modelsButton = button("Quản lý model dịch").apply { visibility = if (privateTab) View.GONE else View.VISIBLE }
         val preview = ImagePreview(activity).apply {
             contentDescription = "Ảnh và các vùng văn bản nhận diện"
             bitmap = captured?.bitmap
-            background = roundedDrawable(dp(16).toFloat(), GlassSystem.pageCardColor())
+            background = roundedDrawable(dp(16).toFloat(), SenseSheetStyle.cardColor())
             clipToOutline = true
             visibility = if (captured == null) View.GONE else View.VISIBLE
         }
@@ -274,15 +273,10 @@ internal class VisualIntelligenceController(
             addView(translateButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
             addView(copyButton, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        val extra = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(qrButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
-            addView(modelsButton, LinearLayout.LayoutParams(0, -2, 1f))
-        }
         val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         root.addControl(script, 46); root.addControl(status); root.addControl(progress, 4)
         root.addControl(preview, 260); root.addControl(captureNotice); root.addControl(controls)
-        root.addControl(action); root.addControl(extra); root.addControl(selectable); root.addControl(results)
+        root.addControl(action); root.addControl(qrButton); root.addControl(selectable); root.addControl(results)
         showSheet(owner, if (translate) "Dịch hình ảnh" else "Nhận diện văn bản", root)
         var blocks = emptyList<VisualBlock>()
         var translated = emptyList<VisualBlock>()
@@ -298,9 +292,8 @@ internal class VisualIntelligenceController(
             action.isEnabled = !value
             translateButton.isEnabled = !value && blocks.isNotEmpty()
             qrButton.isEnabled = !value && captured != null
-            modelsButton.isEnabled = !value
             copyButton.isEnabled = !value && blocks.isNotEmpty()
-            listOf(action, translateButton, qrButton, modelsButton, copyButton).forEach { it.alpha = if (it.isEnabled) 1f else .45f }
+            listOf(action, translateButton, qrButton, copyButton).forEach { it.alpha = if (it.isEnabled) 1f else .45f }
         }
         suspend fun translateBlocks(allowDownload: Boolean) {
             if (!active() || blocks.isEmpty()) return
@@ -474,31 +467,6 @@ internal class VisualIntelligenceController(
                         results.addControl(label("Nội dung mã QR", 15f))
                         results.addControl(label(values.joinToString("\n\n"), 16f).apply { setTextIsSelectable(true); autoLinkMask = 0 })
                     }
-                }
-            }
-        }
-        modelsButton.setOnClickListener {
-            launchWork {
-                if (privateTab || !active()) return@launchWork
-                val manager = RemoteModelManager.getInstance()
-                val models = manager.getDownloadedModels(TranslateRemoteModel::class.java).awaitVisual()
-                    .sortedBy { it.language }
-                if (!active()) return@launchWork
-                if (models.isEmpty()) { status.text = "Chưa có model dịch tải về."; return@launchWork }
-                results.removeAllViews()
-                results.addControl(label("Model dịch đã tải · Chọn để xóa", 15f))
-                models.forEach { model ->
-                    val name = Locale.forLanguageTag(model.language).getDisplayLanguage(Locale.forLanguageTag("vi"))
-                    val row = button("Xóa model $name")
-                    row.setOnClickListener {
-                        if (active()) owner.confirm("Xóa model $name?", "Có thể tải lại khi cần dịch.", "Xóa") {
-                            if (active()) launchWork {
-                                manager.deleteDownloadedModel(model).awaitVisual()
-                                if (active()) { results.removeView(row); status.text = "Đã xóa model $name." }
-                            }
-                        }
-                    }
-                    results.addControl(row)
                 }
             }
         }
