@@ -35,7 +35,7 @@ object Constants {
 
     // === Kích thước chung ===
     const val BOTTOM_BAR_HEIGHT_DP = 46
-    const val ADDRESS_TEXT_SIZE_SP = 15f
+    const val ADDRESS_TEXT_SIZE_SP = 17f
     const val ORB_SUB_BUTTON_DP = 36
     const val ORB_EXPAND_RADIUS_DP = 66
     const val WEB_TOOLBAR_GAP_DP = 6

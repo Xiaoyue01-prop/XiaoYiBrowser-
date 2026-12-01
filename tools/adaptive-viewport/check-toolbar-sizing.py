@@ -15,7 +15,7 @@ def number(name):
 class ToolbarSizing(unittest.TestCase):
     def test_height_and_font(self):
         self.assertEqual(number('BOTTOM_BAR_HEIGHT_DP'), 46)
-        self.assertEqual(number('ADDRESS_TEXT_SIZE_SP'), 15)
+        self.assertEqual(number('ADDRESS_TEXT_SIZE_SP'), 17)
         for name in ('ToolbarController.kt', 'ReaderModeController.kt'):
             self.assertIn('textSize = Constants.ADDRESS_TEXT_SIZE_SP', source(name))
 
