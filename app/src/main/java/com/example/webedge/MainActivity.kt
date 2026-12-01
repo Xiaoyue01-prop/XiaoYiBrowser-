@@ -1263,7 +1263,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         suggestBlurView.layoutParams = sugBlurLp
 
         (bottomFade.layoutParams as FrameLayout.LayoutParams).height =
-            maxOf(insetBottom, imeBottom) + dp(80)
+            maxOf(insetBottom, imeBottom) + dp(BOTTOM_BAR_HEIGHT_DP + 40)
 
         updateBarVisibility()
         topFadeController.update()

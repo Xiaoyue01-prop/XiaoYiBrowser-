@@ -79,3 +79,11 @@ Chưa kiểm tra: chưa build (không có Android SDK/Gradle ở môi trường 
 - Log cập nhật thêm số action thực tế trong notification vừa build. Phần trạng thái DEMO trong cài đặt hiện thêm `Số nút DEMO` (ready phải là 0). Nếu hệ thống báo 0 mà Magic Capsule vẫn vẽ nút, cần phân biệt lỗi cache/render OEM, chưa kết luận ở lượt này.
 - Chạy DirectOpen Policy 11/11, 7 bộ chính sách cũ 45/45 và JVM WebOrigin/BridgeTouch 26/26. Bổ sung assertion Android kiểm tra bản gốc vẫn có 2 action sau khi ready xóa trên bản sao. Chưa chạy Robolectric/build APK do môi trường thiếu Gradle Wrapper, Gradle và Android SDK. Chưa xác nhận trên MagicOS.
 - Thử bằng DEMO mới sau cập nhật APK: Xem ngay, đợi 3 giây; thân thẻ phải hiện “Đã tải xong · Chạm để mở” với 0 action, chạm mở trực tiếp; lỗi/Thử lại và Xem sau vẫn có hai nút ở các phase tương ứng. Thử cả thẻ thông báo hệ thống lẫn Magic Capsule.
+
+## Hợp nhất Comfort Pill Symbols 1.65 + TapCard Fix (01/12/2026)
+
+- Nền: `Summit-Comfort-Pill-Symbols-165.zip`; tổ tiên chung `Summit-NotifyMe-DirectOpen.zip`. Đối chiếu byte của cả ba ZIP: nhánh giao diện có 14 file thay đổi/thêm, nhánh TapCard Fix có 5 file thay đổi, không trùng file.
+- Gộp đúng 5 file TapCard Fix, gồm NotifyReleaseDelivery, NotifyMeLiveUpdateProbe, hai bộ test và tài liệu này. Tất cả code giao diện (46dp, 17sp, 600ms, Ring/Gyro 1,65dp, Symbols, Adaptive Viewport) giữ nguyên từ nhánh Comfort Pill. Toàn bộ source còn lại khớp byte với nền giao diện, bao gồm MainActivity direct-open và Worker/D1.
+- Chạy lại sau hợp nhất: DirectOpen Policy 11/11; 7 bộ chính sách cũ 45/45; WebOrigin/BridgeTouch 26/26; SymbolWeights 5/5; ToolbarSizing 5/5; Chromium Adaptive Viewport 15/15; Kotlin Adaptive Viewport host test PASS. Đây là kiểm tra tĩnh/host/synthetic, không phải Android UI.
+- Thử `./gradlew :app:assembleDebug :app:testDebugUnitTest` và `gradle :app:assembleDebug :app:testDebugUnitTest`: không có gradlew/Gradle, chưa build APK hoặc chạy Robolectric. Chưa kiểm tra bản hợp nhất trên MagicOS.
+- Giữ đánh đổi đã chốt: ready bỏ hai nút ngay, chạm thân thẻ để hệ điều hành thực hiện animation mở cửa sổ. Không thêm delay hay sửa animation co thẻ. Không cần deploy Cloudflare.

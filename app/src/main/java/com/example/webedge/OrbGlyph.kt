@@ -203,7 +203,8 @@ internal class OrbGlyphDrawable(color: Int) : Drawable(), AdaptiveForegroundDraw
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0) return
 
-        val strokeWidth = b.width() / 18f
+        // 1.65dp at the standard 26dp glyph; keep scaling with drawable bounds.
+        val strokeWidth = min(b.width(), b.height()) * (1.65f / 26f)
         val cx = b.exactCenterX()
         val cy = b.exactCenterY()
         val radius = min(b.width(), b.height()) / 2f - strokeWidth

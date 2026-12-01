@@ -65,6 +65,7 @@ class OrbMenuController internal constructor(
         ImageView(rootLayout.context).apply {
             setImageDrawable(if (ring) glyph else PathIcon(path ?: "", iconColor))
             scaleType = ImageView.ScaleType.FIT_CENTER
+            // 36dp button - 2 × 7dp = 22dp glyph, matching PageMenu.
             setPadding(dp(7), dp(7), dp(7), dp(7))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
@@ -77,7 +78,7 @@ class OrbMenuController internal constructor(
         contentDescription = "Mở điều hướng nhanh"
         addView(createGlass(GlassSystem.Preset.ORB_BUTTON), FrameLayout.LayoutParams(-1, -1))
         addView(
-            createIcon(null, ring = true).apply { setPadding(dp(8), dp(8), dp(8), dp(8)) },
+            createIcon(null, ring = true).apply { setPadding(dp(10), dp(10), dp(10), dp(10)) },
             FrameLayout.LayoutParams(-1, -1)
         )
         elevation = dp(3).toFloat()
@@ -204,10 +205,10 @@ class OrbMenuController internal constructor(
             }
             rootLayout.addView(
                 btn,
-                FrameLayout.LayoutParams(dp(32), dp(32)).apply {
+                FrameLayout.LayoutParams(dp(Constants.ORB_SUB_BUTTON_DP), dp(Constants.ORB_SUB_BUTTON_DP)).apply {
                     gravity = Gravity.TOP or Gravity.START
-                    leftMargin = dp(20)
-                    topMargin = dp(20)
+                    leftMargin = dp(16) + subButtonInset()
+                    topMargin = dp(16) + subButtonInset()
                 }
             )
             subBtns.add(btn)
@@ -444,10 +445,10 @@ class OrbMenuController internal constructor(
             }
             subBtns.forEach { btn ->
                 if (btn.parent == null) {
-                    val params = btn.layoutParams ?: FrameLayout.LayoutParams(dp(32), dp(32)).apply {
+                    val params = btn.layoutParams ?: FrameLayout.LayoutParams(dp(Constants.ORB_SUB_BUTTON_DP), dp(Constants.ORB_SUB_BUTTON_DP)).apply {
                         gravity = Gravity.TOP or Gravity.START
-                        leftMargin = dp(20)
-                        topMargin = dp(20)
+                        leftMargin = dp(16) + subButtonInset()
+                        topMargin = dp(16) + subButtonInset()
                     }
                     rootLayout.addView(btn, params)
                 }
@@ -577,6 +578,8 @@ class OrbMenuController internal constructor(
         return (targetX - layoutX) to (targetY - layoutY)
     }
 
+    private fun subButtonInset(): Int = (dp(BOTTOM_BAR_HEIGHT_DP) - dp(Constants.ORB_SUB_BUTTON_DP)) / 2
+
     private fun updatePosition() {
         val anchor = anchorView ?: return
         if (anchor.width <= 0) return
@@ -587,7 +590,7 @@ class OrbMenuController internal constructor(
         val y = anchorLocation[1] - rootLocation[1]
 
         positionButton(mainBtn, x, y)
-        val inset = dp(4)
+        val inset = subButtonInset()
         subBtns.forEach { positionButton(it, x + inset, y + inset) }
     }
 
@@ -612,7 +615,7 @@ class OrbMenuController internal constructor(
         showScrim()
         AnimationSystem.spring(mainBtn, DynamicAnimation.ROTATION, 45f, AnimationSystem.SETTLE)
 
-        val radius = dp(60).toFloat()
+        val radius = dp(Constants.ORB_EXPAND_RADIUS_DP).toFloat()
         val angles = SUB_ANGLES
         for (i in subBtns.indices) {
             val angle = Math.toRadians(angles[i])

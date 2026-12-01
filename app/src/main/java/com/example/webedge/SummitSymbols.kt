@@ -61,7 +61,6 @@ object Icons {
     internal fun strokeWidth(path: String): Float = when (path) {
         FOOTBALL, TRANSLATE -> 1.65f // More detail, less visual weight.
         TRASH, PRINT, PASTE, TUNE, COPY -> 1.9f
-        ARROW_BACK, ARROW_FORWARD -> 2.4f
         else -> if (path in strokes) STROKE_WIDTH else 0f // Existing custom filled paths stay compatible.
     }
 
