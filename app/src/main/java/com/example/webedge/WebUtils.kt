@@ -170,9 +170,15 @@ class SummitWebView(context: android.content.Context) : WebView(context) {
     internal var selectionPill: SelectionPillController? = null
 
     override fun startActionMode(callback: android.view.ActionMode.Callback, type: Int): android.view.ActionMode? {
-        val wrapped = if (type == android.view.ActionMode.TYPE_FLOATING)
-            selectionPill?.wrap(this, callback) ?: callback else callback
-        return super.startActionMode(wrapped, type)
+        val controller = selectionPill
+        if (type != android.view.ActionMode.TYPE_FLOATING || controller == null) {
+            return super.startActionMode(callback, type)
+        }
+        val wrapped = controller.wrap(this, callback) ?: return null
+        // Some providers finish initializing the toolbar only after startActionMode returns.
+        return super.startActionMode(wrapped, type)?.also { mode ->
+            runCatching { mode.hide(2000L) }
+        }
     }
     internal var beforePageNavigation: ((String) -> String?)? = null
 

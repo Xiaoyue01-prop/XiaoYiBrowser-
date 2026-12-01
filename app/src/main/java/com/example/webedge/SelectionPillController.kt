@@ -31,6 +31,42 @@ internal class SelectionPillController(
 ) {
     private fun dp(v: Int) = (v * density + .5f).toInt()
     private var active: Session? = null
+    private var retiring: FrameLayout? = null
+    private val retireTimeout = Runnable { clearRetiring() }
+
+    private fun removeSurface(view: FrameLayout) {
+        GlassSystem.removePageToneObserver(view)
+        AnimationSystem.cancel(view)
+        (view.parent as? FrameLayout)?.removeView(view)
+    }
+
+    private fun clearRetiring() {
+        val view = retiring ?: return
+        retiring = null
+        view.removeCallbacks(retireTimeout)
+        removeSurface(view)
+    }
+
+    private fun retire(view: FrameLayout) {
+        clearRetiring()
+        GlassSystem.removePageToneObserver(view)
+        // Selection ended: keep only a visual surface until the shared close spring completes.
+        // Disable input/accessibility immediately; do not block a new selection below it.
+        view.isClickable = false
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        for (i in 0 until view.childCount) {
+            (view.getChildAt(i) as? PullScroll)?.retireInput()
+        }
+        if (!view.isAttachedToWindow || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            removeSurface(view)
+            return
+        }
+        retiring = view
+        view.postDelayed(retireTimeout, 500L)
+        AnimationSystem.exit(view, toScale = .82f, spec = AnimationSystem.MENU_MORPH_CLOSE) {
+            if (retiring === view) clearRetiring()
+        }
+    }
     private enum class Action(val title: String) {
         COPY("Sao chép"), PASTE("Dán"), ALL("Chọn tất cả"), SHARE("Chia sẻ"),
         TRANSLATE("Dịch"), SEARCH("Tìm kiếm")
@@ -41,13 +77,16 @@ internal class SelectionPillController(
         } }.getOrNull()
     }
 
-    fun wrap(web: WebView, callback: ActionMode.Callback): ActionMode.Callback {
-        // OEMs with different callbacks retain their own toolbar. Never replace primary action modes.
-        if (callback !is ActionMode.Callback2 || !allowed(web)) return callback
+    fun wrap(web: WebView, callback: ActionMode.Callback): ActionMode.Callback? {
+        // Strict Summit-only floating selection: refuse unsupported sessions, never return the OEM callback.
+        if (callback !is ActionMode.Callback2 || !allowed(web)) return null
         return Session(web, callback)
     }
 
-    fun close() { active?.fallback() }
+    fun close() {
+        active?.endSession()
+        clearRetiring()
+    }
 
     private fun kind(item: MenuItem): Action? {
         val id = item.itemId
@@ -83,6 +122,7 @@ internal class SelectionPillController(
         private var items = emptyMap<Action, MenuItem>()
         private var stopped = false
         private var generation = 0
+        private var startupAt = 0L
         private val tick = object : Runnable {
             override fun run() {
                 if (stopped || active !== this@Session) return
@@ -94,14 +134,20 @@ internal class SelectionPillController(
 
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             if (!native.onCreateActionMode(mode, menu)) return false
-            active?.fallback()
+            active?.endSession()
+            clearRetiring()
             active = this
             this.mode = mode
+            startupAt = android.os.SystemClock.uptimeMillis()
+            // Hide before Android first lays out its floating toolbar, not after our view is built.
+            // Keep the native toolbar hidden throughout the session, including startup.
+            suppressNative(mode)
             web.post(tick)
             return true
         }
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
             val result = native.onPrepareActionMode(mode, menu)
+            suppressNative(mode)
             web.removeCallbacks(update); web.post(update)
             return result
         }
@@ -109,51 +155,64 @@ internal class SelectionPillController(
         override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
             native.onGetContentRect(mode, view, outRect)
             anchorView = view; rect.set(outRect)
+            suppressNative(mode)
             web.removeCallbacks(update); web.post(update)
+        }
+        private fun suppressNative(mode: ActionMode) {
+            if (stopped || active !== this) return
+            // Some OEMs do not initialize the toolbar until after onCreateActionMode.
+            // Retry at prepare/content-rect callbacks; never suppress it for a stopped session.
+            runCatching { mode.hide(2000L) }
         }
         override fun onDestroyActionMode(mode: ActionMode) {
             generation++
-            dispose()
-            native.onDestroyActionMode(mode)
+            val animate = active === this && web.isAttachedToWindow && web.hasWindowFocus() &&
+                runCatching { allowed(web) }.getOrDefault(false)
+            try { dispose(animate) } finally { native.onDestroyActionMode(mode) }
         }
 
-        private fun dispose() {
+        private fun dispose(animate: Boolean = false) {
             stopped = true
             web.removeCallbacks(tick); web.removeCallbacks(update)
-            pill?.let { view ->
-                GlassSystem.removePageToneObserver(view)
-                AnimationSystem.cancel(view)
-                (view.parent as? FrameLayout)?.removeView(view)
-            }
+            val view = pill
             pill = null; items = emptyMap()
             if (active === this) active = null
+            if (view != null) {
+                if (animate) retire(view) else removeSurface(view)
+            }
         }
-        fun fallback() {
+        fun endSession() {
             if (stopped) return
             generation++
+            val current = mode
+            // Finish the native selection session rather than reviving its toolbar.
             dispose()
-            runCatching { mode?.hide(0L) } // restore original toolbar without ending selection
+            runCatching { current?.finish() }
         }
 
         private fun refresh() {
-            // Don't rely on a specific provider implementation; fail back to the native menu.
-            try { refreshSurface() } catch (_: RuntimeException) { fallback() }
+            // Unsupported providers/geometry end the session; never restore the OEM menu.
+            try { refreshSurface() } catch (_: RuntimeException) { endSession() }
         }
 
         private fun refreshSurface() {
             val current = mode ?: return
-            if (!web.isAttachedToWindow || !web.hasWindowFocus() || !allowed(web)) { fallback(); return }
-            val anchor = anchorView ?: return
-            if (!anchor.isAttachedToWindow || rect.height() <= 0) { fallback(); return }
+            suppressNative(current) // Renew even while waiting for the initial content rect.
+            if (!web.isAttachedToWindow || !web.hasWindowFocus() || !allowed(web)) { endSession(); return }
+            val anchor = anchorView ?: run {
+                if (android.os.SystemClock.uptimeMillis() - startupAt >= 700L) endSession()
+                return
+            }
+            if (!anchor.isAttachedToWindow || rect.height() <= 0) { endSession(); return }
             val available = linkedMapOf<Action, MenuItem>()
             val nativeMenu = current.menu
             for (i in 0 until nativeMenu.size()) {
                 val item = nativeMenu.getItem(i)
                 if (item.isVisible && item.isEnabled) kind(item)?.let { available.putIfAbsent(it, item) }
             }
-            // If Chromium does not expose recognizable native editing commands, retain its toolbar.
+            // If Chromium does not expose recognizable editing commands, end selection.
             if (available.keys.none { it == Action.COPY || it == Action.PASTE || it == Action.ALL }) {
-                fallback(); return
+                endSession(); return
             }
             items = available
             val actions = Action.entries.filter { it in available ||
@@ -163,7 +222,7 @@ internal class SelectionPillController(
             val base = IntArray(2); host.getLocationOnScreen(base)
             val pos = IntArray(2); anchor.getLocationOnScreen(pos)
             // Both native content rect and view origins are converted to screen coordinates.
-            if (!visible.intersect(base[0], base[1], base[0] + host.width, base[1] + host.height)) { fallback(); return }
+            if (!visible.intersect(base[0], base[1], base[0] + host.width, base[1] + host.height)) { endSession(); return }
             val selection = Rect(rect).apply {
                 if (right <= left) right = left + 1 // insertion caret can be zero-width
                 offset(pos[0], pos[1])
@@ -171,13 +230,13 @@ internal class SelectionPillController(
             val webOrigin = IntArray(2); web.getLocationOnScreen(webOrigin)
             val webBounds = Rect(webOrigin[0], webOrigin[1], webOrigin[0] + web.width, webOrigin[1] + web.height)
             if (!webBounds.intersect(visible) || !Rect.intersects(selection, webBounds)) {
-                fallback(); return
+                endSession(); return
             }
-            if (host.width <= dp(32) || visible.width() <= dp(32)) { fallback(); return }
+            if (host.width <= dp(32) || visible.width() <= dp(32)) { endSession(); return }
             val maxWidth = minOf(host.width, visible.width()) - dp(24)
             val changed = pill == null || keys != actions
             if (changed) {
-                pill?.let { GlassSystem.removePageToneObserver(it); AnimationSystem.cancel(it); host.removeView(it) }
+                pill?.let(::removeSurface)
                 keys = actions
                 build(actions, host)
             }
@@ -192,7 +251,7 @@ internal class SelectionPillController(
             val top = when {
                 above >= visible.top + dp(8) -> above
                 below + h <= visible.bottom - dp(8) -> below
-                else -> { fallback(); return }
+                else -> { endSession(); return }
             }
             val lp = surface.layoutParams as FrameLayout.LayoutParams
             val x = left - base[0]; val y = top - base[1]
@@ -200,8 +259,6 @@ internal class SelectionPillController(
                 lp.width = w; lp.height = h; lp.leftMargin = x; lp.topMargin = y
                 surface.layoutParams = lp
             }
-            // Public ActionMode.hide is temporary, not destructive. Only hide after our replacement exists.
-            current.hide(2000L)
             if (changed) {
                 surface.scaleX = .88f; surface.scaleY = .88f; surface.alpha = 0f
                 AnimationSystem.scaleTo(surface, 1f, 1f, AnimationSystem.PRESS_RELEASE)
@@ -252,9 +309,9 @@ internal class SelectionPillController(
 
         private fun choose(action: Action) {
             val current = mode ?: return
-            if (stopped || !allowed(web)) { fallback(); return }
+            if (stopped || !allowed(web)) { endSession(); return }
             items[action]?.let { item ->
-                if (!runCatching { native.onActionItemClicked(current, item) }.getOrDefault(false)) fallback()
+                if (!runCatching { native.onActionItemClicked(current, item) }.getOrDefault(false)) endSession()
                 return
             }
             // Only user-initiated actions read the DOM selection. No clipboard harvesting, logs, JS bridge or persistence.
@@ -263,7 +320,7 @@ internal class SelectionPillController(
             web.evaluateJavascript("""(function(){var e=document.activeElement;if(e&&(e.isContentEditable||/^(INPUT|TEXTAREA|IFRAME)$/i.test(e.tagName)))return '';return String(window.getSelection()||'').slice(0,5000);})()""") { raw ->
                 if (stopped || generation != ticket || active !== this || !allowed(web) || web.url != page) return@evaluateJavascript
                 val text = (runCatching { JSONTokener(raw).nextValue() }.getOrNull() as? String)?.trim().orEmpty()
-                if (text.isBlank()) { message("Không lấy được văn bản đã chọn"); fallback(); return@evaluateJavascript }
+                if (text.isBlank()) { message("Không lấy được văn bản đã chọn"); endSession(); return@evaluateJavascript }
                 current.finish()
                 if (action == Action.TRANSLATE) translate(text) else if (action == Action.SEARCH) search(text)
             }
@@ -275,7 +332,14 @@ internal class SelectionPillController(
         private val pull = ElasticPull.observer(surface)
         private val slop = ViewConfiguration.get(activity).scaledTouchSlop
         private var x = 0f; private var y = 0f; private var vertical = false
+        fun retireInput() {
+            val now = android.os.SystemClock.uptimeMillis()
+            val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            try { dispatchTouchEvent(cancel) } finally { cancel.recycle() }
+            isEnabled = false
+        }
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (!isEnabled) return false
             pull(event)
             return super.dispatchTouchEvent(event)
         }
