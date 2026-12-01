@@ -8,14 +8,21 @@ import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import java.util.UUID
 
-/** Run on a disposable test install. Only the uniquely named test preferences are written. */
+/** Run on a disposable test install. */
 class SecurityInstrumentation : Instrumentation() {
+    private var downloadArguments: Bundle? = null
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        downloadArguments = arguments?.takeIf { it.containsKey("download_probe") }
         start()
     }
 
     override fun onStart() {
+        downloadArguments?.let {
+            DownloadRuntimeProbe(this).run(it)
+            return
+        }
         val name = "summit_security_eval_" + UUID.randomUUID()
         val result = Bundle()
         val status = try {
