@@ -86,6 +86,7 @@ class MenuController(
     private val accent: Int,
     private val onVisibilityChanged: () -> Unit = {},
     private val onOpenReader: () -> Unit = {},
+    private val onScreenTranslate: () -> Unit = {},
     private val dialogs: () -> GlassDialogController
 ) {
     private class Panel(
@@ -1031,6 +1032,7 @@ class MenuController(
         }
         entry("LiveSense", "Tỷ số bóng đá trực tiếp", Icons.FOOTBALL) { footballSheet.show() }
         entry("LinguaSense", "Dịch văn bản trên thiết bị", Icons.TRANSLATE) { linguaSheet.show() }
+        entry("Dịch màn hình", "Dịch vùng trang đang hiển thị", Icons.TRANSLATE) { onScreenTranslate() }
         showPanel(panel)
     }
 

@@ -57,6 +57,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var fullscreenVideoController: BrowserFullscreenController? = null
     private lateinit var webPermissions: WebPermissionController
     private lateinit var blurTarget: BlurTarget
+    private var screenTranslate: ScreenTranslateController? = null
     private val urlPillFrame: FrameLayout get() = toolbar.urlPillFrame
     private lateinit var urlPillBlur: BlurView
     private var pillBackdropSampler: PillBackdropSampler? = null
@@ -361,6 +362,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             pageBackgrounds.remove(view)
             contextMenuController?.invalidateBridgeGesture(view)
             if (this@MainActivity::web.isInitialized && view === web) {
+                screenTranslate?.stop()
                 contextMenuController?.closeVisual()
                 contextMenuController?.dismiss(false)
                 fullscreenTouchAt = 0L
@@ -692,6 +694,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) screenTranslate?.stop()
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !isLockUiActive()) {
             if (readerModeController?.isActive == true) {
@@ -1083,6 +1086,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             accent = accent,
             onVisibilityChanged = { syncOrbMenuVisibility() },
             onOpenReader = ::requestReaderMode,
+            onScreenTranslate = ::requestScreenTranslate,
             dialogs = { glassDialog }
         )
         val pageActions = PageActions(
@@ -1203,7 +1207,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             // Cử chỉ Back của hệ thống (vuốt từ cạnh trái/phải): trang trượt theo ngón tay như Safari.
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
-                if (orbController?.isLiveCardShowing == true || readerModeController?.isActive == true) return
+                if (screenTranslate?.isActive == true || orbController?.isLiveCardShowing == true || readerModeController?.isActive == true) return
                 if (pageSwipeAvailable()) {
                     val sign = if (backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
                     pageTransition.beginSwipe(web, sign)
@@ -1211,7 +1215,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
 
             override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-                if (orbController?.isLiveCardShowing != true && readerModeController?.isActive != true) pageTransition.updateSwipe(backEvent.progress)
+                if (screenTranslate?.isActive != true && orbController?.isLiveCardShowing != true && readerModeController?.isActive != true) pageTransition.updateSwipe(backEvent.progress)
             }
 
             override fun handleOnBackCancelled() {
@@ -1219,6 +1223,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
 
             override fun handleOnBackPressed() {
+                if (screenTranslate?.stop() == true) return
                 if (orbController?.closeLiveCard() == true) return
                 if (readerModeController?.handleBack() == true) return
                 if (glassDialog.isShowing) glassDialog.cancelCurrent()
@@ -1251,6 +1256,38 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             !(::glassDialog.isInitialized && glassDialog.isShowing) && !popup.isShowing &&
             !(::menu.isInitialized && menu.isOpen) && !findBarController.isShown && !urlBar.hasFocus() &&
             !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing)
+
+    private fun requestScreenTranslate() {
+        if (tabManager.isPrivateMode || tabManager.getForWebView(web)?.isPrivate != false ||
+            (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0 || isLockUiActive()) {
+            toast("Không thể dịch màn hình trong chế độ bảo vệ hoặc tab riêng tư.")
+            return
+        }
+        if (HomePage.isHome(web.url) || web.url?.let { it.startsWith("https://") || it.startsWith("http://") } != true) {
+            toast("Hãy mở một trang web để dịch màn hình.")
+            return
+        }
+        val target = web
+        val url = web.url
+        glassDialog.choose("Dịch màn hình sang tiếng Việt", ScreenTranslateController.scripts, 0) { index ->
+            if (web !== target || web.url != url || isLockUiActive()) return@choose
+            val controller = screenTranslate ?: ScreenTranslateController(
+                activity = this, root = root, webProvider = { web },
+                captureBounds = {
+                    val loc = IntArray(2); root.getLocationInWindow(loc)
+                    val bottomReserve = if (barPresent) dp(BOTTOM_BAR_HEIGHT_DP) + dp(10) + dp(Constants.WEB_TOOLBAR_GAP_DP) else 0
+                    android.graphics.Rect(loc[0] + insetLeft, loc[1] + insetTop,
+                        loc[0] + root.width - insetRight, loc[1] + root.height - insetBottom - bottomReserve)
+                },
+                allowed = {
+                    overlaysIdle() && contextMenuController?.isShowing != true && orbController?.isLiveCardShowing != true &&
+                        !pageTransition.isRunning && !tabSwipe.isRunning && imeBottom == 0 &&
+                        !tabManager.isPrivateMode && tabManager.getForWebView(web)?.isPrivate == false
+                }, dialogs = { glassDialog }, toast = ::toast
+            ).also { screenTranslate = it }
+            controller.start(target, index)
+        }
+    }
 
     private fun goBackAnimated() {
         if (web.canGoBack() && !pageTransition.back(web)) web.goBack()
@@ -1462,6 +1499,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     private fun activateTab(tab: TabManager.Tab) {
+        screenTranslate?.stop()
         contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)
         if (::pageTransition.isInitialized) pageTransition.cancelNow()
@@ -1671,7 +1709,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         tabManager.getAll().forEach { it.webView?.settings?.mediaPlaybackRequiresUserGesture = on }
     }
 
-    override fun onBrowserStartedWhileLocked() = setLockedAutoplayGuard(true)
+    override fun onBrowserStartedWhileLocked() {
+        screenTranslate?.stop()
+        setLockedAutoplayGuard(true)
+    }
 
     override fun onBrowserUnlocked() {
         setLockedAutoplayGuard(false)
@@ -1734,6 +1775,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onBrowserLockPolicyChanged(enabled: Boolean) {
+        screenTranslate?.stop()
         updateSecureRecentsAppearance(enabled)
         if (enabled && ::pipController.isInitialized) pipController.setAutoEnter(false)
         if (enabled) ReaderLiveUpdate.cancel(this)
@@ -1773,6 +1815,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        screenTranslate?.onTouch(ev)
         if (isLockUiActive()) return super.dispatchTouchEvent(ev)
         if (isFullscreenVideoShowing()) {
             when (ev.actionMasked) {
@@ -1917,6 +1960,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onPause() {
+        screenTranslate?.stop()
         if (::web.isInitialized) selectionPill.close()
         contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)
@@ -2110,6 +2154,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onDestroy() {
         if (!browserStarted) { super.onDestroy(); return }
         isActivityDestroyed = true
+        screenTranslate?.destroy()
+        screenTranslate = null
         pillBackdropSampler?.destroy()
         pillBackdropSampler = null
         GlassSystem.setPageBackground(null, window.decorView, animate = false, resetPillSample = true)
