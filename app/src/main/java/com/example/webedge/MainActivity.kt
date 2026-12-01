@@ -1293,7 +1293,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         val target = web
         val url = web.url
-        glassDialog.choose("Dịch màn hình sang tiếng Việt", ScreenTranslateController.scripts, 0) { index ->
+        glassDialog.choose("Live Translate sang tiếng Việt", ScreenTranslateController.scripts, 0) { index ->
             if (web !== target || web.url != url || isLockUiActive()) return@choose
             val controller = screenTranslate ?: ScreenTranslateController(
                 activity = this, root = root, webProvider = { web },
@@ -1304,7 +1304,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                         loc[0] + root.width - insetRight, loc[1] + root.height - insetBottom - bottomReserve)
                 },
                 allowed = {
-                    overlaysIdle() && contextMenuController?.isShowing != true && orbController?.isLiveCardShowing != true &&
+                    !isLockUiActive() && overlaysIdle() && contextMenuController?.isShowing != true && orbController?.isLiveCardShowing != true &&
                         !pageTransition.isRunning && !tabSwipe.isRunning && imeBottom == 0 &&
                         !tabManager.isPrivateMode && tabManager.getForWebView(web)?.isPrivate == false
                 }, dialogs = { glassDialog }, toast = ::toast

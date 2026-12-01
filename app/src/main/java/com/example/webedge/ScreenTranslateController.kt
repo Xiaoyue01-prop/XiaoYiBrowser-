@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -42,10 +43,12 @@ import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONTokener
 import kotlin.math.roundToInt
 
-/** Explicit, single-viewport action. No persistent content cache or page DOM modifications. */
+/** Explicit, foreground live viewport translation. No persistent cache or DOM modifications. */
 internal class ScreenTranslateController(
     private val activity: ComponentActivity,
     private val root: FrameLayout,
@@ -65,6 +68,11 @@ internal class ScreenTranslateController(
     private data class Patch(val rect: Rect, val color: Int, val layout: StaticLayout)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var generation = 0L
+    private var live: LiveViewportState<Snapshot>? = null
+    private var processingRevision = -1L
+    private val ocrMutex = Mutex()
+    private fun now() = SystemClock.uptimeMillis()
+    private class ViewportChanged : CancellationException("Viewport changed")
     private var job: Job? = null
     private var translationOverlay: TranslationView? = null
     private var controls: LinearLayout? = null
@@ -88,13 +96,15 @@ internal class ScreenTranslateController(
             !visible.intersect(captureBounds()) || visible.width() < 32 || visible.height() < 32) return null
         return Snapshot(web, web.url, visible, web.scrollX, web.scrollY, web.scale)
     }
-    private fun valid(token: Long, frame: Snapshot) = token == generation && current(frame.web) == frame
+    private fun valid(token: Long, frame: Snapshot) = token == generation && live?.valid(processingRevision) == true && current(frame.web) == frame
     private fun requireCurrent(token: Long, frame: Snapshot) {
-        if (!valid(token, frame)) throw CancellationException("Viewport changed")
+        if (token == generation) live?.let { observe(it, frame.web, frame.url) }
+        if (!valid(token, frame)) throw ViewportChanged()
     }
     fun stop(): Boolean {
         val wasActive = isActive
         generation++
+        live = null
         job?.cancel(); job = null
         listener?.let { if (observer?.isAlive == true) observer?.removeOnPreDrawListener(it) }
         listener = null; observer = null
@@ -103,135 +113,189 @@ internal class ScreenTranslateController(
         return wasActive
     }
     fun destroy() { stop(); scope.cancel() }
-    fun onTouch(event: MotionEvent) {
-        if (!isActive || event.actionMasked != MotionEvent.ACTION_DOWN) return
-        val bounds = Rect()
-        val bar = controls
-        if (bar != null && bar.getGlobalVisibleRect(bounds)) {
-            val screen = IntArray(2); bar.rootView.getLocationOnScreen(screen)
-            bounds.offset(screen[0], screen[1])
-            if (bounds.contains(event.rawX.toInt(), event.rawY.toInt())) return
-        }
-        // Do not consume the event: links, scroll, pinch, and existing gestures still work.
-        stop()
+    private fun clearOverlay() {
+        translationOverlay?.let(root::removeView); translationOverlay = null
     }
-    private fun watch(token: Long, frame: Snapshot) {
+    private fun motionChanged(state: LiveViewportState<Snapshot>) {
+        clearOverlay()
+        controls?.visibility = View.VISIBLE
+        status(if (state.paused) "Đang xem bản gốc" else "Đợi dừng cuộn…")
+    }
+    fun onTouch(event: MotionEvent) {
+        val state = live ?: return
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val bounds = Rect()
+                val bar = controls
+                if (bar != null && bar.visibility == View.VISIBLE && bar.getGlobalVisibleRect(bounds)) {
+                    val screen = IntArray(2); bar.rootView.getLocationOnScreen(screen)
+                    bounds.offset(screen[0], screen[1])
+                    if (bounds.contains(event.rawX.toInt(), event.rawY.toInt())) return
+                }
+                state.touch(true, now()); motionChanged(state)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (state.touching) {
+                state.touch(false, now()); motionChanged(state)
+            }
+        }
+        // Never consume events: WebView gestures and links continue normally.
+    }
+    private fun observe(state: LiveViewportState<Snapshot>, web: WebView, url: String?) {
+        if (webProvider() !== web || web.url != url || !canUse()) { stop(); return }
+        if (state.observe(current(web), now())) motionChanged(state)
+    }
+    private fun watch(state: LiveViewportState<Snapshot>, web: WebView, url: String?) {
         val check = ViewTreeObserver.OnPreDrawListener {
-            if (!valid(token, frame)) stop()
+            if (live === state) observe(state, web, url)
             true
         }
         observer = root.viewTreeObserver; listener = check
         observer?.addOnPreDrawListener(check)
     }
-    fun start(web: WebView, script: Int, allowDownload: Boolean = false) {
+    fun start(web: WebView, script: Int, approvedModels: Set<String> = emptySet()) {
         stop()
         val url = web.url
         val token = generation
+        val state = LiveViewportState<Snapshot>()
+        val cache = LinkedHashMap<String, String>()
+        live = state
         job = scope.launch(start = CoroutineStart.LAZY) {
-            var bitmap: Bitmap? = null
-            var keep = false
             try {
-                // GlassDialog delivers the choice before its exit animation. Wait for a clean frame.
+                // Wait for the explicit chooser/menu exit before taking a clean frame.
                 delay(550)
-                val frame = withTimeoutOrNull(1800L) {
+                val initial = withTimeoutOrNull(1800L) {
                     var candidate: Snapshot? = null
                     while (candidate == null && token == generation && webProvider() === web && web.url == url) {
                         candidate = current(web)
                         if (candidate == null) delay(32)
                     }
                     candidate
-                } ?: throw IllegalStateException("Không thể chụp trang hiện tại (có thể màn hình đang được bảo vệ).")
-                watch(token, frame)
-                val pageHint = if (script == 0) readLanguage(web) else ""
-                requireCurrent(token, frame)
-                awaitFrame(web)
-                requireCurrent(token, frame)
-                val image = capture(frame.rect) { bitmap = it }
-                requireCurrent(token, frame)
-                val first = image.getPixel(0, 0)
-                if (!(0..12).any { y -> (0..12).any { x -> image.getPixel(x * (image.width - 1) / 12, y * (image.height - 1) / 12) != first } })
-                    throw IllegalStateException("Không nhận được nội dung màn hình. Hãy thử lại.")
-                showControls(frame, "Đang nhận diện…")
-                if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(activity) != ConnectionResult.SUCCESS)
-                    throw IllegalStateException("Cần Google Play Services tương thích.")
-                val preferred = if (script != 0) script else when {
-                    pageHint.startsWith("zh", true) -> 2
-                    pageHint.startsWith("ja", true) -> 3
-                    pageHint.startsWith("ko", true) -> 4
-                    else -> 1
-                }
-                val blocks = recognize(image, preferred, token, frame)
-                requireCurrent(token, frame)
-                if (blocks.isEmpty()) throw IllegalStateException("Không tìm thấy chữ. Thử chọn bộ chữ khác.")
-                val source = when (script) {
-                    2 -> TranslateLanguage.CHINESE
-                    3 -> TranslateLanguage.JAPANESE
-                    4 -> TranslateLanguage.KOREAN
-                    else -> identify(blocks, token, frame)
-                } ?: throw IllegalStateException("Không xác định được ngôn ngữ. Thử chọn bộ chữ khác.")
-                if (source == TranslateLanguage.VIETNAMESE) throw IllegalStateException("Nội dung đã là tiếng Việt.")
-                requireCurrent(token, frame)
-                val missing = listOf(source, TranslateLanguage.VIETNAMESE).distinct().filter { it != TranslateLanguage.ENGLISH }
-                    .filter { !RemoteModelManager.getInstance().isModelDownloaded(TranslateRemoteModel.Builder(it).build()).awaitScreen() }
-                requireCurrent(token, frame)
-                if (missing.isNotEmpty() && !allowDownload) {
-                    stop()
-                    val consentGeneration = generation
-                    dialogs().show("Tải model dịch?", "LinguaSense cần model ngôn ngữ qua Wi-Fi (có thể vài chục MB mỗi model). Nội dung chỉ được dịch trên thiết bị.", "Tải qua Wi-Fi", "Hủy") { ok, _ ->
-                        if (ok && consentGeneration == generation && !activity.isDestroyed && BrowserLockPolicy.allowBrowserWindow(activity) && !secure() && webProvider() === web && web.url == url)
-                            start(web, script, allowDownload = true)
-                    }
-                    return@launch
-                }
-                val translator = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(source)
-                    .setTargetLanguage(TranslateLanguage.VIETNAMESE).build())
-                val translated = try {
-                    if (missing.isNotEmpty()) {
-                        status("Đang tải model qua Wi-Fi…")
-                        withTimeout(120_000L) { translator.downloadModelIfNeeded(DownloadConditions.Builder().requireWifi().build()).awaitScreen() }
-                    }
-                    requireCurrent(token, frame)
-                    status("Đang dịch…")
-                    val cache = mutableMapOf<String, String>()
-                    withTimeout(60_000L) {
-                        blocks.mapNotNull { block ->
-                            requireCurrent(token, frame)
-                            val text = cache[block.text] ?: translator.translate(block.text).awaitScreen().also { cache[block.text] = it }
-                            if (text.isBlank() || text.trim() == block.text.trim()) null else block.copy(text = text)
+                } ?: throw IllegalStateException("Không thể chụp trang hiện tại.")
+                state.observe(initial, now())
+                showControls(initial, "Đợi dừng cuộn…")
+                watch(state, web, url)
+                while (currentCoroutineContext().isActive && token == generation) {
+                    observe(state, web, url)
+                    if (token != generation) break
+                    val frame = state.frame
+                    if (frame != null && state.ready(now())) {
+                        processingRevision = state.attempt()
+                        positionControls(frame)
+                        try {
+                            translateFrame(web, url, script, approvedModels, token, frame, cache)
+                        } catch (_: ViewportChanged) {
+                            // Discard obsolete coordinates; the next settled frame will run.
+                        } catch (_: TimeoutCancellationException) {
+                            if (valid(token, frame)) status("Quá thời gian · Cuộn để thử lại")
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: IllegalStateException) {
+                            if (valid(token, frame)) status(e.message ?: "Không thể dịch màn hình")
+                        } catch (_: Exception) {
+                            if (valid(token, frame)) status("Lỗi ML Kit · Cuộn để thử lại")
+                        } finally {
+                            if (token == generation) controls?.visibility = View.VISIBLE
                         }
                     }
-                } finally { runCatching { translator.close() } }
-                requireCurrent(token, frame)
-                val patches = withContext(Dispatchers.Default) {
-                    translated.mapNotNull { block ->
-                        ensureActive()
-                        patch(image, block)
-                    }
+                    delay(100)
                 }
-                requireCurrent(token, frame)
-                if (patches.isEmpty()) throw IllegalStateException("Không có bản dịch vừa vùng chữ. Hãy thử phóng to trang.")
-                showOverlay(frame, image.width, image.height, patches)
-                status("Google Translate · ${patches.size} vùng")
-                keep = true
-            } catch (_: TimeoutCancellationException) {
-                if (token == generation) toast("Dịch màn hình quá thời gian. Kiểm tra model và thử lại.")
             } catch (_: CancellationException) {
-                // Navigation, touch or lifecycle cancellation must never publish stale text.
+                // Explicit exit, navigation, or lifecycle cancellation.
             } catch (e: IllegalStateException) {
-                if (token == generation) toast(e.message ?: "Không thể dịch màn hình.")
-            } catch (_: Exception) {
-                if (token == generation) toast("Không thể dịch màn hình. Kiểm tra model ML Kit rồi thử lại.")
+                if (token == generation) toast(e.message ?: "Không thể dịch màn hình")
             } catch (_: LinkageError) {
                 if (token == generation) toast("Thư viện ML Kit không tương thích.")
+            } catch (_: Exception) {
+                if (token == generation) toast("Không thể dịch màn hình.")
             } finally {
-                bitmap?.recycle()
-                if (token == generation) {
-                    job = null
-                    if (!keep) stop()
-                }
+                cache.clear()
+                if (token == generation) stop()
             }
         }
         job?.start()
+    }
+    private suspend fun translateFrame(web: WebView, url: String?, script: Int, approvedModels: Set<String>,
+        token: Long, frame: Snapshot, cache: LinkedHashMap<String, String>) {
+        var bitmap: Bitmap? = null
+        try {
+            val pageHint = if (script == 0) readLanguage(web) else ""
+            requireCurrent(token, frame)
+            controls?.visibility = View.INVISIBLE
+            awaitFrame(web)
+            requireCurrent(token, frame)
+            val image = capture(frame.rect) { bitmap = it }
+            requireCurrent(token, frame)
+            val first = image.getPixel(0, 0)
+            if (!(0..12).any { y -> (0..12).any { x -> image.getPixel(x * (image.width - 1) / 12, y * (image.height - 1) / 12) != first } })
+                throw IllegalStateException("Không nhận được nội dung màn hình. Hãy thử lại.")
+            controls?.visibility = View.VISIBLE
+            status("Đang nhận diện…")
+            if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(activity) != ConnectionResult.SUCCESS)
+                throw IllegalStateException("Cần Google Play Services tương thích.")
+            val preferred = if (script != 0) script else when {
+                pageHint.startsWith("zh", true) -> 2
+                pageHint.startsWith("ja", true) -> 3
+                pageHint.startsWith("ko", true) -> 4
+                else -> 1
+            }
+            val blocks = ocrMutex.withLock {
+                requireCurrent(token, frame)
+                recognize(image, preferred, token, frame)
+            }
+            requireCurrent(token, frame)
+            if (blocks.isEmpty()) { status("Không tìm thấy chữ · Cuộn để dịch tiếp"); return }
+            val source = when (script) {
+                2 -> TranslateLanguage.CHINESE
+                3 -> TranslateLanguage.JAPANESE
+                4 -> TranslateLanguage.KOREAN
+                else -> identify(blocks, token, frame)
+            } ?: throw IllegalStateException("Không xác định được ngôn ngữ. Thử chọn bộ chữ khác.")
+            if (source == TranslateLanguage.VIETNAMESE) { status("Đã là tiếng Việt"); return }
+            requireCurrent(token, frame)
+            val missing = listOf(source, TranslateLanguage.VIETNAMESE).distinct().filter { it != TranslateLanguage.ENGLISH }
+                .filter { !RemoteModelManager.getInstance().isModelDownloaded(TranslateRemoteModel.Builder(it).build()).awaitScreen() }
+            requireCurrent(token, frame)
+            if (missing.any { it !in approvedModels }) {
+                stop()
+                val consentGeneration = generation
+                dialogs().show("Tải model dịch?", "LinguaSense cần tải model ${missing.joinToString(", ")} qua Wi-Fi (có thể vài chục MB mỗi model). Nội dung chỉ được dịch trên thiết bị.", "Tải qua Wi-Fi", "Hủy") { ok, _ ->
+                    if (ok && consentGeneration == generation && !activity.isDestroyed && BrowserLockPolicy.allowBrowserWindow(activity) && !secure() && webProvider() === web && web.url == url)
+                        start(web, script, approvedModels = approvedModels + missing)
+                }
+                return
+            }
+            val translator = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(source)
+                .setTargetLanguage(TranslateLanguage.VIETNAMESE).build())
+            val translated = try {
+                if (missing.isNotEmpty()) {
+                    status("Đang tải model qua Wi-Fi…")
+                    withTimeout(120_000L) { translator.downloadModelIfNeeded(DownloadConditions.Builder().requireWifi().build()).awaitScreen() }
+                }
+                requireCurrent(token, frame)
+                status("Đang dịch…")
+                withTimeout(60_000L) {
+                    blocks.mapNotNull { block ->
+                        requireCurrent(token, frame)
+                        val key = source + "\u0000" + block.text
+                        val text = cache[key] ?: translator.translate(block.text).awaitScreen().also {
+                            if (cache.size >= 512) cache.remove(cache.keys.first())
+                            cache[key] = it
+                        }
+                        if (text.isBlank() || text.trim() == block.text.trim()) null else block.copy(text = text)
+                    }
+                }
+            } finally { runCatching { translator.close() } }
+            requireCurrent(token, frame)
+            val patches = withContext(Dispatchers.Default) {
+                translated.mapNotNull { block ->
+                    ensureActive()
+                    patch(image, block)
+                }
+            }
+            requireCurrent(token, frame)
+            if (patches.isEmpty()) throw IllegalStateException("Không có bản dịch vừa vùng chữ. Hãy thử phóng to trang.")
+            showOverlay(frame, image.width, image.height, patches)
+            status("Live Translate · ${patches.size} vùng")
+        } finally { bitmap?.recycle() }
     }
     private suspend fun readLanguage(web: WebView): String = withTimeoutOrNull(800L) {
         suspendCancellableCoroutine<String> { cont ->
@@ -355,9 +419,11 @@ internal class ScreenTranslateController(
         val index = controls?.let { root.indexOfChild(it) } ?: root.childCount
         root.addView(view, index.coerceAtLeast(0), lp)
         controls?.bringToFront()
-        controls?.getChildAt(1)?.apply { isEnabled = true; alpha = 1f }
     }
-    private fun status(value: String) { (controls?.getChildAt(0) as? TextView)?.text = value }
+    private fun status(value: String) {
+        val label = controls?.getChildAt(0) as? TextView ?: return
+        if (label.text.toString() != value) label.text = value
+    }
     private fun showControls(frame: Snapshot, value: String) {
         val bg = if (GlassSystem.isDarkPage()) Color.rgb(34, 34, 38) else Color.rgb(248, 248, 250)
         val fg = if (GlassSystem.isDarkPage()) Color.WHITE else Color.BLACK
@@ -373,13 +439,12 @@ internal class ScreenTranslateController(
         }
         row.addView(text(value).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, dp(44), 1f))
         val toggle = text("Gốc").apply {
-            isEnabled = false; alpha = .45f
             contentDescription = "Hiện văn bản gốc hoặc bản dịch"
             setOnClickListener {
-                val view = this@ScreenTranslateController.translationOverlay ?: return@setOnClickListener
-                val show = view.visibility != View.VISIBLE
-                view.visibility = if (show) View.VISIBLE else View.INVISIBLE
-                text = if (show) "Gốc" else "Dịch"
+                val state = this@ScreenTranslateController.live ?: return@setOnClickListener
+                state.pause(!state.paused, now())
+                motionChanged(state)
+                text = if (state.paused) "Dịch" else "Gốc"
             }
         }
         row.addView(toggle, LinearLayout.LayoutParams(dp(56), dp(44)))
@@ -389,6 +454,16 @@ internal class ScreenTranslateController(
             topMargin = frame.rect.top - loc[1] + dp(8)
         })
         controls = row
+    }
+    private fun positionControls(frame: Snapshot) {
+        val row = controls ?: return
+        val loc = IntArray(2); root.getLocationInWindow(loc)
+        val lp = row.layoutParams as FrameLayout.LayoutParams
+        val w = minOf(dp(330), frame.rect.width() - dp(16)).coerceAtLeast(1)
+        val top = frame.rect.top - loc[1] + dp(8)
+        if (lp.width != w || lp.topMargin != top) {
+            lp.width = w; lp.topMargin = top; row.layoutParams = lp
+        }
     }
     private class TranslationView(activity: ComponentActivity, private val sourceW: Int, private val sourceH: Int, private val patches: List<Patch>) : View(activity) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)

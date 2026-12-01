@@ -986,11 +986,11 @@ class MenuController(
         })
     }
 
-    /** Reuse the Nebula orbit artwork, without the SystemUI notification tint or a backing disc. */
+    /** Dedicated thin menu artwork; notification vectors remain unchanged. */
     private fun makeSenseNebula(animated: Boolean): ImageView = ImageView(activity).apply {
         scaleType = ImageView.ScaleType.FIT_CENTER
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        setImageResource(if (animated) R.drawable.ic_stat_intelligent_idle else R.drawable.ic_stat_intelligent_orbits)
+        setImageResource(if (animated) R.drawable.ic_visual_sense_nebula_idle else R.drawable.ic_visual_sense_nebula_orbits)
         imageTintList = android.content.res.ColorStateList.valueOf(
             if (isNight()) Color.rgb(190, 166, 250) else Color.rgb(130, 96, 197)
         )
@@ -1036,7 +1036,7 @@ class MenuController(
         entry("LinguaSense", "Dịch văn bản trên thiết bị", Icons.TRANSLATE) { linguaSheet.show() }
         entry(if (isPageTranslated()) "Xem bản gốc" else "Dịch trang web",
             if (isPageTranslated()) "Tắt dịch và khôi phục văn bản" else "Dịch trang sang tiếng Việt · Offline", Icons.TRANSLATE) { onPageTranslate() }
-        entry("Dịch màn hình", "Dịch vùng trang đang hiển thị", Icons.TRANSLATE) { onScreenTranslate() }
+        entry("Dịch màn hình", "Live Translate · Dịch khi dừng cuộn", Icons.TRANSLATE) { onScreenTranslate() }
         showPanel(panel)
     }
 

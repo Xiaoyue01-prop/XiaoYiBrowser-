@@ -1,0 +1,22 @@
+<?xml version='1.0' encoding='utf-8'?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="48" android:viewportHeight="48">
+    <group android:rotation="38" android:pivotX="24" android:pivotY="24">
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="0.85" android:fillColor="#00000000" android:pathData="M4,24 A20,8 0,1 0,44 24 A20,8 0,1 0,4 24" />
+        <group android:name="nebula_particle_one" android:translateX="44" android:translateY="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M-1.35,0 A1.35,1.35 0,1 0,1.35 0 A1.35,1.35 0,1 0,-1.35 0 Z" />
+        </group>
+        <group android:name="nebula_particle_three" android:translateX="24" android:translateY="16">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M-0.9,0 A0.9,0.9 0,1 0,0.9 0 A0.9,0.9 0,1 0,-0.9 0 Z" />
+        </group>
+    </group>
+    <group android:rotation="-38" android:pivotX="24" android:pivotY="24">
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="0.85" android:fillColor="#00000000" android:pathData="M4,24 A20,8 0,1 0,44 24 A20,8 0,1 0,4 24" />
+        <group android:name="nebula_particle_two" android:translateX="4" android:translateY="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M-1.1,0 A1.1,1.1 0,1 0,1.1 0 A1.1,1.1 0,1 0,-1.1 0 Z" />
+        </group>
+    </group>
+    <group android:name="nebula_core" android:pivotX="24" android:pivotY="24">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M24,16 Q25.4,22.6 32,24 Q25.4,25.4 24,32 Q22.6,25.4 16,24 Q22.6,22.6 24,16Z" />
+    </group>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M8,5.5 L8.6,7.4 L10.5,8 L8.6,8.6 L8,10.5 L7.4,8.6 L5.5,8 L7.4,7.4Z" />
+</vector>
