@@ -97,7 +97,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val ambientLp = ambientBottom.layoutParams as FrameLayout.LayoutParams
         if (ambientLp.height != reserve) { ambientLp.height = reserve; ambientBottom.layoutParams = ambientLp }
         ambientBottom.visibility = if (visible) View.VISIBLE else View.GONE
-        if (wasVisible != visible) topFadeController.update()
+        if (wasVisible != visible) {
+            topFadeController.update()
+            // Báo WebView đọc lại inset (giá trị 0 khi adaptive, nguyên bản khi thoát).
+            if (::blurTarget.isInitialized) ViewCompat.requestApplyInsets(blurTarget)
+        }
         if (visible) {
             val dark = pageBackgrounds[web]?.color?.let { GlassSystem.isDarkPage(it) } ?: store.webDarkMode
             ambientBottom.setTone(dark)
@@ -847,6 +851,17 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         ambientBottom = AmbientBottomView(this).apply { visibility = View.GONE; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         blurTarget.addView(ambientBottom, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
         blurTarget.addView(web, FrameLayout.LayoutParams(-1, -1))
+        // Trang adaptive nằm gọn giữa status bar và viên thuốc nên không chồng lên thanh hệ thống:
+        // báo cho WebView inset trên/dưới bằng 0, nếu không trang tự thêm đệm safe-area (dock dày hơn).
+        ViewCompat.setOnApplyWindowInsetsListener(blurTarget) { _, insets ->
+            if (adaptiveBottomReserve() > 0) {
+                val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                val cur = insets.getInsets(types)
+                WindowInsetsCompat.Builder(insets)
+                    .setInsets(types, androidx.core.graphics.Insets.of(cur.left, 0, cur.right, 0))
+                    .build()
+            } else insets
+        }
         root.addView(blurTarget, FrameLayout.LayoutParams(-1, -1))
         // Lớp chuyển trang nằm trong blurTarget, ngay trên/dưới WebView, để kính mờ lấy đúng nền khi trang đang trượt.
         pageTransition = PageTransitionController(blurTarget) { pageBg }
