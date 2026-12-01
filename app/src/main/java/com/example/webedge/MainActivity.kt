@@ -71,7 +71,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun adaptiveBottomReserve(): Int = if (::web.isInitialized && ::ambientBottom.isInitialized &&
         toolbar.isCreated && adaptiveViewport.isAdaptive(web) && barPresent && !isFullscreenVideoShowing() &&
-        imeBottom == 0 && readerModeController?.isActive != true && !isInPictureInPictureMode) {
+        addressIme.pageBottom == 0 && readerModeController?.isActive != true && !isInPictureInPictureMode) {
         // Keep a stable boundary above the expanded toolbar, including clearance for its controls.
         insetBottom + dp(BOTTOM_BAR_HEIGHT_DP) + dp(10) + dp(Constants.WEB_TOOLBAR_GAP_DP)
     } else 0
@@ -82,7 +82,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val reserve = adaptiveBottomReserve()
         val visible = reserve > 0
         val top = if (visible || !store.edgeMode) insetTop else 0
-        val bottom = maxOf(imeBottom, reserve)
+        val bottom = maxOf(addressIme.pageBottom, reserve)
         // Size the layout viewport itself so fixed elements, viewport units and scroll snap share its bounds.
         if (lp.topMargin != top || lp.bottomMargin != bottom) {
             lp.topMargin = top
@@ -153,7 +153,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var insetBottom = 0
     private var insetLeft = 0
     private var insetRight = 0
-    private var imeBottom = 0
+    private val addressIme = AddressImeMotion()
+    // Keep the system's delivered inset for existing consumers; the toolbar uses the animated one.
+    private val imeBottom: Int get() = addressIme.targetBottom
 
     private val barHidden: Boolean get() = toolbar.barHidden
     private val barPresent: Boolean get() = toolbar.barPresent
@@ -573,7 +575,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             override val density: Float get() = d
             override val insetTop: Int get() = this@MainActivity.insetTop
             override val insetBottom: Int get() = this@MainActivity.insetBottom
-            override val imeBottom: Int get() = this@MainActivity.imeBottom
+            override val imeBottom: Int get() = addressIme.pageBottom
             override val barHidden: Boolean get() = this@MainActivity.barHidden
             override val barPresent: Boolean get() = this@MainActivity.barPresent
             override val isEdgeMode: Boolean get() = store.edgeMode
@@ -598,6 +600,14 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override val density: Float get() = d
         override val foreground: Int get() = fg
         override val imeBottom: Int get() = this@MainActivity.imeBottom
+        override val isAddressImeSession: Boolean get() = addressIme.addressSession
+        override fun onAddressFocusChanged(focused: Boolean) {
+            val previous = addressIme.addressSession
+            addressIme.focusChanged(focused)
+            if (previous != addressIme.addressSession && ::blurTarget.isInitialized) {
+                ViewCompat.requestApplyInsets(blurTarget)
+            }
+        }
         override val currentUrl: String get() = this@MainActivity.currentUrl
         override val blurTarget: BlurTarget get() = this@MainActivity.blurTarget
         override val rootView: View get() = root
@@ -848,7 +858,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         web = tabWebViewLifecycle.obtain(initialTab)
 
         root = FrameLayout(this)
-        // Khi bàn phím mở, WebView thu nhỏ (bottomMargin = imeBottom) và để lộ nền gốc này; nền tối để khỏi nháy sáng.
+        // Nền dự phòng khi nhập trong website; tìm kiếm từ thanh địa chỉ giữ nguyên viewport.
         root.setBackgroundColor(if (store.webDarkMode) 0xFF141416.toInt() else pageBg)
         root.isFocusable = true
         root.isFocusableInTouchMode = true
@@ -861,13 +871,22 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         // Trang adaptive nằm gọn giữa status bar và viên thuốc nên không chồng lên thanh hệ thống:
         // báo cho WebView inset trên/dưới bằng 0, nếu không trang tự thêm đệm safe-area (dock dày hơn).
         ViewCompat.setOnApplyWindowInsetsListener(blurTarget) { _, insets ->
-            if (adaptiveBottomReserve() > 0) {
-                val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-                val cur = insets.getInsets(types)
-                WindowInsetsCompat.Builder(insets)
-                    .setInsets(types, androidx.core.graphics.Insets.of(cur.left, 0, cur.right, 0))
-                    .build()
-            } else insets
+            val adaptive = adaptiveBottomReserve() > 0
+            if (!adaptive && !addressIme.addressSession) insets else {
+                val builder = WindowInsetsCompat.Builder(insets)
+                if (adaptive) {
+                    val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                    val cur = insets.getInsets(types)
+                    builder.setInsets(types, androidx.core.graphics.Insets.of(cur.left, 0, cur.right, 0))
+                }
+                // Address search is browser chrome, not a webpage editor. Do not pass its IME
+                // inset to Chromium (which can also shrink its own visual viewport).
+                if (addressIme.addressSession) {
+                    builder.setInsets(WindowInsetsCompat.Type.ime(), androidx.core.graphics.Insets.NONE)
+                    builder.setVisible(WindowInsetsCompat.Type.ime(), false)
+                }
+                builder.build()
+            }
         }
         root.addView(blurTarget, FrameLayout.LayoutParams(-1, -1))
         // Lớp chuyển trang nằm trong blurTarget, ngay trên/dưới WebView, để kính mờ lấy đúng nền khi trang đang trượt.
@@ -1124,31 +1143,49 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             insetBottom = bars.bottom
             insetLeft = bars.left
             insetRight = bars.right
-                        imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            addressIme.dispatch(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
             applyInsets()
             insets
+        }
+        ViewCompat.setWindowInsetsAnimationCallback(root, object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
+            private val imeAnimations = mutableSetOf<WindowInsetsAnimationCompat>()
+            override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                if ((animation.typeMask and WindowInsetsCompat.Type.ime()) == 0) return
+                imeAnimations.add(animation)
+                // onPrepare runs before onApplyWindowInsets delivers the animation's end state.
+                addressIme.prepare()
             }
-            ViewCompat.setWindowInsetsAnimationCallback(root, object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
-                private var imeAnimating = false
-                override fun onStart(animation: WindowInsetsAnimationCompat, bounds: WindowInsetsAnimationCompat.BoundsCompat): WindowInsetsAnimationCompat.BoundsCompat {
-                    imeAnimating = (animation.typeMask and WindowInsetsCompat.Type.ime()) != 0
-                    return bounds
+            override fun onProgress(insets: WindowInsetsCompat, runningAnimations: MutableList<WindowInsetsAnimationCompat>): WindowInsetsCompat {
+                if (imeAnimations.isEmpty() || runningAnimations.none {
+                    (it.typeMask and WindowInsetsCompat.Type.ime()) != 0
+                }) return insets
+                val current = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                if (current != addressIme.currentBottom) {
+                    addressIme.progress(current)
+                    applyImeOnly(current)
                 }
-                override fun onProgress(insets: WindowInsetsCompat, runningAnimations: MutableList<WindowInsetsAnimationCompat>): WindowInsetsCompat {
-                    if (!imeAnimating) return insets
-                    val current = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-                    if (current != imeBottom) applyImeOnly(current)
-                    return insets
-                }
-                override fun onEnd(animation: WindowInsetsAnimationCompat) {
-                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) == 0) return
-                    imeAnimating = false
-                    val fresh = ViewCompat.getRootWindowInsets(root)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom
-                    if (fresh != null && fresh != imeBottom) imeBottom = fresh
-                    applyInsets()
-                }
-            })
-            onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                return insets
+            }
+            override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                if (!imeAnimations.remove(animation) || imeAnimations.isNotEmpty()) return
+                val previous = addressIme.addressSession
+                val fresh = ViewCompat.getRootWindowInsets(root)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom
+                addressIme.end(fresh ?: addressIme.targetBottom)
+                applyInsets()
+                if (previous != addressIme.addressSession) ViewCompat.requestApplyInsets(blurTarget)
+            }
+        })
+        // If focus transfers straight from the address field to a page/find editor, restore
+        // normal resize even if the IME stays open and there is no new animation callback.
+        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, next ->
+            if (addressIme.addressSession && !urlBar.hasFocus() &&
+                (next === web || (findBarController.hasInput && next === findBarController.input))) {
+                addressIme.transferToOtherEditor()
+                applyInsets()
+                ViewCompat.requestApplyInsets(blurTarget)
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             // Cử chỉ Back của hệ thống (vuốt từ cạnh trái/phải): trang trượt theo ngón tay như Safari.
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
                 if (orbController?.isLiveCardShowing == true || readerModeController?.isActive == true) return
@@ -1240,7 +1277,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     // ---------------- Insets / thanh trạng thái ----------------
 
     private fun applyInsets() {
-        val bottom = maxOf(insetBottom, imeBottom) + dp(10)
+        val bottom = maxOf(insetBottom, addressIme.currentBottom) + dp(10)
 
         val barLp = bar.layoutParams as FrameLayout.LayoutParams
         barLp.leftMargin = insetLeft + dp(14)
@@ -1262,8 +1299,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         sugBlurLp.bottomMargin = sugLp.bottomMargin
         suggestBlurView.layoutParams = sugBlurLp
 
-        (bottomFade.layoutParams as FrameLayout.LayoutParams).height =
-            maxOf(insetBottom, imeBottom) + dp(BOTTOM_BAR_HEIGHT_DP + 40)
+        positionBottomFade(addressIme.currentBottom)
 
         updateBarVisibility()
         topFadeController.update()
@@ -1274,24 +1310,37 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
 
-    // OrbMenu có trạng thái riêng, không suy diễn từ alpha của nút quay lại:
-    // nút quay lại có thể mờ vì không còn lịch sử nhưng OrbMenu vẫn cần dùng được.
-        /** Đẩy thanh dưới / thanh tìm / gợi ý trượt theo từng khung hình của animation bàn phím. */
+    /** Keep the same gradient footprint and move it with the address toolbar, rather than
+     * stretching it over the keyboard's final height before the keyboard actually arrives. */
+    private fun positionBottomFade(currentIme: Int) {
+        val lp = bottomFade.layoutParams as FrameLayout.LayoutParams
+        val height = (if (addressIme.addressSession) insetBottom else maxOf(insetBottom, imeBottom)) +
+            dp(BOTTOM_BAR_HEIGHT_DP + 40)
+        val margin = if (addressIme.addressSession) maxOf(0, currentIme - insetBottom) else 0
+        if (lp.height != height || lp.bottomMargin != margin) {
+            lp.height = height
+            lp.bottomMargin = margin
+            bottomFade.layoutParams = lp
+        }
+    }
+
+    /** Move the chrome with the actual IME frame; don't resize the WebView or inject JS here. */
     private fun applyImeOnly(currentIme: Int) {
         val bottom = maxOf(insetBottom, currentIme) + dp(10)
-        (bar.layoutParams as FrameLayout.LayoutParams).bottomMargin = bottom
-        bar.requestLayout()
-        if (findBarController.hasContainer) {
-            (findBarController.container.layoutParams as FrameLayout.LayoutParams).bottomMargin = bottom
-            findBarController.container.requestLayout()
+        fun move(view: View, margin: Int) {
+            val lp = view.layoutParams as FrameLayout.LayoutParams
+            if (lp.bottomMargin == margin) return
+            lp.bottomMargin = margin
+            view.requestLayout()
         }
+        move(bar, bottom)
+        if (findBarController.hasContainer) move(findBarController.container, bottom)
         if (::suggestBox.isInitialized) {
             val sug = bottom + dp(BOTTOM_BAR_HEIGHT_DP) + dp(8)
-            (suggestBox.layoutParams as FrameLayout.LayoutParams).bottomMargin = sug
-            suggestBox.requestLayout()
-            (suggestBlurView.layoutParams as FrameLayout.LayoutParams).bottomMargin = sug
-            suggestBlurView.requestLayout()
+            move(suggestBox, sug)
+            move(suggestBlurView, sug)
         }
+        if (addressIme.addressSession) positionBottomFade(currentIme)
     }
 
     private fun syncOrbMenuVisibility() {
@@ -1302,7 +1351,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         if (!findBarController.hasContainer || !toolbar.isCreated) return
         val findOn = findBarController.isShown
-        val pageTyping = imeBottom > 0 && !urlBar.hasFocus() && !findOn
+        val pageTyping = imeBottom > 0 && !addressIme.addressSession && !urlBar.hasFocus() && !findOn
         val inFullscreen = isFullscreenVideoShowing()
         // Auto-hide là trạng thái compact, không phải toolbar bị gỡ khỏi giao diện.
         val toolbarAvailable = barPresent && !inFullscreen

@@ -35,6 +35,8 @@ internal interface ToolbarHost {
     val density: Float
     val foreground: Int
     val imeBottom: Int
+    val isAddressImeSession: Boolean
+    fun onAddressFocusChanged(focused: Boolean)
     val currentUrl: String
     val blurTarget: BlurTarget
     val rootView: View
@@ -164,6 +166,7 @@ internal class ToolbarController(
         urlBar.imeOptions = EditorInfo.IME_ACTION_GO
         urlBar.setBackgroundColor(Color.TRANSPARENT)
         urlBar.setOnFocusChangeListener { _, hasFocus ->
+            host.onAddressFocusChanged(hasFocus)
             if (hasFocus) {
                 setBarHidden(false)
                 setSearchMode(true)
@@ -554,7 +557,7 @@ internal class ToolbarController(
     // Ẩn thanh địa chỉ khi đang gõ trong ô nhập của trang (tránh che nội dung), hoặc khi đang tìm trong trang.
     fun updateBarVisibility() {
         val findOn = host.isFindBarShown
-        val pageTyping = host.imeBottom > 0 && !urlBar.hasFocus() && !findOn
+        val pageTyping = host.imeBottom > 0 && !host.isAddressImeSession && !urlBar.hasFocus() && !findOn
         val showBar = !(findOn || pageTyping)
         val showFade = !pageTyping
         // Chỉ chạy animation khi trạng thái thật sự đổi (hàm này được gọi lại mỗi lần insets thay đổi).
