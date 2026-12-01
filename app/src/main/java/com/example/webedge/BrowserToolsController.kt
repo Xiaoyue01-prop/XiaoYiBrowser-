@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.text.format.DateFormat
@@ -84,6 +86,7 @@ class BrowserToolsController(
 
     private val downloadRows = mutableMapOf<Long, DownloadRowViews>()
     private var downloadEmptyView: View? = null
+    private val pendingSince = mutableMapOf<Long, Long>()
 
         fun dismiss() {
         handler.removeCallbacksAndMessages(null)
@@ -124,6 +127,8 @@ class BrowserToolsController(
             override fun run() {
                 if (!sheet.isShowing) return
                 val items = queryDownloads()
+                val pendingIds = items.filter { it.status == DownloadManager.STATUS_PENDING }.map { it.id }.toSet()
+                pendingSince.keys.retainAll(pendingIds)
                 val active = items.count { isActive(it.status) }
                 summary.text = "Đang tải $active tệp"
                 summaryDetail.text = if (items.isEmpty()) {
@@ -284,15 +289,45 @@ class BrowserToolsController(
         status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PAUSED
 
     private fun downloadStatus(item: DownloadItem): String = when (item.status) {
-        DownloadManager.STATUS_PENDING -> "Đang chờ"
+        DownloadManager.STATUS_PENDING -> {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val firstSeen = pendingSince.getOrPut(item.id) { now }
+            val elapsed = now - firstSeen
+            if (elapsed < 30_000L) "Đang chờ hệ thống bắt đầu tải"
+            else "Chưa bắt đầu sau ${elapsed / 1000}s · ${pendingNetworkHint()}"
+        }
         DownloadManager.STATUS_RUNNING -> {
             val percent = if (item.total > 0L) ((item.downloaded * 100L) / item.total).toInt().coerceIn(0, 100) else null
             if (percent == null) "Đang tải xuống" else "Đang tải xuống · $percent%"
         }
         DownloadManager.STATUS_PAUSED -> "Tạm dừng · ${pauseReason(item.reason)}"
         DownloadManager.STATUS_SUCCESSFUL -> "Đã tải xong · ${formatDate(item.modifiedAt)}"
-        DownloadManager.STATUS_FAILED -> "Tải thất bại · mã ${item.reason}"
+        DownloadManager.STATUS_FAILED -> "Tải thất bại · ${failureReason(item.reason)} (mã ${item.reason})"
         else -> "Không xác định"
+    }
+
+    // This describes the app's network only, not DownloadManager's scheduler state.
+    private fun pendingNetworkHint(): String = runCatching {
+        val cm = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        when {
+            caps == null -> "Summit chưa có mạng hoạt động"
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> "mạng chưa được Android xác thực"
+            else -> "mạng Summit đã xác thực; kiểm tra trình quản lý tải xuống của hệ thống"
+        }
+    }.getOrDefault("kiểm tra trình quản lý tải xuống của hệ thống")
+
+    private fun failureReason(reason: Int): String = when (reason) {
+        DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "tệp đã tồn tại"
+        DownloadManager.ERROR_FILE_ERROR -> "lỗi ghi tệp"
+        DownloadManager.ERROR_INSUFFICIENT_SPACE -> "thiếu dung lượng"
+        DownloadManager.ERROR_DEVICE_NOT_FOUND -> "không tìm thấy bộ nhớ"
+        DownloadManager.ERROR_CANNOT_RESUME -> "không thể tiếp tục tải"
+        DownloadManager.ERROR_HTTP_DATA_ERROR -> "lỗi dữ liệu HTTP"
+        DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "chuyển hướng quá nhiều"
+        DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "phản hồi HTTP không hỗ trợ"
+        in 400..599 -> "máy chủ trả HTTP $reason"
+        else -> "lỗi hệ thống"
     }
 
     private fun pauseReason(reason: Int): String = when (reason) {

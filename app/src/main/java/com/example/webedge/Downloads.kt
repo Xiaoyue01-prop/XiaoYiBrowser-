@@ -6,13 +6,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Environment
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.launch
 
 
 /**
@@ -126,7 +126,11 @@ class DownloadController(
                 .replace('\\', '_')
                 .ifBlank { "download" }
             val download = DownloadManager.Request(uri)
-            if (request.mimeType.isNotBlank()) download.setMimeType(request.mimeType)
+            download.setTitle(safeFileName)
+            // A wildcard is not a concrete content type; let the server supply it.
+            if (request.mimeType.isNotBlank() && !request.mimeType.contains('*')) {
+                download.setMimeType(request.mimeType)
+            }
             if (request.cookie.isNotBlank()) download.addRequestHeader("Cookie", request.cookie)
             if (request.userAgent.isNotBlank()) download.addRequestHeader("User-Agent", request.userAgent)
             if (request.referer.isNotBlank()) download.addRequestHeader("Referer", request.referer)
@@ -135,10 +139,15 @@ class DownloadController(
             )
             download.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName)
             val downloadId = (activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(download)
-            startLiveUpdate(downloadId, safeFileName)
-            toast("Đang tải xuống...")
-        } catch (_: Exception) {
-            toast("Không tải được file này")
+            Log.i("SummitDownload", "Enqueued id=$downloadId")
+            // Notification errors must not be reported as failed downloads after enqueue.
+            runCatching { startLiveUpdate(downloadId, safeFileName) }.onFailure {
+                Log.w("SummitDownload", "Progress notification: ${it.javaClass.simpleName}")
+            }
+            toast("Đã đưa tệp vào hàng đợi tải xuống")
+        } catch (error: Exception) {
+            Log.w("SummitDownload", "Enqueue failed: ${error.javaClass.simpleName}")
+            toast("Không thể bắt đầu tải (${error.javaClass.simpleName})")
         }
     }
 

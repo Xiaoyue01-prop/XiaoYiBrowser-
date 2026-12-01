@@ -35,7 +35,7 @@ internal class PageActions(
             val view = web()
             val currentTab = tabManager().getForWebView(view)
             val request = downloads.buildRequest(
-                imageUrl, view.settings.userAgentString, "image", "image/*",
+                imageUrl, view.settings.userAgentString, null, null,
                 privateProfileManager().cookieHeader(view, currentTab?.isPrivate == true, imageUrl),
                 useCookieHeader = true,
                 pageUrl = view.url
