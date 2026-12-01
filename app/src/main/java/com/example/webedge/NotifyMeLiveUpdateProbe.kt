@@ -10,6 +10,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.UUID
 import android.util.Log
 import android.widget.Toast
@@ -19,10 +26,13 @@ internal object NotifyMeLiveUpdateProbe {
     private const val ID = 0x4E4D
     const val ACTION_OPEN = "com.example.webedge.action.NOTIFY_ME_PROBE_OPEN"
     const val ACTION_LATER = "com.example.webedge.action.NOTIFY_ME_PROBE_LATER"
+    const val ACTION_PREPARE = "com.example.webedge.action.NOTIFY_ME_PROBE_PREPARE"
     private const val EXTRA_SESSION = "com.example.webedge.extra.NOTIFY_DEMO_SESSION"
     private const val INITIAL_TEXT = "Chương 129 đã phát hành · DEMO"
     private const val REQUEST_OPEN = 0x4E4E
     private const val REQUEST_LATER = 0x4E4F
+    private const val REQUEST_PREPARE = 0x4E50
+    private var preparing: String? = null
 
     private fun manager(context: Context): NotificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -37,13 +47,9 @@ internal object NotifyMeLiveUpdateProbe {
             return "Kênh thông báo Notify Me đang bị tắt"
         }
         val session = UUID.randomUUID().toString()
-        val identity = Uri.parse("summit-notify-demo://sample/$session")
-        val open = PendingIntent.getActivity(app, REQUEST_OPEN, Intent(app, NotifyReleaseOpenActivity::class.java).apply {
-            action = ACTION_OPEN
-            data = identity
-            putExtra(EXTRA_SESSION, session)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
-        }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val identity = identityUri(session)
+        // First tap prepares with no window (chip stays); the second tap, Mở ngay, opens.
+        val open = prepareIntent(app, session)
         val later = PendingIntent.getBroadcast(app, REQUEST_LATER, Intent(app, NotifyMeProbeReceiver::class.java).apply {
             action = ACTION_LATER
             data = identity
@@ -62,6 +68,23 @@ internal object NotifyMeLiveUpdateProbe {
         return if (allowed) "Đã gửi thông báo mẫu. Thoát Summit để kiểm tra đảo."
         else "Đã gửi thông báo thường: hệ thống chưa cho phép Live Update."
     }
+
+    private fun identityUri(session: String): Uri = Uri.parse("summit-notify-demo://sample/$session")
+
+    private fun prepareIntent(context: Context, session: String): PendingIntent =
+        PendingIntent.getBroadcast(context, REQUEST_PREPARE, Intent(context, NotifyMeProbeReceiver::class.java).apply {
+            action = ACTION_PREPARE
+            data = identityUri(session)
+            putExtra(EXTRA_SESSION, session)
+        }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    private fun openIntent(context: Context, session: String): PendingIntent =
+        PendingIntent.getActivity(context, REQUEST_OPEN, Intent(context, NotifyReleaseOpenActivity::class.java).apply {
+            action = ACTION_OPEN
+            data = identityUri(session)
+            putExtra(EXTRA_SESSION, session)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+        }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     fun status(context: Context): String {
         val nm = manager(context)
@@ -100,14 +123,16 @@ internal object NotifyMeLiveUpdateProbe {
         current(context)?.extras?.getString(EXTRA_SESSION) == session
 
     // Like the production release, keep the card and change only its text and retry label.
-    internal fun update(context: Context, session: String, text: String, openLabel: String = "Xem ngay"): Boolean {
+    internal fun update(context: Context, session: String, text: String, openLabel: String = "Xem ngay",
+                        openIntent: PendingIntent? = null): Boolean {
         val previous = current(context)?.takeIf { it.extras.getString(EXTRA_SESSION) == session } ?: return false
         val builder = Notification.Builder.recoverBuilder(context, previous).setContentText(text)
         val actions = previous.actions
-        if (actions != null && actions.size == 2 && actions[1].title.toString() != openLabel) {
+        if (actions != null && actions.size == 2 && (actions[1].title.toString() != openLabel || openIntent != null)) {
             val open = actions[1]
-            builder.setActions(actions[0], Notification.Action.Builder(open.getIcon(), openLabel, open.actionIntent).build())
+            builder.setActions(actions[0], Notification.Action.Builder(open.getIcon(), openLabel, openIntent ?: open.actionIntent).build())
         }
+        if (openIntent != null) builder.setContentIntent(openIntent)
         val updated = builder.build()
         manager(context).notify(ID, updated)
         Log.i("SummitNotifyDemo", "Text update: eligible=${updated.hasPromotableCharacteristics()}, " +
@@ -115,7 +140,35 @@ internal object NotifyMeLiveUpdateProbe {
         return true
     }
 
-    fun restore(context: Context, session: String) { update(context, session, INITIAL_TEXT) }
+    fun restore(context: Context, session: String) {
+        update(context, session, INITIAL_TEXT, openIntent = prepareIntent(context, session))
+    }
+
+    /** Fake preparation (no WebView, no network): 3 s, a local offline check, then "Đã tải xong" and Mở ngay. */
+    internal suspend fun simulatePrepare(context: Context, session: String) {
+        if (preparing == session) return
+        preparing = session
+        try {
+            if (!update(context, session, "Đang chuẩn bị…")) return
+            val startedAt = SystemClock.elapsedRealtime()
+            while (true) {
+                if (!isPending(context, session)) return
+                if (NotifyReleaseDelivery.offline(context)) {
+                    update(context, session, "Kết nối gián đoạn", "Thử lại")
+                    return
+                }
+                val remaining = NotifyOpenTiming.remainingMillis(startedAt, SystemClock.elapsedRealtime())
+                if (remaining == 0L) break
+                delay(minOf(remaining, NotifyOpenTiming.CONNECTION_CHECK_MS))
+            }
+            update(context, session, "Đã tải xong", "Mở ngay", openIntent(context, session))
+        } catch (e: CancellationException) {
+            restore(context, session)
+            throw e
+        } finally {
+            if (preparing == session) preparing = null
+        }
+    }
 
     fun complete(context: Context, session: String): Boolean {
         if (!isPending(context, session)) return false
@@ -143,6 +196,19 @@ internal object NotifyMeLiveUpdateProbe {
 /** Explicit, non-exported receiver; the Later action never launches an activity. */
 class NotifyMeProbeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == NotifyMeLiveUpdateProbe.ACTION_PREPARE) {
+            val session = NotifyMeLiveUpdateProbe.session(context, intent) ?: return
+            val pending = goAsync()
+            val app = context.applicationContext
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+                try {
+                    NotifyMeLiveUpdateProbe.simulatePrepare(app, session)
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
+        }
         if (intent.action != NotifyMeLiveUpdateProbe.ACTION_LATER) return
         val session = NotifyMeLiveUpdateProbe.session(context, intent) ?: return
         if (!NotifyMeLiveUpdateProbe.complete(context, session)) return

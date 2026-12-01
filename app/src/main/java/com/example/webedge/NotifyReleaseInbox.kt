@@ -8,14 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.SystemClock
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.net.URI
 import org.json.JSONObject
@@ -105,6 +101,7 @@ internal object NotifyReleaseInbox {
 internal object NotifyReleaseActions {
     const val EXTRA_OPEN_RELEASE = "com.example.webedge.extra.OPEN_NOTIFY_RELEASE"
     internal const val OPEN = "com.example.webedge.action.NOTIFY_RELEASE_OPEN"
+    internal const val PREPARE = "com.example.webedge.action.NOTIFY_RELEASE_PREPARE"
     private const val LATER = "com.example.webedge.action.NOTIFY_RELEASE_LATER"
     private const val DISMISS = "com.example.webedge.action.NOTIFY_RELEASE_DISMISS"
     private const val FLAG = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -120,21 +117,30 @@ internal object NotifyReleaseActions {
     fun open(context: Context, account: String, item: NotifySavedRelease): PendingIntent =
         PendingIntent.getActivity(context, 0, intent(context, NotifyReleaseOpenActivity::class.java, OPEN, account, item), FLAG)
 
+    /** First tap on Xem ngay: prepares in the background with no window, so the chip stays visible. */
+    fun prepare(context: Context, account: String, item: NotifySavedRelease): PendingIntent =
+        PendingIntent.getBroadcast(context, 0, intent(context, NotifyReleaseActionReceiver::class.java, PREPARE, account, item), FLAG)
+
     fun later(context: Context, account: String, item: NotifySavedRelease): PendingIntent =
         PendingIntent.getBroadcast(context, 0, intent(context, NotifyReleaseActionReceiver::class.java, LATER, account, item), FLAG)
 
     fun dismiss(context: Context, account: String, item: NotifySavedRelease): PendingIntent =
         PendingIntent.getBroadcast(context, 0, intent(context, NotifyReleaseActionReceiver::class.java, DISMISS, account, item), FLAG)
 
-    internal fun pendingOpen(context: Context, intent: Intent): Pair<String, NotifySavedRelease>? {
-        if (intent.action != OPEN) return null
+    private fun parse(intent: Intent, expected: String): Pair<String, NotifySavedRelease>? {
+        if (intent.action != expected) return null
         val data = intent.data ?: return null
         if (data.scheme != "summit-release" || data.host != "event" || data.pathSegments.size != 2) return null
         val (account, id) = data.pathSegments
         val url = NotifySavedRelease.validUrl(intent.getStringExtra("url").orEmpty()) ?: return null
-        val item = NotifySavedRelease(id, intent.getStringExtra("title").orEmpty(), intent.getStringExtra("label").orEmpty(), url)
-        return (account to item).takeIf { NotifyReleaseDelivery.isPending(context, account, item) }
+        return account to NotifySavedRelease(id, intent.getStringExtra("title").orEmpty(), intent.getStringExtra("label").orEmpty(), url)
     }
+
+    internal fun pendingOpen(context: Context, intent: Intent): Pair<String, NotifySavedRelease>? =
+        parse(intent, OPEN)?.takeIf { (account, item) -> NotifyReleaseDelivery.isPending(context, account, item) }
+
+    internal fun pendingPrepare(context: Context, intent: Intent): Pair<String, NotifySavedRelease>? =
+        parse(intent, PREPARE)?.takeIf { (account, item) -> NotifyReleaseDelivery.isPending(context, account, item) }
 
     fun run(context: Context, intent: Intent, open: Boolean): String? {
         val action = intent.action
@@ -162,16 +168,12 @@ internal object NotifyReleaseActions {
     }
 }
 
-/** A short, transparent, user-launched relay. Never launches a browser from a background worker. */
+/**
+ * The second tap (Mở ngay) lands here. It only hands over to the browser and finishes at once.
+ * Preparation no longer runs in this window: any window of ours makes Android hide the app's own
+ * status-bar chip. Never launches a browser from a background worker.
+ */
 class NotifyReleaseOpenActivity : Activity() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var attempt: Job? = null
-    private var resumed = false
-    private var started = false
-    private var removeAccountObserver: (() -> Unit)? = null
-    private var loading: Pair<String, NotifySavedRelease>? = null
-    private var demoLoading: String? = null
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
@@ -179,139 +181,40 @@ class NotifyReleaseOpenActivity : Activity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
+    private var started = false
+
     override fun onResume() {
         super.onResume()
-        resumed = true
         if (!started) {
             started = true
             begin(intent)
         }
     }
 
-    override fun onPause() {
-        resumed = false
-        super.onPause()
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (attempt?.isActive != true && resumed) begin(intent)
+        if (!isFinishing) begin(intent)
     }
 
     private fun begin(request: Intent) {
-        if (request.action == NotifyMeLiveUpdateProbe.ACTION_OPEN) {
-            beginDemo(request)
-            return
-        }
-        val (account, item) = NotifyReleaseActions.pendingOpen(this, request) ?: run { finishRelay(); return }
-        if (!NotifyReleaseDelivery.phaseTwo(this, account, item)) { finishRelay(); return }
-        val phaseStartedAt = SystemClock.elapsedRealtime()
-        loading = account to item
-        removeAccountObserver = AuthManager.observeAccount(this) {
-            if (AuthManager.subjectFor(this, account) == null) runOnUiThread { finishRelay() }
-        }
-        attempt = scope.launch {
-            try {
-                var result = NotifyReleaseDelivery.prepare(this@NotifyReleaseOpenActivity, account, item,
-                    timeoutMillis = NotifyOpenTiming.remainingBudgetMillis(phaseStartedAt, SystemClock.elapsedRealtime())) {
-                    !isFinishing && !isDestroyed
+        try {
+            if (request.action == NotifyMeLiveUpdateProbe.ACTION_OPEN) {
+                val session = NotifyMeLiveUpdateProbe.session(this, request) ?: return
+                if (NotifyMeLiveUpdateProbe.complete(this, session)) {
+                    startActivity(NotifyMeLiveUpdateProbe.resultIntent(this, session))
                 }
-                if (!NotifyReleaseDelivery.isPending(this@NotifyReleaseOpenActivity, account, item)) return@launch
-                // Hold the opening rhythm, not the network operation. Errors bypass the minimum.
-                // Check connection and pending state during the remaining transition as well.
-                if (result == NotifyReleaseDelivery.Preparation.READY ||
-                    result == NotifyReleaseDelivery.Preparation.FALLBACK) {
-                    while (true) {
-                        if (isFinishing || isDestroyed ||
-                            !NotifyReleaseDelivery.isPending(this@NotifyReleaseOpenActivity, account, item)) return@launch
-                        if (NotifyReleaseDelivery.offline(this@NotifyReleaseOpenActivity)) {
-                            result = NotifyReleaseDelivery.Preparation.NETWORK_ERROR
-                            break
-                        }
-                        val now = SystemClock.elapsedRealtime()
-                        if (NotifyOpenTiming.remainingBudgetMillis(phaseStartedAt, now) == 0L) {
-                            result = NotifyReleaseDelivery.Preparation.TIMEOUT
-                            break
-                        }
-                        val remaining = NotifyOpenTiming.remainingMillis(phaseStartedAt, now)
-                        if (remaining == 0L) break
-                        delay(minOf(remaining, NotifyOpenTiming.CONNECTION_CHECK_MS))
-                    }
-                }
-                // Xem sau, dismissal or account changes during the delay must win over open.
-                if (isFinishing || isDestroyed ||
-                    !NotifyReleaseDelivery.isPending(this@NotifyReleaseOpenActivity, account, item)) return@launch
-                loading = null
-                when (result) {
-                    NotifyReleaseDelivery.Preparation.NETWORK_ERROR,
-                    NotifyReleaseDelivery.Preparation.SOURCE_ERROR,
-                    NotifyReleaseDelivery.Preparation.TIMEOUT -> {
-                        NotifyReleaseDelivery.phaseTwo(this@NotifyReleaseOpenActivity, account, item, result)
-                        return@launch
-                    }
-                    NotifyReleaseDelivery.Preparation.CANCELLED -> return@launch
-                    NotifyReleaseDelivery.Preparation.READY,
-                    NotifyReleaseDelivery.Preparation.FALLBACK -> Unit
-                }
-                // A tap grants the launch, not an asynchronous job after the user has left.
-                // If the window is no longer resumed, keep the card for another explicit tap.
-                if (!resumed || isFinishing || isDestroyed) {
-                    NotifyReleaseDelivery.restorePhaseOne(this@NotifyReleaseOpenActivity, account, item)
-                    return@launch
-                }
-                NotifyReleaseActions.run(this@NotifyReleaseOpenActivity, request, open = true)?.let { url ->
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url), this@NotifyReleaseOpenActivity, MainActivity::class.java)
-                        .putExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, true)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))
-                    suppressRelayTransition()
-                }
-            } finally {
-                finishRelay()
+                return
             }
-        }
-    }
-
-    // Simulate the same relay and 3-second minimum without any WebView or network request.
-    private fun beginDemo(request: Intent) {
-        val session = NotifyMeLiveUpdateProbe.session(this, request) ?: run { finishRelay(); return }
-        if (!NotifyMeLiveUpdateProbe.update(this, session, "Đang chuẩn bị…")) { finishRelay(); return }
-        demoLoading = session
-        val startedAt = SystemClock.elapsedRealtime()
-        attempt = scope.launch {
-            try {
-                while (true) {
-                    if (isFinishing || isDestroyed || !NotifyMeLiveUpdateProbe.isPending(this@NotifyReleaseOpenActivity, session)) return@launch
-                    if (NotifyReleaseDelivery.offline(this@NotifyReleaseOpenActivity)) {
-                        NotifyMeLiveUpdateProbe.update(this@NotifyReleaseOpenActivity, session, "Kết nối gián đoạn", "Thử lại")
-                        demoLoading = null
-                        return@launch
-                    }
-                    val remaining = NotifyOpenTiming.remainingMillis(startedAt, SystemClock.elapsedRealtime())
-                    if (remaining == 0L) break
-                    delay(minOf(remaining, NotifyOpenTiming.CONNECTION_CHECK_MS))
-                }
-                if (!resumed || isFinishing || isDestroyed) return@launch
-                if (NotifyMeLiveUpdateProbe.complete(this@NotifyReleaseOpenActivity, session)) {
-                    demoLoading = null
-                    startActivity(NotifyMeLiveUpdateProbe.resultIntent(this@NotifyReleaseOpenActivity, session))
-                    suppressRelayTransition()
-                }
-            } finally {
-                finishRelay()
+            if (NotifyReleaseActions.pendingOpen(this, request) == null) return
+            NotifyReleaseActions.run(this, request, open = true)?.let { url ->
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url), this, MainActivity::class.java)
+                    .putExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))
             }
+        } finally {
+            finishRelay()
         }
-    }
-
-    override fun onDestroy() {
-        removeAccountObserver?.invoke()
-        removeAccountObserver = null
-        scope.cancel()
-        loading?.let { (account, item) -> NotifyReleaseDelivery.restorePhaseOne(this, account, item) }
-        loading = null
-        demoLoading?.let { NotifyMeLiveUpdateProbe.restore(this, it) }
-        demoLoading = null
-        super.onDestroy()
     }
 
     private fun finishRelay() {
@@ -325,6 +228,20 @@ class NotifyReleaseOpenActivity : Activity() {
 
 class NotifyReleaseActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == NotifyReleaseActions.PREPARE) {
+            val (account, item) = NotifyReleaseActions.pendingPrepare(context, intent) ?: return
+            // The broadcast stays alive for the bounded (max 5 s) preparation, with no window.
+            val pending = goAsync()
+            val app = context.applicationContext
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+                try {
+                    NotifyReleaseDelivery.prepareAfterTap(app, account, item)
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
+        }
         NotifyReleaseActions.run(context, intent, open = false)
     }
 }

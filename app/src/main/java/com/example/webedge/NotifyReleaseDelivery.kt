@@ -3,6 +3,7 @@ package com.example.webedge
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.Icon
@@ -92,7 +93,9 @@ internal object NotifyReleaseDelivery {
                 // Static, optional artwork from the first post. Never replace the small
                 // icon or try to control the OEM's large-icon position/playback.
                 notification.setLargeIcon(Icon.createWithResource(context, R.drawable.ic_notify_nebula_large))
-                val open = NotifyReleaseActions.open(context, account, item)
+                // Xem ngay prepares in the background first (no window, so the chip stays);
+                // a second tap on "Mở ngay" then opens the page.
+                val open = NotifyReleaseActions.prepare(context, account, item)
                 val later = NotifyReleaseActions.later(context, account, item)
                 notification.setContentIntent(open)
                     .setAutoCancel(false)
@@ -139,21 +142,55 @@ internal object NotifyReleaseDelivery {
     internal fun phaseTwo(context: Context, account: String, item: NotifySavedRelease, state: Preparation? = null): Boolean {
         val failed = state == Preparation.NETWORK_ERROR || state == Preparation.SOURCE_ERROR ||
             state == Preparation.TIMEOUT
-        // READY is not a visible state: the relay opens the page directly.
         if (state == Preparation.READY || state == Preparation.FALLBACK || state == Preparation.CANCELLED) return false
         return updateReleaseText(context, account, item,
             if (failed) "Kết nối gián đoạn" else "Đang chuẩn bị…",
             if (failed) "Thử lại" else "Xem ngay")
     }
 
+    /** Prepared: the next tap (button or card) opens the page. [loaded] is false when this WebView cannot prefetch. */
+    internal fun ready(context: Context, account: String, item: NotifySavedRelease, loaded: Boolean): Boolean {
+        val open = NotifyReleaseActions.open(context, account, item)
+        return updateReleaseText(context, account, item,
+            if (loaded) "Đã tải xong" else "Sẵn sàng mở", "Mở ngay", open)
+    }
+
     internal fun restorePhaseOne(context: Context, account: String, item: NotifySavedRelease) {
-        updateReleaseText(context, account, item, "${item.label} đã phát hành", "Xem ngay")
+        updateReleaseText(context, account, item, "${item.label} đã phát hành", "Xem ngay",
+            NotifyReleaseActions.prepare(context, account, item))
+    }
+
+    private val preparing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** First tap on Xem ngay. Runs without any window of ours, bounded by the 5 s budget. */
+    internal suspend fun prepareAfterTap(context: Context, account: String, item: NotifySavedRelease) {
+        // A second tap while one attempt is running changes nothing.
+        if (!preparing.add("$account/${item.id}")) return
+        try {
+            if (!phaseTwo(context, account, item)) return
+            val result = prepare(context, account, item) { true }
+            when (result) {
+                Preparation.READY -> ready(context, account, item, loaded = true)
+                Preparation.FALLBACK -> ready(context, account, item, loaded = false)
+                Preparation.NETWORK_ERROR, Preparation.SOURCE_ERROR, Preparation.TIMEOUT ->
+                    phaseTwo(context, account, item, result)
+                Preparation.CANCELLED -> Unit
+            }
+        } catch (e: CancellationException) {
+            // The process or broadcast is ending: leave a retryable card behind.
+            restorePhaseOne(context, account, item)
+            throw e
+        } finally {
+            preparing.remove("$account/${item.id}")
+        }
     }
 
     /** Edit the existing notification, not a new phase-specific template. Keep the
-     * chip text, small/large icon, time, channel, promotion request and ongoing state. */
+     * chip text, small/large icon, time, channel, promotion request and ongoing state.
+     * [openIntent] replaces the Xem ngay action and the card tap when the stage changes. */
     private fun updateReleaseText(context: Context, account: String, item: NotifySavedRelease,
-                                  message: String, openLabel: String): Boolean = synchronized(NotifyReleaseInbox) {
+                                  message: String, openLabel: String,
+                                  openIntent: PendingIntent? = null): Boolean = synchronized(NotifyReleaseInbox) {
         if (!isPending(context, account, item)) return@synchronized false
         val manager = context.getSystemService(NotificationManager::class.java)
         val tag = NotifyReleaseActions.tag(item.id)
@@ -161,12 +198,11 @@ internal object NotifyReleaseDelivery {
             ?: return@synchronized false
         val builder = Notification.Builder.recoverBuilder(context, previous).setContentText(message)
         val actions = previous.actions
-        // Our original actions are simple PendingIntents. Keep both identities and
-        // only replace the open action's visible label on error/retry.
-        if (actions != null && actions.size == 2 && actions[1].title.toString() != openLabel) {
+        if (actions != null && actions.size == 2 && (actions[1].title.toString() != openLabel || openIntent != null)) {
             val open = actions[1]
-            builder.setActions(actions[0], Notification.Action.Builder(open.getIcon(), openLabel, open.actionIntent).build())
+            builder.setActions(actions[0], Notification.Action.Builder(open.getIcon(), openLabel, openIntent ?: open.actionIntent).build())
         }
+        if (openIntent != null) builder.setContentIntent(openIntent)
         val updated = builder.build()
         manager.notify(tag, 1, updated)
         Log.i(TAG, "Release text update: eligible=${updated.hasPromotableCharacteristics()}, " +
