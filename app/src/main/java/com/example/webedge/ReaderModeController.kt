@@ -17,6 +17,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import android.util.Log
 import androidx.core.view.doOnLayout
 import androidx.dynamicanimation.animation.DynamicAnimation
 import eightbitlab.com.blurview.BlurTarget
@@ -672,6 +674,7 @@ internal class ReaderModeController(
         )
         applySurfaceMargins(lp, fromStart)
         layer.addView(card, lp)
+        card.bringToFront()
 
         val state = Surface(kind, scrim, card, glass, content, origin, fromStart)
         surface = state
@@ -853,14 +856,23 @@ internal class ReaderModeController(
                     speech?.playing == true -> "Tạm dừng đọc"
                     else -> "Tiếp tục đọc"
                 }
-                body.addView(menuRow(Icons.HEADPHONES, label, null) {
-                    closeSurface()
-                    if (!speechAllowed()) {
-                        toast("Không thể đọc nền trong phiên duyệt được bảo vệ")
-                    } else {
-                        if (sameArticle && ReaderSpeechService.status?.url == article?.url) {
+                body.addView(speechActionRow(label) {
+                    // Keep the action independent of the glass morph/press animation.
+                    if (surface?.closing == true || exiting) return@speechActionRow
+                    Log.i("SummitReaderSpeech", "RS_TOUCH: listen row clicked")
+                    try {
+                        if (!speechAllowed()) {
+                            speechFeedback("Không thể đọc nền trong phiên duyệt được bảo vệ")
+                        } else if (sameArticle && ReaderSpeechService.status?.url == article?.url) {
                             ReaderSpeechService.toggle(activity)
-                        } else startSpeech()
+                        } else {
+                            startSpeech()
+                        }
+                    } catch (error: Exception) {
+                        Log.w("SummitReaderSpeech", "RS09: reader action ${error.javaClass.simpleName}")
+                        speechFeedback("Không thể bắt đầu đọc bài viết (RS09)")
+                    } finally {
+                        closeSurface()
                     }
                 }, LinearLayout.LayoutParams(-1, dp(48)))
                 if (sameArticle && speech != null) {
@@ -882,6 +894,21 @@ internal class ReaderModeController(
             }, LinearLayout.LayoutParams(-1, dp(48)))
         }
     }
+
+    /** Single native click target (including the icon and label). No scaled hit box or elastic listener. */
+    private fun speechActionRow(label: String, action: () -> Unit): TextView =
+        panelText(label, 15f, false).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = activity.roundedPressBackground(GlassSystem.isDarkPage(), PILL_RADIUS_DP.toFloat(), 4f, 1f)
+            setPadding(dp(12), 0, dp(12), 0)
+            val icon = PathIcon(Icons.HEADPHONES, ICON_BASE).apply { setBounds(0, 0, dp(22), dp(22)) }
+            setCompoundDrawablesRelative(icon, null, null, null)
+            compoundDrawablePadding = dp(14)
+            isClickable = true
+            isFocusable = true
+            contentDescription = label
+            setOnClickListener { action() }
+        }
 
     private fun menuAction(iconPath: String, label: String, onClick: () -> Unit): LinearLayout =
         LinearLayout(activity).apply {
@@ -1086,17 +1113,22 @@ internal class ReaderModeController(
     // Giao diện đọc
     // ---------------------------------------------------------------------------------------------
 
+    // A system toast is visible independently of the Reader glass layer and WebView blur target.
+    private fun speechFeedback(message: String) {
+        Toast.makeText(activity.applicationContext, message, Toast.LENGTH_LONG).show()
+    }
+
     private fun startSpeech() {
-        val current = article ?: run { toast("Không tìm thấy bài viết"); return }
-        if (!speechAllowed()) { toast("Không thể đọc nền trong phiên duyệt được bảo vệ"); return }
+        val current = article ?: run { speechFeedback("Không tìm thấy bài viết"); return }
+        if (!speechAllowed()) { speechFeedback("Không thể đọc nền trong phiên duyệt được bảo vệ"); return }
         val title = articleTitle?.text?.toString().orEmpty().ifBlank { current.title }
         val text = articleBody?.text?.toString().orEmpty().ifBlank { current.paragraphs.joinToString("\n\n") }
-        if (text.isBlank()) { toast("Bài viết không có văn bản để đọc"); return }
+        if (text.isBlank()) { speechFeedback("Bài viết không có văn bản để đọc"); return }
         val hint = if (showTranslated && translated?.all { it != null } == true) "vi"
             else if (!showTranslated) current.languageTag else ""
-        toast("Đang chuẩn bị giọng đọc…")
+        speechFeedback("Đang chuẩn bị giọng đọc…")
         if (!ReaderSpeechService.start(activity, ReaderSpeechService.Request(current.url, title, "$title\n\n$text", hint))) {
-            toast("Không thể khởi động dịch vụ đọc bài viết (RS01)")
+            speechFeedback("Không thể khởi động dịch vụ đọc bài viết (RS01)")
         }
     }
 

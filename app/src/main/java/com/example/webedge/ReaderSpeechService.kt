@@ -118,6 +118,7 @@ class ReaderSpeechService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             START -> {
+                Log.i(TAG, "RS_SERVICE: start received")
                 val next = pending.also { pending = null }
                 if (next == null) { if (request == null) finish() }
                 else begin(next)

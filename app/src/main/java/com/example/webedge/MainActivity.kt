@@ -1860,6 +1860,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         screenTranslate?.onTouch(ev)
         if (isLockUiActive()) return super.dispatchTouchEvent(ev)
+        // Reader owns its native surface; do not feed taps into hidden browser chrome gestures.
+        if (readerModeController?.isActive == true) return super.dispatchTouchEvent(ev)
         if (::menu.isInitialized && menu.isTranslationBannerShowing) return super.dispatchTouchEvent(ev)
         if (isFullscreenVideoShowing()) {
             when (ev.actionMasked) {
