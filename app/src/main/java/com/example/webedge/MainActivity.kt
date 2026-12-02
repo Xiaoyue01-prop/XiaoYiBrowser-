@@ -1077,6 +1077,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             },
             autoHide = { store.autoHideBar },
             onVisibilityChanged = ::onReaderVisibilityChanged,
+            speechAllowed = { !isActiveTabPrivate() && !BrowserLockPolicy.enabled(this) && !isLockUiActive() &&
+                (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) == 0 },
             onExited = ::onReaderExited
         )
         menu = MenuController(
@@ -1549,7 +1551,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         tabManager.switchTo(tab.id)
         LiveEventHub.setActiveTab(tab.id)
         // Nội dung riêng tư không được nằm lại trên notification/lock screen.
-        if (tab.isPrivate) ReaderLiveUpdate.cancel(this)
+        if (tab.isPrivate) {
+            ReaderLiveUpdate.cancel(this)
+            ReaderSpeechService.stop(this)
+        }
         // Prevent address/find text from a private session entering Android's saved view hierarchy.
         if (toolbar.isCreated) {
             urlBar.isSaveEnabled = !tab.isPrivate
@@ -1813,7 +1818,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::menu.isInitialized) menu.dismissTranslationBanner()
         updateSecureRecentsAppearance(enabled)
         if (enabled && ::pipController.isInitialized) pipController.setAutoEnter(false)
-        if (enabled) ReaderLiveUpdate.cancel(this)
+        if (enabled) {
+            ReaderLiveUpdate.cancel(this)
+            ReaderSpeechService.stop(this)
+        }
     }
 
     private fun closeBrowserTab(tab: TabManager.Tab) {
@@ -1971,7 +1979,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onStop() {
         if (::pipController.isInitialized) pipController.trace("onStop inPip=$isInPictureInPictureMode entering=${pipController.isEntering}")
         // Đang ở Reader mà vuốt ra màn hình chính: hiện % đã đọc dưới dạng Live Update (chỉ hiển thị, không có nút).
-        if (!BrowserLockPolicy.enabled(this) && !isChangingConfigurations && !isActiveTabPrivate()) {
+        if (!BrowserLockPolicy.enabled(this) && !isChangingConfigurations && !isActiveTabPrivate() && ReaderSpeechService.status == null) {
             readerModeController?.readingSnapshot()?.let { snapshot ->
                 ReaderLiveUpdate.post(this, snapshot.title, snapshot.host, snapshot.percent)
             }

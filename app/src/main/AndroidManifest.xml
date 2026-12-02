@@ -22,6 +22,9 @@
     <!-- Để đọc được tên dịch vụ tự điền đang chọn (Google, Bitwarden...) hiển thị trong Cài đặt. -->
     <queries>
         <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
             <action android:name="android.service.autofill.AutofillService" />
         </intent>
         <!-- Nhà cung cấp Credential Manager (Google...): để đọc được tên dịch vụ ưu tiên. -->
@@ -115,6 +118,8 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <service android:name=".ReaderSpeechService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
 
         <!-- Ghim tỉ số bóng đá thành Live Update (poll API-Football). -->
         <service

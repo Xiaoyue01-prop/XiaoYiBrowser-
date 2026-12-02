@@ -64,6 +64,7 @@ internal class ReaderModeController(
     /** Hộp thoại nhập chữ (dùng để xin API key dịch). onResult nhận null khi người dùng hủy. */
     private val askText: (title: String, message: String, current: String, onResult: (String?) -> Unit) -> Unit,
     private val onVisibilityChanged: (Boolean) -> Unit,
+    private val speechAllowed: () -> Boolean = { false },
     /** Gọi khi thoát Reader (chỉ khi bài còn đang mở): tiến độ đã đọc lúc thoát, để orb hiện lại cho tới khi rời trang. */
     private val onExited: (snapshot: ReadingSnapshot, articleUrl: String) -> Unit = { _, _ -> }
 ) {
@@ -107,8 +108,6 @@ internal class ReaderModeController(
     private var surface: Surface? = null
     private val surfaceDividers = mutableListOf<View>()
     private val settingsOptionRows = mutableListOf<Pair<LinearLayout, () -> Int>>()
-    private var menuThemeValue: TextView? = null
-    private var menuWidthValue: TextView? = null
 
     // Dịch bài sang tiếng Việt. translated[0] = tiêu đề, translated[i + 1] = đoạn i; null = chưa dịch xong.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -331,8 +330,6 @@ internal class ReaderModeController(
         surface = null
         surfaceDividers.clear()
         settingsOptionRows.clear()
-        menuThemeValue = null
-        menuWidthValue = null
         exiting = false
     }
 
@@ -745,8 +742,6 @@ internal class ReaderModeController(
         surface = null
         surfaceDividers.clear()
         settingsOptionRows.clear()
-        menuThemeValue = null
-        menuWidthValue = null
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -849,16 +844,33 @@ internal class ReaderModeController(
                 closeSurface()
                 onTranslateClicked()
             }, LinearLayout.LayoutParams(-1, dp(48)))
-            val themeValue = panelText(theme.label, 13f, false, secondary = true)
-            menuThemeValue = themeValue
-            body.addView(menuRow(Icons.TUNE, "Đổi nền đọc", themeValue) {
-                cycleTheme()
-            }, LinearLayout.LayoutParams(-1, dp(48)))
-            val widthValue = panelText(widthLabel(), 13f, false, secondary = true)
-            menuWidthValue = widthValue
-            body.addView(menuRow(Icons.BOOK_OPEN, "Độ rộng nội dung", widthValue) {
-                cycleWidth()
-            }, LinearLayout.LayoutParams(-1, dp(48)))
+            val speech = ReaderSpeechService.status
+            val sameArticle = speech != null && speech.url == article?.url
+            if (speechAllowed()) {
+                val label = when {
+                    !sameArticle -> "Nghe bài viết"
+                    speech?.playing == true -> "Tạm dừng đọc"
+                    else -> "Tiếp tục đọc"
+                }
+                body.addView(menuRow(Icons.HEADPHONES, label, null) {
+                    closeSurface()
+                    if (speechAllowed()) {
+                        if (sameArticle && ReaderSpeechService.status?.url == article?.url) {
+                            ReaderSpeechService.toggle(activity)
+                        } else startSpeech()
+                    }
+                }, LinearLayout.LayoutParams(-1, dp(48)))
+                if (sameArticle && speech != null) {
+                    body.addView(menuRow(Icons.TUNE, "Tốc độ đọc", panelText("${speech.speed}×", 13f, false, secondary = true)) {
+                        closeSurface()
+                        ReaderSpeechService.speed(activity)
+                    }, LinearLayout.LayoutParams(-1, dp(48)))
+                    body.addView(menuRow(Icons.CLOSE, "Dừng đọc", null) {
+                        closeSurface()
+                        ReaderSpeechService.stop(activity)
+                    }, LinearLayout.LayoutParams(-1, dp(48)))
+                }
+            }
 
             addDivider(body)
             body.addView(menuRow(Icons.CLOSE, "Ẩn Reader", null) {
@@ -1071,29 +1083,19 @@ internal class ReaderModeController(
     // Giao diện đọc
     // ---------------------------------------------------------------------------------------------
 
-    private fun cycleTheme() {
-        theme = when (theme) {
-            ReaderTheme.LIGHT -> ReaderTheme.SEPIA
-            ReaderTheme.SEPIA -> ReaderTheme.DARK
-            ReaderTheme.DARK -> ReaderTheme.LIGHT
+    private fun startSpeech() {
+        val current = article ?: return
+        if (!speechAllowed()) return
+        val title = articleTitle?.text?.toString().orEmpty().ifBlank { current.title }
+        val text = articleBody?.text?.toString().orEmpty()
+        if (text.isBlank()) return
+        if (!ReaderSpeechService.start(activity, ReaderSpeechService.Request(current.url, title, "$title\n\n$text"))) {
+            toast("Không thể bắt đầu đọc bài viết")
         }
-        applyPalette()
-    }
-
-    private fun cycleWidth() {
-        widthMode = (widthMode + 1) % 3
-        applyWidth()
-    }
-
-    private fun widthLabel(): String = when (widthMode) {
-        0 -> "Hẹp"
-        2 -> "Rộng"
-        else -> "Vừa"
     }
 
     private fun applyWidth() {
         scrollContent?.setPadding(horizontalPadding(), dp(14), horizontalPadding(), dp(24))
-        menuWidthValue?.text = widthLabel()
     }
 
     private fun horizontalPadding(): Int = when (widthMode) {
@@ -1121,7 +1123,6 @@ internal class ReaderModeController(
         articleMeta?.setTextColor(secondaryColor())
         aaButton?.let { GlassSystem.setGlassTextPalette(it) }
         pillHost?.let { GlassSystem.setGlassTextPalette(it) }
-        menuThemeValue?.text = theme.label
         recolorSurface()
     }
 
