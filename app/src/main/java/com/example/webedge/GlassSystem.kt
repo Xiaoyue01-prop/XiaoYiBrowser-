@@ -57,7 +57,7 @@ object GlassSystem {
     }
 
     internal const val GLASS_BLUR_RADIUS_DP = 2f
-    // Preserve roughly a third of the backdrop so text and shapes remain visible through the tint.
+    // Frosted tint for panels and for controls when refraction is unavailable.
     private const val LIGHT_GLASS_TINT = 0xAAF2F2F2.toInt()
     private const val DARK_GLASS_TINT = 0xA8222222.toInt()
 
@@ -223,7 +223,7 @@ object GlassSystem {
         if (currentOverlayColor != overlay) {
             currentOverlayColor = overlay
             blurSurfaces.keys.toList().forEach { surface ->
-                surface.setOverlayColor(overlay)
+                applyBlurTint(surface)
                 surface.invalidate()
             }
             fallbackSurfaces.keys.toList().forEach { drawable -> drawable.setColor(overlay) }
@@ -437,8 +437,13 @@ object GlassSystem {
         return drawable
     }
 
+    private fun applyBlurTint(view: BlurView) {
+        if (view is LiquidGlassBlurView) view.setMaterialTint(currentOverlayColor)
+        else view.setOverlayColor(currentOverlayColor)
+    }
+
     private fun registerBlurSurface(view: BlurView, ownsForeground: Boolean = true): BlurView {
-        view.setOverlayColor(currentOverlayColor)
+        applyBlurTint(view)
         blurSurfaces[view] = ownsForeground
         return view
     }
@@ -452,17 +457,17 @@ object GlassSystem {
      * Bán kính từng bề mặt kính. Nút và thanh (địa chỉ, tìm kiếm, nút tròn, nút chữ) dùng [PILL_RADIUS_DP]:
      * bo tròn hết cỡ nên luôn là viên thuốc/tròn dù kích thước đổi. Thẻ (menu, toast, gợi ý) giữ góc bo vừa phải.
      */
-    enum class Preset(val radiusDp: Int) {
-        ADDRESS_BAR(PILL_RADIUS_DP),
-        TOOLBAR_BUTTON(PILL_RADIUS_DP),
+    enum class Preset(val radiusDp: Int, internal val refractsBackdrop: Boolean = false) {
+        ADDRESS_BAR(PILL_RADIUS_DP, refractsBackdrop = true),
+        TOOLBAR_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true),
         TOAST(22),
         SUGGESTIONS(22),
-        FIND_BAR(PILL_RADIUS_DP),
+        FIND_BAR(PILL_RADIUS_DP, refractsBackdrop = true),
         MENU_CARD(26),
-        ORB_BUTTON(PILL_RADIUS_DP),
-        ORB_SUB_BUTTON(PILL_RADIUS_DP),
+        ORB_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true),
+        ORB_SUB_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true),
         TABS_DIALOG(0),
-        TABS_BUTTON(PILL_RADIUS_DP)
+        TABS_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true)
     }
 
     /** Rounded clipping shape. The child BlurView supplies the tint once. */
@@ -880,7 +885,7 @@ half4 main(float2 coord) {
     }
 
     /**
-     * Create a BlurView configured for a named glass surface.
+     * Create the backdrop layer for a named glass surface. Controls draw their labels and icons above it.
      * [rim] = false khi bề mặt đã có viền riêng vẽ đè bằng [createBorder] (tránh viền chồng đôi).
      */
     fun createBlurView(
@@ -893,7 +898,8 @@ half4 main(float2 coord) {
     ): BlurView {
         val shape = roundedDrawable(preset.radiusDp * density, Color.TRANSPARENT)
 
-        val view = BlurView(context).apply {
+        val backdrop = if (preset.refractsBackdrop) LiquidGlassBlurView(context, density) else BlurView(context)
+        val view = backdrop.apply {
             background = shape
             if (rim && preset.radiusDp > 0) {
                 foreground = registerRimSurface(GlassRimDrawable(preset.radiusDp * density, density))
