@@ -104,7 +104,7 @@ class BrowserToolsController(
         val summaryCard = card()
         val summary = text("Đang tải 0 tệp", 15f, foreground, true)
         val summaryDetail = text("Các tệp tải bằng Summit sẽ xuất hiện tại đây.", 12f, muted)
-        summaryCard.addView(summary)
+        summaryCard.addView(InlineHelp.wrap(summary, "Tải xuống", InlineHelp.text(activity, "Android DownloadManager không cung cấp nút tạm dừng/tiếp tục trực tiếp. Summit có thể theo dõi tiến trình, hủy tải, mở hoặc xóa tệp.")))
         summaryCard.addView(summaryDetail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
 
         // Thẻ tổng quan nằm trong vùng cuộn để cuộn xuống dưới tiêu đề cùng danh sách.
@@ -116,10 +116,6 @@ class BrowserToolsController(
         scrollBody.addView(list)
         scroll.addView(scrollBody)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        page.addView(
-            text("Android DownloadManager không cung cấp nút tạm dừng/tiếp tục trực tiếp. Summit có thể theo dõi tiến trình, hủy tải, mở hoặc xóa tệp.", 11f, muted)
-                .apply { setPadding(dp(4), dp(10), dp(4), dp(2)) }
-        )
 
         downloadRows.clear()
         downloadEmptyView = null
@@ -192,10 +188,6 @@ class BrowserToolsController(
             downloadRows.clear()
             val empty = card()
             empty.addView(text("Chưa có bản tải xuống", 15f, foreground, true))
-            empty.addView(
-                text("Khi bồ tải file từ website, tiến trình và tệp hoàn tất sẽ được hiển thị ở đây.", 13f, muted),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
-            )
             container.addView(empty)
             downloadEmptyView = empty
             return
@@ -578,7 +570,6 @@ class BrowserToolsController(
         val lockRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val lockText = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         lockText.addView(styled("Khóa Summit", 14f, true))
-        lockText.addView(styled("Tự khóa sau 15 giây rời ứng dụng. Dùng sinh trắc học mạnh hoặc mã khóa Android. PiP bị tắt khi khóa được bật.", 11f))
         lockRow.addView(lockText, LinearLayout.LayoutParams(0, -2, 1f))
         lateinit var lockSwitch: GlassSystem.GlassSwitch
         lockSwitch = GlassSystem.GlassSwitch(activity, density, dark, accent, BrowserLockPolicy.enabled(activity)) { desired ->
@@ -592,8 +583,7 @@ class BrowserToolsController(
             }
         }.apply { contentDescription = "Khóa Summit"; isEnabled = available && gateHost != null }
         lockRow.addView(lockSwitch, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
-        security.addView(lockRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        security.addView(styled("Không thay đổi khóa AES hoặc dữ liệu Drive. Tab riêng tư dùng cùng khóa ứng dụng; chưa có khóa riêng độc lập.", 11f))
+        security.addView(InlineHelp.wrap(lockRow, "Khóa Summit", styled("Tự khóa sau 15 giây rời ứng dụng. Dùng sinh trắc học mạnh hoặc mã khóa Android. PiP bị tắt khi khóa được bật. Không thay đổi khóa AES hoặc dữ liệu Drive. Tab riêng tư dùng cùng khóa ứng dụng; chưa có khóa riêng độc lập.", 11f)), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         activeToneUpdates += { next -> lockSwitch.setTone(next) }
         activeToneUpdates += { next -> dark = next; tone() }
         body.addView(security, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
@@ -629,7 +619,7 @@ class BrowserToolsController(
         addAdaptiveSecurityCard(body)
         val stats = AdBlocker.stats()
         val statsCard = card()
-        statsCard.addView(text("Bảo vệ trong phiên này", 14f, foreground, true))
+        statsCard.addView(InlineHelp.wrap(text("Bảo vệ trong phiên này", 14f, foreground, true), "Thống kê chặn", InlineHelp.text(activity, "Thống kê chặn chỉ phản ánh các request mà danh sách domain hiện tại nhận diện được; Summit chưa phân loại riêng toàn bộ tracker.")))
         blockedSummary = text(
             "${stats.blockedRequests} yêu cầu bị chặn · ${stats.uniqueHosts} máy chủ",
             13f, muted
@@ -651,8 +641,7 @@ class BrowserToolsController(
         }
         val filterTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         filterTexts.addView(text("Chặn quảng cáo theo danh sách", 14f, foreground, true))
-        filterTexts.addView(text("Chỉ đếm các request bị bộ lọc Summit chặn thực tế.", 11f, muted)
-            .apply { setPadding(0, dp(3), 0, 0) })
+
         filterRow.addView(filterTexts, LinearLayout.LayoutParams(0, -2, 1f))
         // Công tắc kiểu iOS 26 (thon dài, viên gạt kính): xem GlassSystem.GlassSwitch.
         val enabled = GlassSystem.GlassSwitch(activity, density, isNight(), accent, store.adBlockEnabled) { checked ->
@@ -664,7 +653,7 @@ class BrowserToolsController(
         }.apply { contentDescription = "Chặn quảng cáo theo danh sách" }
         activeToneUpdates += { dark -> enabled.setTone(dark) }
         filterRow.addView(enabled, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-        filterCard.addView(filterRow)
+        filterCard.addView(InlineHelp.wrap(filterRow, "Chặn quảng cáo theo danh sách", InlineHelp.text(activity, "Chỉ đếm các request bị bộ lọc Summit chặn thực tế.")))
         body.addView(filterCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
         val youtubeCard = card()
@@ -674,10 +663,7 @@ class BrowserToolsController(
         }
         val youtubeTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         youtubeTexts.addView(text("YouTube AdBlock", 14f, foreground, true))
-        youtubeTexts.addView(
-            text("Ẩn thẻ quảng cáo, lọc dữ liệu quảng cáo của trình phát và tự nhấn Bỏ qua khi nút xuất hiện.", 11f, muted)
-                .apply { setPadding(0, dp(3), 0, 0) }
-        )
+
         youtubeTexts.addView(
             text("0 yêu cầu quảng cáo YouTube bị chặn · 0 máy chủ", 11f, muted)
                 .apply { setPadding(0, dp(5), 0, 0) }
@@ -694,7 +680,7 @@ class BrowserToolsController(
         }.apply { contentDescription = "YouTube AdBlock" }
         activeToneUpdates += { dark -> youtubeEnabled.setTone(dark) }
         youtubeRow.addView(youtubeEnabled, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-        youtubeCard.addView(youtubeRow)
+        youtubeCard.addView(InlineHelp.wrap(youtubeRow, "YouTube AdBlock", InlineHelp.text(activity, "Ẩn thẻ quảng cáo, lọc dữ liệu quảng cáo của trình phát và tự nhấn Bỏ qua khi nút xuất hiện.")))
         body.addView(youtubeCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
         val linkCard = card()
@@ -704,10 +690,7 @@ class BrowserToolsController(
         }
         val linkTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         linkTexts.addView(text("Bảo vệ theo dõi link", 14f, foreground, true))
-        linkTexts.addView(
-            text("Gỡ mã theo dõi click (fbclid, gclid...) khi bấm link sang trang khác. Giữ nguyên tham số UTM.", 11f, muted)
-                .apply { setPadding(0, dp(3), 0, 0) }
-        )
+
         linkRow.addView(linkTexts, LinearLayout.LayoutParams(0, -2, 1f))
         val linkEnabled = GlassSystem.GlassSwitch(activity, density, isNight(), accent, store.linkProtectionEnabled) { checked ->
             store.linkProtectionEnabled = checked
@@ -715,7 +698,7 @@ class BrowserToolsController(
         }.apply { contentDescription = "Bảo vệ theo dõi link" }
         activeToneUpdates += { dark -> linkEnabled.setTone(dark) }
         linkRow.addView(linkEnabled, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-        linkCard.addView(linkRow)
+        linkCard.addView(InlineHelp.wrap(linkRow, "Bảo vệ theo dõi link", InlineHelp.text(activity, "Gỡ mã theo dõi click (fbclid, gclid...) khi bấm link sang trang khác. Giữ nguyên tham số UTM.")))
         body.addView(linkCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
         addSectionTitle(body, "Quyền của website hiện tại")
@@ -727,11 +710,7 @@ class BrowserToolsController(
             body.addView(noSite, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         } else {
             val currentCard = card()
-            currentCard.addView(text(displayOrigin(origin), 13f, foreground, true))
-            currentCard.addView(
-                text("Cài đặt bên dưới áp dụng cho origin hiện tại. Quyền hệ thống Android vẫn được kiểm tra riêng.", 11f, muted)
-                    .apply { setPadding(0, dp(4), 0, dp(8)) }
-            )
+            currentCard.addView(InlineHelp.wrap(text(displayOrigin(origin), 13f, foreground, true), "Quyền website", InlineHelp.text(activity, "Cài đặt bên dưới áp dụng cho origin hiện tại. Quyền hệ thống Android vẫn được kiểm tra riêng.")))
             val adSite = if (privateSession) null else AdBlocker.siteKey(currentUrl())
             if (adSite != null) {
                 val siteRow = LinearLayout(activity).apply {
@@ -741,10 +720,7 @@ class BrowserToolsController(
                 }
                 val siteTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
                 siteTexts.addView(text("Chặn quảng cáo và tracker trên trang này", 13f, foreground, true))
-                siteTexts.addView(
-                    text("Tắt nếu trang bị lỗi. Áp dụng cho $adSite và các trang con; trang sẽ tải lại.", 11f, muted)
-                        .apply { setPadding(0, dp(2), 0, 0) }
-                )
+
                 siteRow.addView(siteTexts, LinearLayout.LayoutParams(0, -2, 1f))
                 val siteSwitch = GlassSystem.GlassSwitch(activity, density, isNight(), accent, !store.isAdBlockDisabledFor(adSite)) { checked ->
                     store.setAdBlockDisabledFor(adSite, !checked)
@@ -753,7 +729,7 @@ class BrowserToolsController(
                 }.apply { contentDescription = "Chặn quảng cáo và tracker trên trang này" }
                 activeToneUpdates += { dark -> siteSwitch.setTone(dark) }
                 siteRow.addView(siteSwitch, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-                currentCard.addView(siteRow)
+                currentCard.addView(InlineHelp.wrap(siteRow, "Chặn quảng cáo trên trang này", InlineHelp.text(activity, "Tắt nếu trang bị lỗi. Áp dụng cho $adSite và các trang con; trang sẽ tải lại.")))
             }
             if (privateSession) {
                 currentCard.addView(
@@ -809,9 +785,7 @@ class BrowserToolsController(
 
         addSectionTitle(body, "Dữ liệu website")
         val dataCard = card()
-        dataCard.addView(text("Xóa bộ nhớ website hiện tại", 13f, foreground, true))
-        dataCard.addView(text("Xóa local storage và dữ liệu Web Storage của origin đang mở.", 11f, muted)
-            .apply { setPadding(0, dp(4), 0, dp(8)) })
+        dataCard.addView(InlineHelp.wrap(text("Xóa bộ nhớ website hiện tại", 13f, foreground, true), "Bộ nhớ website", InlineHelp.text(activity, "Xóa local storage và dữ liệu Web Storage của origin đang mở.")))
         dataCard.addView(actionButton("Xóa dữ liệu website", Theme.DANGER_RED) {
             val site = originFrom(currentUrl())
             if (site == null) {
@@ -834,9 +808,7 @@ class BrowserToolsController(
         updateDividerTone(isNight())
         activeToneUpdates += ::updateDividerTone
         dataCard.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(12); bottomMargin = dp(10) })
-        dataCard.addView(text("Cookie và cache", 13f, foreground, true))
-        dataCard.addView(text("Cookie và dữ liệu lưu trữ đi theo profile đang dùng; phiên riêng tư không chia sẻ với tab thường.", 11f, muted)
-            .apply { setPadding(0, dp(4), 0, dp(8)) })
+        dataCard.addView(InlineHelp.wrap(text("Cookie và cache", 13f, foreground, true), "Cookie và cache", InlineHelp.text(activity, "Cookie và dữ liệu lưu trữ đi theo profile đang dùng; phiên riêng tư không chia sẻ với tab thường.")))
         val globalActions = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         globalActions.addView(actionButton("Xóa cookie", Theme.DANGER_RED) {
             sheet.confirm(
@@ -864,10 +836,6 @@ class BrowserToolsController(
         dataCard.addView(globalActions)
         body.addView(dataCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
-        body.addView(
-            text("Thống kê chặn chỉ phản ánh các request mà danh sách domain hiện tại nhận diện được; Summit chưa phân loại riêng toàn bộ tracker.", 11f, muted)
-                .apply { setPadding(dp(4), dp(2), dp(4), dp(8)) }
-        )
         applyActivePageTone(GlassSystem.currentPageBackground())
     }
 

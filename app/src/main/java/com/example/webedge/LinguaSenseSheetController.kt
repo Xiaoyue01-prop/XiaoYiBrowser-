@@ -122,7 +122,7 @@ internal class LinguaSenseSheetController(
             minHeight = dp(100); setPadding(dp(15), dp(14), dp(15), dp(14)); surface(this)
             setTextIsSelectable(!privateTab); isSaveEnabled = false
         }
-        val status = label("Dịch trên thiết bị · Không gửi văn bản lên máy chủ", 13f, true)
+        val status = label("", 13f, true).apply { visibility = View.GONE }
         val run = button("Dịch văn bản")
         val copy = button("Sao chép bản dịch").apply { visibility = if (privateTab) View.GONE else View.VISIBLE; isEnabled = false; alpha = .45f }
         val modelCard = LinearLayout(activity).apply {
@@ -140,10 +140,10 @@ internal class LinguaSenseSheetController(
         fun addModelView(view: View, margin: Int = 6) {
             modelCard.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(margin) })
         }
-        addModelView(modelTitle, 0); addModelView(modelStatus); addModelView(modelList)
+        addModelView(InlineHelp.wrap(modelTitle, "Model ngôn ngữ", label(if (privateTab) "Tab riêng tư chỉ dùng model có sẵn. Quản lý model trong tab thường."
+            else "Dùng chung với dịch hình ảnh, dịch trang web và dịch màn hình · Chỉ tải qua Wi-Fi", 12f, true)), 0)
+        addModelView(modelStatus); addModelView(modelList)
         addModelView(addModel); addModelView(refreshModels)
-        addModelView(label(if (privateTab) "Tab riêng tư chỉ dùng model có sẵn. Quản lý model trong tab thường."
-            else "Dùng chung với dịch hình ảnh · Chỉ tải qua Wi-Fi", 12f, true))
         var busy = false
         var modelBusy = false
         val modelActions = mutableListOf<View>()
@@ -205,7 +205,7 @@ internal class LinguaSenseSheetController(
                 val info = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(label(name(tag)))
-                    addView(label(if (tag == english) "Có sẵn · Không cần tải" else "Sẵn sàng ngoại tuyến", 12f, true))
+                    // Only installed models are listed; no repeated offline caption.
                 }
                 row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
                 if (tag != english && !privateTab) {
@@ -300,7 +300,7 @@ internal class LinguaSenseSheetController(
                         if (!active()) return@launch
                         status.text = "Đang dịch…"
                         val translated = translator.translate(text).awaitSense()
-                        if (active()) { result.text = translated; status.text = "Bản dịch trên thiết bị · Google Translate" }
+                        if (active()) { result.text = translated; status.text = "" }
                     } finally { translator.close() }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { if (active()) status.text = "Không thể dịch (${e.javaClass.simpleName}). Hãy thử lại." }
@@ -326,7 +326,16 @@ internal class LinguaSenseSheetController(
             addView(from, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
             addView(to, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        add(languagesRow, 0); add(input); add(run); add(status)
+        status.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                status.visibility = if (s.isNullOrBlank()) View.GONE else View.VISIBLE
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        add(languagesRow, 0); add(input)
+        add(InlineHelp.wrap(run, "Dịch văn bản", label("Dịch trên thiết bị · Không gửi văn bản lên máy chủ. Công nghệ dịch Google ML Kit.", 13f, true)))
+        add(status)
         add(label("Bản dịch", 15f)); add(result, 4); add(copy); add(modelCard)
         val page = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL

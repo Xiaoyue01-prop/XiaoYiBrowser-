@@ -159,11 +159,7 @@ class FootballSheetController(
                 LinearLayout.LayoutParams(-2, dp(34)).apply { topMargin = dp(10) }
             )
         } else {
-            card.addView(text("Nhập API key của API-Football", 13f, ink, true))
-            card.addView(
-                text("Lấy key miễn phí ở dashboard.api-football.com (100 lượt/ngày).", 12f, muted),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
-            )
+            card.addView(InlineHelp.wrap(text("Nhập API key của API-Football", 13f, ink, true), "API-Football", InlineHelp.text(activity, "Lấy key miễn phí ở dashboard.api-football.com (100 lượt/ngày).")))
             val input = EditText(activity).apply {
                 hint = "Dán key vào đây"
                 textSize = 13f
@@ -211,11 +207,7 @@ class FootballSheetController(
     private fun demoCard(page: LinearLayout): LinearLayout {
         val card = card()
         val on = FootballDemo.ID in FootballPins.pins(activity)
-        card.addView(text("Trận ảo để test", 13f, ink, true))
-        card.addView(
-            text("Arsenal vs Chelsea, 1 phút trận = 2 giây, có 4 bàn thắng. Không tốn lượt API.", 12f, muted),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
-        )
+        card.addView(InlineHelp.wrap(text("Trận ảo để test", 13f, ink, true), "Trận ảo", InlineHelp.text(activity, "Arsenal vs Chelsea, 1 phút trận = 2 giây, có 4 bàn thắng. Không tốn lượt API.")))
         card.addView(
             button(if (on) "Dừng trận ảo" else "Ghim trận ảo", if (on) muted else accent) {
                 if (on) {
@@ -238,15 +230,14 @@ class FootballSheetController(
     private fun bannerCard(): LinearLayout {
         val card = card()
         val ok = FootballLiveService.alertCanPopup(activity)
-        card.addView(text("Banner khi có sự kiện (bàn thắng, thẻ phạt)", 13f, ink, true))
-        card.addView(
-            text(
-                if (ok) "Cần bật thêm \"Banner\"/\"Hiện nổi\" cho kênh Sự kiện trận đấu nếu chip chưa bung ra."
-                else "Kênh Sự kiện trận đấu đang bị tắt hoặc hạ mức nên chip sẽ không bung ra. Hãy bật Banner/Hiện nổi.",
-                12f, if (ok) muted else BREAK_ORANGE
-            ),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
-        )
+        val bannerTitle = text("Banner sự kiện", 13f, ink, true)
+        if (ok) {
+            card.addView(InlineHelp.wrap(bannerTitle, "Banner sự kiện", InlineHelp.text(activity,
+                "Cần bật thêm \"Banner\"/\"Hiện nổi\" cho kênh Sự kiện trận đấu nếu chip chưa bung ra.")))
+        } else {
+            card.addView(bannerTitle)
+            card.addView(text("Kênh Sự kiện trận đấu đang bị tắt hoặc hạ mức nên chip sẽ không bung ra. Hãy bật Banner/Hiện nổi.", 12f, BREAK_ORANGE))
+        }
         card.addView(
             button("Mở cài đặt kênh", accent) {
                 try { activity.startActivity(FootballLiveService.alertSettingsIntent(activity)) }
@@ -264,14 +255,14 @@ class FootballSheetController(
                 "Đã bật banner: chip sẽ bung ra ở mỗi lần cập nhật."
             else -> "Đang ở mức nhẹ nhàng. Bật Banner/Hiện nổi nếu muốn chip bung ra ở mọi lần cập nhật."
         }
-        card.addView(
-            text("Thông báo tỉ số trực tiếp", 13f, ink, true),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) }
-        )
-        card.addView(
-            text(liveText, 12f, if (liveLevel == android.app.NotificationManager.IMPORTANCE_NONE) BREAK_ORANGE else muted),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }
-        )
+        val liveTitle = text("Thông báo tỉ số trực tiếp", 13f, ink, true)
+        if (liveLevel == android.app.NotificationManager.IMPORTANCE_NONE) {
+            card.addView(liveTitle)
+            card.addView(text(liveText, 12f, BREAK_ORANGE))
+        } else {
+            card.addView(InlineHelp.wrap(liveTitle, "Thông báo tỉ số", InlineHelp.text(activity, liveText)),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        }
         card.addView(
             button("Mở cài đặt kênh", accent) {
                 try { activity.startActivity(FootballLiveService.liveSettingsIntent(activity)) }

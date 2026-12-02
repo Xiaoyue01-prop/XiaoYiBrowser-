@@ -1105,19 +1105,21 @@ class MenuController(
             close()
             activity.startActivity(Intent(activity, RecoveryArchiveActivity::class.java))
         }
-        panel.body.addView(recoveryButton, LinearLayout.LayoutParams(-1, dp(44)).apply {
-            setMargins(dp(16), dp(12), dp(16), 0)
-        })
-        panel.body.addView(TextView(activity).apply {
+        val recoveryDetail = TextView(activity).apply {
             text = buildString {
                 append(RecoveryReminder.description(activity))
-                if (RecoveryReminder.due(activity)) append("\n").append(activity.getString(R.string.recovery_reminder_due))
                 append("\n").append(activity.getString(R.string.recovery_dashboard_description))
             }
             textSize = 12f
             styleSecondary(this)
             setPadding(dp(22), dp(8), dp(22), dp(8))
+        }
+        panel.body.addView(InlineHelp.wrap(recoveryButton, "Sao lưu", recoveryDetail, dp(44)), LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(dp(16), dp(12), dp(12), 0)
         })
+        if (RecoveryReminder.due(activity)) {
+            panel.body.addView(InlineHelp.text(activity, activity.getString(R.string.recovery_reminder_due)))
+        }
     }
 
     /** Dedicated thin menu artwork; notification vectors remain unchanged. */
@@ -1150,12 +1152,11 @@ class MenuController(
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(22), dp(8), dp(18), dp(8))
                 background = ripple()
-                minimumHeight = dp(60)
+                minimumHeight = dp(48)
             }
             val labels = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(TextView(activity).apply { text = title; textSize = 16f; stylePrimary(this) })
-                addView(TextView(activity).apply { text = description; textSize = 12f; styleSecondary(this) })
             }
             row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(ImageView(activity).apply {
@@ -1164,7 +1165,7 @@ class MenuController(
             }, LinearLayout.LayoutParams(dp(23), dp(23)).apply { marginStart = dp(12) })
             row.setOnClickListener { close(); action() }
             AnimationSystem.press(row, Constants.PRESS_SCALE_ROW)
-            panel.body.addView(row, LinearLayout.LayoutParams(-1, -2))
+            panel.body.addView(InlineHelp.wrap(row, title, InlineHelp.text(activity, description)), LinearLayout.LayoutParams(-1, -2))
         }
         entry("LiveSense", "Tỷ số bóng đá trực tiếp", Icons.FOOTBALL) { footballSheet.show() }
         entry("LinguaSense", "Dịch văn bản trên thiết bị", Icons.TRANSLATE) { linguaSheet.show() }
@@ -1490,7 +1491,7 @@ class MenuController(
         val p = if (selecting) {
             makePanel("Chưa chọn", null, 340, Icons.CLOSE, "Thoát chế độ chọn", headerFade = true) { exitSelect() }
         } else {
-            makePanel(title, "Chạm để mở, giữ lâu để xóa", 340, headerFade = true) { showMainPage() }
+            makePanel(title, null, 340, headerFade = true) { showMainPage() }
         }
         val iconColor = GlassSystem.pagePrimaryText(Color.WHITE)
         p.head.setPadding(p.head.paddingLeft, p.head.paddingTop, dp(14), p.head.paddingBottom)
@@ -1822,11 +1823,11 @@ class MenuController(
         val p = makePanel("Cài đặt", null, (dynamicWidth / d).toInt().coerceAtLeast(240)) { showMainPage() }
         val engines = arrayOf("Google", "Bing", "DuckDuckGo")
 
-        fun addRow(label: String, value: String, labelColor: Int, onClick: () -> Unit) {
+        fun addRow(label: String, value: String, labelColor: Int, detail: String? = null, onClick: () -> Unit) {
             val r = LinearLayout(activity)
             r.orientation = LinearLayout.HORIZONTAL
             r.gravity = Gravity.CENTER_VERTICAL
-            r.setPadding(dp(22), 0, dp(22), 0)
+            r.setPadding(dp(22), 0, dp(if (detail == null) 22 else 0), 0)
             r.background = ripple()
             val l = TextView(activity)
             l.text = label
@@ -1840,18 +1841,19 @@ class MenuController(
             v.gravity = Gravity.END
             v.setSingleLine()
             v.ellipsize = TextUtils.TruncateAt.END
-            v.maxWidth = dp(120)
+            v.maxWidth = dp(if (detail == null) 120 else 76)
             r.addView(v)
             r.setOnClickListener { onClick() }
             AnimationSystem.press(r, Constants.PRESS_SCALE_ROW)
-            p.body.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+            val item = if (detail == null) r else InlineHelp.wrap(r.apply { minimumHeight = dp(48) }, label, InlineHelp.text(activity, detail))
+            p.body.addView(item, LinearLayout.LayoutParams(-1, if (detail == null) dp(52) else -2))
         }
 
-        fun addSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+        fun addSwitchRow(label: String, checked: Boolean, detail: String? = null, onChange: (Boolean) -> Unit) {
             val r = LinearLayout(activity)
             r.orientation = LinearLayout.HORIZONTAL
             r.gravity = Gravity.CENTER_VERTICAL
-            r.setPadding(dp(22), 0, dp(14), 0)
+            r.setPadding(dp(22), 0, dp(if (detail == null) 14 else 0), 0)
             r.background = ripple()
             val l = TextView(activity)
             l.text = label
@@ -1864,7 +1866,8 @@ class MenuController(
             // Chạm vào phần còn lại của hàng cũng đảo công tắc.
             r.setOnClickListener { sw.performClick() }
             AnimationSystem.press(r, Constants.PRESS_SCALE_ROW)
-            p.body.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+            val item = if (detail == null) r else InlineHelp.wrap(r.apply { minimumHeight = dp(48) }, label, InlineHelp.text(activity, detail))
+            p.body.addView(item, LinearLayout.LayoutParams(-1, if (detail == null) dp(52) else -2))
         }
 
         addRow("Công cụ tìm kiếm", engines[store.searchEngine], fg) { chooseEngine() }
@@ -1872,35 +1875,22 @@ class MenuController(
 
 
         val autofillLabel = autofillServiceLabel()
-        addRow("Mật khẩu & tự điền", autofillLabel ?: "Chưa bật", fg) { openAutofillSettings() }
-        val autofillHint = TextView(activity)
-        autofillHint.text = if (autofillLabel == null) {
+        addRow("Mật khẩu & tự điền", autofillLabel ?: "Chưa bật", fg, detail = if (autofillLabel == null) {
             "Chọn trình quản lý mật khẩu của máy (Google, Bitwarden...) để Summit tự điền và lưu mật khẩu. Tab riêng tư không dùng tự điền."
         } else {
             "Mật khẩu do $autofillLabel quản lý, Summit không lưu mật khẩu. Tab riêng tư không dùng tự điền."
-        }
-        autofillHint.textSize = 12f
-        styleSecondary(autofillHint)
-        autofillHint.setPadding(dp(22), 0, dp(22), dp(6))
-        p.body.addView(autofillHint)
+        }) { openAutofillSettings() }
 
         addSwitchRow("Gợi ý chế độ đọc cho bài báo", store.readerHintEnabled) { enabled ->
             store.readerHintEnabled = enabled
         }
 
-        addSwitchRow("Chế độ tối", store.webDarkMode) { enabled ->
+        addSwitchRow("Chế độ tối", store.webDarkMode, detail = "Chỉ những web có giao diện tối mới đổi màu; web khác giữ nguyên để không bị đen chữ trên nền đen.") { enabled ->
             store.webDarkMode = enabled
             // Chờ công tắc nảy xong rồi mới dựng lại WebView (việc này nặng và tải lại trang).
             root.postDelayed({ host.setWebDarkMode(enabled) }, 320L)
             host.toast(if (enabled) "Đã bật chế độ tối, trang sẽ tải lại" else "Đã tắt chế độ tối, trang sẽ tải lại")
         }
-        val darkHint = TextView(activity)
-        darkHint.text = "Chỉ những web có giao diện tối mới đổi màu; web khác giữ nguyên để không bị đen chữ trên nền đen."
-        darkHint.textSize = 12f
-        styleSecondary(darkHint)
-        darkHint.setPadding(dp(22), 0, dp(22), dp(6))
-        p.body.addView(darkHint)
-
         addButtons(p, panelButton("Xóa dữ liệu app", Theme.DANGER_RED) { confirmClear() }, panelButton("Xong", accent) { close() })
         showPanel(p)
     }

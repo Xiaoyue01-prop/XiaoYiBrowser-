@@ -147,14 +147,13 @@ internal class NotifyMeSheetController(
         val r = row()
         val text = column().apply {
             addView(label(title, 15f, bold = true))
-            add(this, label(detail, 12f, true), 3)
         }
         r.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
         val switch = GlassSystem.GlassSwitch(activity, density, GlassSystem.isDarkPage(), accent, checked, onChange)
         switch.contentDescription = title
         tones += { color -> switch.setTone(GlassSystem.isDarkPage(color)) }
         r.addView(switch, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
-        add(parent, r)
+        add(parent, InlineHelp.wrap(r, title, label(detail, 12f, true)))
     }
     private fun pageCard(draft: NotifyMeDraft, status: String, onTap: (() -> Unit)? = null): LinearLayout = card().apply {
         val r = row()
@@ -197,13 +196,11 @@ internal class NotifyMeSheetController(
             }
         }
         r.addView(interval, LinearLayout.LayoutParams(-2, -2))
-        add(settings, r)
+        add(settings, InlineHelp.wrap(r, "Chu kỳ kiểm tra", label("Lịch nền cố định 1 giờ. Android có thể trì hoãn. Live Update luôn được yêu cầu khi có chương/tập mới nếu hệ thống hỗ trợ.", 12f, true)))
         divider(settings)
         toggle(settings, "Hybrid", "Theo dõi dự phòng khi ngoại tuyến", draft.hybrid) { change(draft.copy(hybrid = it)) }
         divider(settings)
-        add(settings, label("Live Update luôn được yêu cầu khi có chương/tập mới nếu hệ thống hỗ trợ.", 13f, true), 6)
-        divider(settings)
-        toggle(settings, "Instant Open", "Tải trước trang khi có chương hoặc tập mới", draft.instantOpen) {
+        toggle(settings, "Instant Open", "Tải trước trang khi có chương hoặc tập mới. Cài đặt lưu trên máy này.", draft.instantOpen) {
             change(draft.copy(instantOpen = it))
         }
         return settings
@@ -356,13 +353,11 @@ internal class NotifyMeSheetController(
                                 add(item, label("$unit ${rule.optString("latest")} · ${rule.optString("latest_url")}", 13f, true), 5)
                                 add(item, button("Phân tích lại") { if (!busy) { preview = null; previewPage(); redraw() } }.apply { isEnabled = !busy }, 8)
                             } else {
-                                add(item, label("AI chọn danh sách tập/chương; server kiểm tra lại trang công khai.", 13f, true))
-                                add(item, button(if (busy) "Đang xử lý…" else "AI phân tích", primary = true) { previewPage() }.apply { isEnabled = !busy }, 8)
+                                add(item, InlineHelp.wrap(button(if (busy) "Đang xử lý…" else "AI phân tích", primary = true) { previewPage() }.apply { isEnabled = !busy }, "AI phân tích", label("AI chọn danh sách tập/chương; server kiểm tra lại trang công khai.", 13f, true)), 8)
                             }
                         }
                         add(body, item)
                         add(body, settings(d) { draft = it }, 14)
-                        add(body, label("Lịch nền cố định 1 giờ. Instant Open lưu trên máy này.", 12f, true), 8)
                         val save = button("Đăng ký theo dõi trên server", primary = true) {
                             val ticket = preview?.optJSONObject("ticket") ?: return@button
                             if (!sourceOK()) { toast("Trang đã thay đổi, hãy phân tích lại"); return@button }
@@ -389,8 +384,7 @@ internal class NotifyMeSheetController(
                 }
                 1 -> {
                     add(body, card().apply {
-                        add(this, label(if (listLoaded) "${registered.size} đã đăng ký" else "Danh sách theo dõi", 20f, bold = true))
-                        add(this, label("Đọc trên máy mỗi giờ · Android có thể trì hoãn.", 13f, true), 4)
+                        add(this, InlineHelp.wrap(label(if (listLoaded) "${registered.size} đã đăng ký" else "Danh sách theo dõi", 20f, bold = true), "Danh sách theo dõi", label("Đọc trên máy mỗi giờ · Android có thể trì hoãn.", 13f, true)))
                         add(this, label(lastRunText(), 13f, true).also { lastRunLabel = it }, 4)
                         if (blockedUploads > 0) {
                             add(this, label("$blockedUploads cập nhật bị máy chủ từ chối. Đồng bộ danh sách để thử lại.", 13f, true), 4)
@@ -426,12 +420,10 @@ internal class NotifyMeSheetController(
                         }
                         if (expandedWatch == url) {
                             divider(item)
-                            add(item, label("Lịch đọc trên máy mỗi giờ", 13f, true))
                             val watchId = saved.id
                             sheetAccount?.let { account ->
                                 var options = NotifyReleaseOptions.get(activity, account, watchId)
-                                add(item, label("Live Update tự động khi có chương/tập mới.", 13f, true), 6)
-                                toggle(item, "Instant Open", "Tải trước trang khi có chương hoặc tập mới", options.instantOpen) {
+                                toggle(item, "Instant Open", "Tải trước trang khi có chương hoặc tập mới. Lịch đọc mỗi giờ; Live Update tự động khi có tập mới.", options.instantOpen) {
                                     if (!active()) return@toggle
                                     options = options.copy(instantOpen = it)
                                     options.save(activity, account, watchId)
@@ -459,7 +451,7 @@ internal class NotifyMeSheetController(
                     val items = NotifyMePreviewLater.list()
                     if (saved.isEmpty() && items.isEmpty()) add(body, card().apply {
                         add(this, label("Chưa có nội dung xem sau", 16f, bold = true))
-                        add(this, label("Chỉ lưu khi bạn bấm Xem sau trên thông báo.", 13f, true), 6)
+                        // Empty state needs no second instructional line.
                     })
                     if (sheetAccount != null) saved.forEach { item ->
                         add(body, card().apply {
