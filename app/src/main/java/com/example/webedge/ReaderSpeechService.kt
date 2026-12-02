@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -35,18 +34,6 @@ class ReaderSpeechService : Service() {
     companion object {
         private const val TAG = "SummitReaderSpeech"
         private const val GOOGLE_TTS = "com.google.android.tts"
-
-        /** Only tests whether the Google service is visible/enabled, not whether it can speak. */
-        internal fun googleEngineAvailable(context: Context): Boolean =
-            context.packageManager.queryIntentServices(
-                Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE).setPackage(GOOGLE_TTS),
-                PackageManager.ResolveInfoFlags.of(0L)
-            ).any { it.serviceInfo?.enabled == true && it.serviceInfo?.applicationInfo?.enabled == true }
-
-        internal fun googleEngineIssue(context: Context): String? = runCatching {
-            if (googleEngineAvailable(context)) null
-            else "Google TTS chưa cài hoặc bị tắt. Kiểm tra cài đặt (RS10)."
-        }.getOrElse { "Không kiểm tra được Google TTS (RS10)." }
         private const val START = "reader.speech.START"
         private const val PLAY = "reader.speech.PLAY"
         private const val PAUSE = "reader.speech.PAUSE"
@@ -104,12 +91,8 @@ class ReaderSpeechService : Service() {
     private var rangeBase = 0
     private var dead = false
     private val pauseTimeout = Runnable { finish() }
-    private var initializingGoogle = false
-    private val startupTimeout = Runnable {
-        fail(if (initializingGoogle) "Google TTS không phản hồi. Kiểm tra cài đặt (RS12)."
-            else "Quá thời gian chuẩn bị giọng đọc (RS02)")
-    }
-    private val utteranceTimeout = Runnable { fail("Giọng đọc không phản hồi (RS07)") }
+    private val startupTimeout = Runnable { fail("Quá thời gian chuẩn bị (RS02). Kiểm tra Google TTS.") }
+    private val utteranceTimeout = Runnable { fail("Giọng đọc không phản hồi (RS07). Kiểm tra Google TTS.") }
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { pause() }
     }
@@ -164,11 +147,9 @@ class ReaderSpeechService : Service() {
         tts?.shutdown(); tts = null
         releaseFocus()
         request = value; queue = null; ready = false; playing = true; speed = 1f
-        initializingGoogle = false
         ReaderLiveUpdate.cancel(this)
         session.isActive = true
         if (!publish(true)) return
-        googleEngineIssue(this)?.let { fail(it); return }
         main.postDelayed(startupTimeout, 25000L)
         Log.d(TAG, "Preparing local language identification")
         // The unbundled language model may not have been downloaded yet. Only use an explicit
@@ -197,44 +178,36 @@ class ReaderSpeechService : Service() {
         if (locale == null) { fail("Chưa nhận diện được ngôn ngữ bài viết. Kiểm tra model ML Kit (RS03)"); return }
         queue = ReaderSpeechQueue(value.text, locale)
         if (queue?.finished != false) { fail("Bài viết không có văn bản để đọc (RS03)"); return }
-        Log.d(TAG, "Initializing Google TTS")
-        initializingGoogle = true
-        main.removeCallbacks(startupTimeout)
-        main.postDelayed(startupTimeout, 25000L)
+        Log.d(TAG, "Initializing offline TTS")
         try {
-            tts = TextToSpeech(applicationContext, TextToSpeech.OnInitListener { result ->
-                main.post {
-                    if (!dead && token == generation && request != null) initVoice(result, locale)
-                }
-            }, GOOGLE_TTS)
-        } catch (e: Exception) { fail("Không khởi tạo được Google TTS (RS12).") }
+            tts = TextToSpeech(applicationContext) { result -> main.post {
+                if (!dead && token == generation && request != null) initVoice(result, locale)
+            } }
+        } catch (e: Exception) { fail("Không khởi tạo được TTS (RS04). Kiểm tra Google TTS.") }
     }
 
     private fun initVoice(result: Int, locale: Locale) {
-        val engine = tts ?: run { fail("Google TTS chưa sẵn sàng (RS12)."); return }
+        val engine = tts ?: run { fail("Dịch vụ giọng đọc chưa sẵn sàng (RS04)"); return }
         main.removeCallbacks(startupTimeout)
-        initializingGoogle = false
-        // getDefaultEngine is public; it does not identify the actually bound engine.
-        // Android may fall back from the requested engine. Require the known working
-        // default configuration rather than silently reading through an OEM engine.
-        val defaultEngine = runCatching { engine.defaultEngine }.getOrNull()
-        if (defaultEngine.isNullOrBlank()) {
-            fail("Không xác định được TTS mặc định (RS12)."); return
+        if (result != TextToSpeech.SUCCESS) {
+            fail("TTS không khởi tạo được (RS04). Kiểm tra Google TTS."); return
         }
-        if (defaultEngine != GOOGLE_TTS) {
-            fail("Hãy chọn Google làm TTS mặc định (RS11)."); return
-        }
-        if (result != TextToSpeech.SUCCESS) { fail("Không kết nối được Google TTS (RS12)."); return }
-        googleEngineIssue(this)?.let { fail(it); return }
-        val voices = runCatching { engine.voices.orEmpty() }.getOrElse {
-            fail("Không lấy được danh sách giọng Google TTS (RS12)."); return
-        }
+        // Advisory only: this is the system default, not the actual bound engine.
+        // A missing or unexpected value must never prevent voice selection/playback.
+        runCatching {
+            val defaultEngine = engine.defaultEngine
+            Log.d(TAG, "TTS default: $defaultEngine")
+            if (!defaultEngine.isNullOrBlank() && defaultEngine != GOOGLE_TTS) {
+                Toast.makeText(applicationContext, "TTS mặc định không phải Google. Nếu không đọc được, hãy đổi sang Google TTS.", Toast.LENGTH_LONG).show()
+            }
+        }.onFailure { Log.w(TAG, "TTS default diagnostic unavailable", it) }
+        val voices = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
         val voice = voices.filter { !it.isNetworkConnectionRequired && it.locale.language == locale.language &&
             !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
             .sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale == locale }.thenByDescending { it.quality })
             .firstOrNull { candidate -> runCatching { engine.setVoice(candidate) == TextToSpeech.SUCCESS }.getOrDefault(false) }
         if (voice == null) {
-            fail("Chưa có giọng offline ${locale.displayLanguage}. Tải giọng Google TTS (RS05)."); return
+            fail("Chưa có giọng đọc offline cho ${locale.displayLanguage}. Kiểm tra giọng offline của Google TTS (RS05)"); return
         }
         engine.setAudioAttributes(attrs)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -249,7 +222,7 @@ class ReaderSpeechService : Service() {
                 main.removeCallbacks(utteranceTimeout); queue?.next(); speak()
             } }
             @Deprecated("Android callback")
-            override fun onError(id: String?) { main.post { if (id != null && id == utterance) fail("Không phát được giọng đọc (RS07)") } }
+            override fun onError(id: String?) { main.post { if (id != null && id == utterance) fail("Không phát được giọng đọc (RS07). Kiểm tra Google TTS.") } }
             override fun onRangeStart(id: String?, start: Int, end: Int, frame: Int) { main.post {
                 if (id != null && id == utterance && playing) queue?.range(rangeBase, start)
             } }
@@ -289,7 +262,7 @@ class ReaderSpeechService : Service() {
             engine.speak(q.remaining, TextToSpeech.QUEUE_FLUSH, Bundle(), id) == TextToSpeech.SUCCESS
         }.getOrDefault(false)
         if (!started) {
-            fail("Không phát được giọng đọc (RS07)"); return
+            fail("Không phát được giọng đọc (RS07). Kiểm tra Google TTS."); return
         }
         publish(true)
     }
