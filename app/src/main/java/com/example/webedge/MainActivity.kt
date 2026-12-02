@@ -2179,6 +2179,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                     LiveKind.DOWNLOAD -> menu.showLiveDownloads()
                     LiveKind.FOOTBALL -> menu.showLiveFootball()
                     LiveKind.READER -> openReader(null)
+                    LiveKind.READER_AUDIO -> Unit // The card handles playback controls in place.
                     LiveKind.VIDEO, LiveKind.MUSIC -> {
                         if (event.paused) WebMediaHub.jsRunner?.invoke(mediaJs("play()"))
                         // Media is tab-scoped in LiveEventHub, so its page is already in the foreground.

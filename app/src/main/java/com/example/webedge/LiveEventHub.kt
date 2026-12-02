@@ -5,7 +5,7 @@ import android.os.Looper
 import android.os.SystemClock
 
 /** Loại sự kiện đang chạy, mỗi loại có icon riêng hiện trên orb thay cho vòng nhẫn. */
-internal enum class LiveKind { DOWNLOAD, READER, FOOTBALL, VIDEO, MUSIC }
+internal enum class LiveKind { DOWNLOAD, READER, READER_AUDIO, FOOTBALL, VIDEO, MUSIC }
 
 /**
  * Một sự kiện đang chạy trong app (tải file, tiến độ đọc, trận bóng đá...).
@@ -24,7 +24,9 @@ internal data class LiveEvent(
     val tabId: Long? = null,
     val pageKey: String? = null,
     /** Lúc sự kiện bắt đầu (hub tự gán ở lần đăng đầu tiên, các lần cập nhật sau giữ nguyên). */
-    val startedAt: Long = 0L
+    val startedAt: Long = 0L,
+    val preparing: Boolean = false,
+    val playbackSpeed: Float? = null
 )
 
 /**
@@ -97,7 +99,12 @@ internal object LiveEventHub {
 
     fun findVisible(key: String): LiveEvent? = events[key]?.takeIf(::isVisible)
 
-    private fun isVisible(event: LiveEvent): Boolean = event.tabId == null || event.tabId == activeTabId
+    private fun isVisible(event: LiveEvent): Boolean {
+        if (event.tabId != null && event.tabId != activeTabId) return false
+        if (event.kind != LiveKind.READER || event.pageKey == null) return true
+        // Restore the scroll progress card automatically when its audio session ends.
+        return events.values.none { it.kind == LiveKind.READER_AUDIO && it.pageKey == event.pageKey }
+    }
 
     private fun onMain(change: () -> Boolean) {
         main.post {

@@ -33,8 +33,17 @@ import java.util.concurrent.Executors
 
 /** Native media session for local TTS; no Activity/WebView reference or persistent article data. */
 class ReaderSpeechService : Service() {
-    internal data class Request(val url: String, val title: String, val text: String, val languageHint: String = "")
-    internal data class Status(val url: String, val playing: Boolean, val speed: Float, val preparing: Boolean = false, val progress: Int = 0)
+    internal data class Request(val url: String, val title: String, val text: String, val languageHint: String = "") {
+        val sessionKey = "reader-audio:${UUID.randomUUID()}"
+    }
+    internal data class Status(
+        val sessionKey: String,
+        val url: String,
+        val playing: Boolean,
+        val speed: Float,
+        val preparing: Boolean,
+        val progress: Int = 0
+    )
     companion object {
         private const val TAG = "SummitReaderSpeech"
         private const val START = "reader.speech.START"
@@ -44,6 +53,8 @@ class ReaderSpeechService : Service() {
         private const val PREVIOUS = "reader.speech.PREVIOUS"
         private const val STOP = "reader.speech.STOP"
         private const val SPEED = "reader.speech.SPEED"
+        private const val EXTRA_SPEED = "reader.speech.speed"
+        private const val EXTRA_SESSION_KEY = "reader.speech.sessionKey"
         private const val CHANNEL = "summit_reader_speech"
         private const val ID = 0x5EAE
         private var pending: Request? = null
@@ -51,26 +62,41 @@ class ReaderSpeechService : Service() {
         internal fun trace(stage: String) { Log.i(TAG, stage) }
         internal var status: Status? = null
             private set
+        internal val speeds = listOf(.75f, 1f, 1.25f, 1.5f, 2f)
+        internal fun speedLabel(speed: Float) = "${speed.toString().removeSuffix(".0")}×"
+
         internal fun start(context: Context, request: Request): Boolean {
+            val previousPending = pending
+            val previousStatus = status
             pending = request
-            status = Status(request.url, false, 1f, preparing = true)
+            status = Status(request.sessionKey, request.url, false, 1f, preparing = true)
             trace("START_REQUEST")
             return runCatching {
                 context.startForegroundService(Intent(context, ReaderSpeechService::class.java).setAction(START))
                 trace("START_DISPATCHED")
                 true
-            }.getOrElse { pending = null; status = null; trace("RS01: ${it.javaClass.simpleName}"); false }
+            }.getOrElse {
+                pending = previousPending
+                status = previousStatus
+                trace("RS01: ${it.javaClass.simpleName}")
+                false
+            }
         }
         internal fun toggle(context: Context) = send(context, if (status?.playing == true) PAUSE else PLAY)
-        internal fun speed(context: Context) = send(context, SPEED)
+        internal fun setSpeed(context: Context, value: Float) = send(context, SPEED, value)
         internal fun stop(context: Context) {
+            LiveEventHub.removeWhere { it.kind == LiveKind.READER_AUDIO }
             pending = null
             status = null
             trace("STOP_REQUEST")
             context.stopService(Intent(context, ReaderSpeechService::class.java))
         }
-        private fun send(context: Context, action: String) {
-            if (status != null) runCatching { context.startService(Intent(context, ReaderSpeechService::class.java).setAction(action)) }
+        private fun send(context: Context, action: String, speed: Float? = null) {
+            val current = status ?: return
+            val intent = Intent(context, ReaderSpeechService::class.java).setAction(action)
+                .putExtra(EXTRA_SESSION_KEY, current.sessionKey)
+            if (speed != null) intent.putExtra(EXTRA_SPEED, speed)
+            runCatching { context.startService(intent) }
         }
     }
 
@@ -110,6 +136,7 @@ class ReaderSpeechService : Service() {
         override fun run() {
             if (playing && ready && request != null) {
                 publishPlaybackState()
+                publishLiveEvent()
                 main.postDelayed(this, 1000L)
             }
         }
@@ -135,7 +162,12 @@ class ReaderSpeechService : Service() {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = play()
                 override fun onPause() = pause()
-                override fun onStop() = finish()
+                override fun onStop() {
+                    if (request?.sessionKey == status?.sessionKey) finish()
+                }
+                override fun onCustomAction(action: String, extras: Bundle?) {
+                    if (action == STOP) onStop()
+                }
                 override fun onSkipToNext() = skip(true)
                 override fun onSkipToPrevious() = skip(false)
                 override fun onSetPlaybackSpeed(value: Float) { changeSpeed(value) }
@@ -149,6 +181,11 @@ class ReaderSpeechService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val commandKey = intent?.getStringExtra(EXTRA_SESSION_KEY)
+        if (commandKey != null && (commandKey != request?.sessionKey || commandKey != status?.sessionKey)) {
+            if (request == null && pending == null) stopSelf(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             START -> {
                 Log.i(TAG, "RS_SERVICE: start received")
@@ -162,10 +199,7 @@ class ReaderSpeechService : Service() {
             NEXT -> skip(true)
             PREVIOUS -> skip(false)
             STOP -> finish()
-            SPEED -> {
-                val speeds = listOf(.75f, 1f, 1.25f, 1.5f, 2f)
-                changeSpeed(speeds[(speeds.indexOf(speed) + 1) % speeds.size])
-            }
+            SPEED -> changeSpeed(intent.getFloatExtra(EXTRA_SPEED, Float.NaN))
             else -> if (request == null) finish()
         }
         return START_NOT_STICKY
@@ -173,6 +207,7 @@ class ReaderSpeechService : Service() {
 
     private fun begin(value: Request) {
         trace("BEGIN")
+        request?.let { LiveEventHub.remove(it.sessionKey) }
         generation++
         val token = generation
         main.removeCallbacks(pauseTimeout)
@@ -332,7 +367,13 @@ class ReaderSpeechService : Service() {
                 }
             }
             p.setOnCompletionListener { if (token == generation && player === p) finish() }
-            p.setOnSeekCompleteListener { if (token == generation && player === p) { seeking = false; publishPlaybackState() } }
+            p.setOnSeekCompleteListener {
+                if (token == generation && player === p) {
+                    seeking = false
+                    publishPlaybackState()
+                    publishLiveEvent()
+                }
+            }
             p.prepareAsync()
         } catch (e: Exception) { Log.w(TAG, "MediaPlayer prepare", e); fail("Không mở được âm thanh (RS15)") }
     }
@@ -401,6 +442,7 @@ class ReaderSpeechService : Service() {
             PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT or
             PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SET_PLAYBACK_SPEED or PlaybackState.ACTION_SEEK_TO or
             PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND)
+            .addCustomAction(PlaybackState.CustomAction.Builder(STOP, "Dừng đọc", R.drawable.ic_reader_stop).build())
             .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, position(), if (playing) speed else 0f,
                 android.os.SystemClock.elapsedRealtime()).build())
     }
@@ -408,13 +450,43 @@ class ReaderSpeechService : Service() {
     private fun openApp(): PendingIntent = PendingIntent.getActivity(this, ID,
         Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    private fun actionIntent(action: String): PendingIntent = PendingIntent.getService(this, action.hashCode(),
-        Intent(this, ReaderSpeechService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun actionIntent(action: String): PendingIntent {
+        val sessionKey = request?.sessionKey
+        val intent = Intent(this, ReaderSpeechService::class.java).setAction(action)
+            .putExtra(EXTRA_SESSION_KEY, sessionKey)
+        return PendingIntent.getService(this, (action + sessionKey).hashCode(), intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun publishLiveEvent() {
+        val item = request ?: return
+        val state = status?.takeIf { it.sessionKey == item.sessionKey } ?: return
+        val progress = if (state.preparing) state.progress / 100f
+            else if (duration > 0L) position().toFloat() / duration else null
+        val subtitle = when {
+            state.preparing -> "Đang chuẩn bị · ${state.progress}%"
+            state.playing -> "Đang đọc"
+            else -> "Đã tạm dừng"
+        }
+        LiveEventHub.post(LiveEvent(
+            key = item.sessionKey,
+            kind = LiveKind.READER_AUDIO,
+            title = item.title,
+            subtitle = subtitle,
+            progress = progress,
+            paused = !state.preparing && !state.playing,
+            pageKey = LiveEventHub.pageKeyOf(item.url),
+            preparing = state.preparing,
+            playbackSpeed = state.speed
+        ))
+    }
+
     private fun publish(wantsForeground: Boolean): Boolean {
         val item = request ?: return false
+        if (status?.sessionKey != item.sessionKey) return false
         val progress = if (chunks.isEmpty()) 0 else completed * 100 / chunks.size
-        status = Status(item.url, playing, speed, preparing = !ready, progress = progress)
-        val subtitle = if (!ready) "Đang chuẩn bị · $progress%" else "${speed}×"
+        status = Status(item.sessionKey, item.url, playing, speed, preparing = !ready, progress = progress)
+        val subtitle = if (!ready) "Đang chuẩn bị · $progress%" else speedLabel(speed)
         val builder = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat_reader)
             .setContentTitle(if (ready) item.title else "Đang chuẩn bị bài đọc").setContentText(subtitle).setContentIntent(openApp())
             .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).setShowWhen(false)
@@ -431,6 +503,7 @@ class ReaderSpeechService : Service() {
                 .addAction(Notification.Action.Builder(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                     if (playing) "Tạm dừng" else "Tiếp tục", actionIntent(if (playing) PAUSE else PLAY)).build())
                 .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "Tiến 15 giây", actionIntent(NEXT)).build())
+                .addAction(Notification.Action.Builder(R.drawable.ic_reader_stop, "Dừng đọc", actionIntent(STOP)).build())
                 .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
         }
         val n = builder.build()
@@ -442,6 +515,7 @@ class ReaderSpeechService : Service() {
                 if (!wantsForeground && foreground) { stopForeground(STOP_FOREGROUND_DETACH); foreground = false }
                 manager.notify(ID, n)
             }
+            publishLiveEvent()
             true
         }.getOrElse { Log.w(TAG, "RS08 media: ${it.javaClass.simpleName}"); fail("Không thể hiển thị phiên phát media (RS08)"); false }
     }
@@ -453,18 +527,27 @@ class ReaderSpeechService : Service() {
     }
     private fun finish() {
         trace("SESSION_FINISH")
-        generation++; playing = false; ready = false; request = null; queue = null; status = null
+        clearLiveSession()
+        generation++; playing = false; ready = false; request = null; queue = null
         main.removeCallbacks(pauseTimeout); main.removeCallbacks(startupTimeout)
         cancelUtterance(); releaseFocus(); tts?.shutdown(); tts = null; clearAudio()
         session.isActive = false
-        stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; manager.cancel(ID); stopSelf()
+        stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; manager.cancel(ID)
+        if (pending == null) stopSelf()
     }
     override fun onTaskRemoved(rootIntent: Intent?) { if (!playing && ready) finish() }
     override fun onDestroy() {
         trace("SERVICE_DESTROY")
-        dead = true; generation++; status = null; request = null; queue = null
+        clearLiveSession()
+        dead = true; generation++; request = null; queue = null
         main.removeCallbacksAndMessages(null); cancelUtterance(); releaseFocus(); tts?.shutdown(); tts = null; clearAudio()
         unregisterReceiver(noisy); session.isActive = false; session.release(); manager.cancel(ID)
         super.onDestroy()
+    }
+
+    private fun clearLiveSession() {
+        val key = request?.sessionKey ?: return
+        LiveEventHub.remove(key)
+        if (status?.sessionKey == key) status = null
     }
 }

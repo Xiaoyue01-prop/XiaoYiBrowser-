@@ -34,6 +34,12 @@ class OrbMenuController internal constructor(
         val events = card?.let { LiveEventHub.visible() }
         val top = if (events == null) LiveEventHub.top() else events.firstOrNull()
         glyph.setLive(top?.kind, top?.progress)
+        val description = if (top?.kind == LiveKind.READER_AUDIO) {
+            "Mở điều hướng nhanh. Giữ để điều khiển bài đọc"
+        } else {
+            "Mở điều hướng nhanh"
+        }
+        if (mainBtn.contentDescription != description) mainBtn.contentDescription = description
         if (card != null && events != null && !card.refresh(events)) dismissLiveCard(immediate = true)
     }
 
@@ -233,7 +239,11 @@ class OrbMenuController internal constructor(
         }
         if (!card.refresh(events)) return
         val width = minOf(dp(420), (rootLayout.width - dp(24)).coerceAtLeast(1))
-        val height = dp(LiveActivityCard.CARD_HEIGHT_DP)
+        val height = dp(if (events.any { it.kind == LiveKind.READER_AUDIO }) {
+            LiveActivityCard.CARD_WITH_READER_CONTROLS_HEIGHT_DP
+        } else {
+            LiveActivityCard.CARD_HEIGHT_DP
+        })
         val rootWindow = IntArray(2)
         val orbWindow = IntArray(2)
         rootLayout.getLocationInWindow(rootWindow)

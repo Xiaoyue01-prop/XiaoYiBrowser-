@@ -901,13 +901,13 @@ internal class ReaderModeController(
                     }
                 }, LinearLayout.LayoutParams(-1, dp(48)))
                 if (sameArticle && speech != null && !speech.preparing) {
-                    body.addView(menuRow(Icons.TUNE, "Tốc độ đọc", panelText("${speech.speed}×", 13f, false, secondary = true)) {
+                    body.addView(menuRow(Icons.TUNE, "Tốc độ đọc", panelText(ReaderSpeechService.speedLabel(speech.speed), 13f, false, secondary = true)) {
                         closeSurface()
-                        ReaderSpeechService.speed(activity)
+                        showReaderSpeechSpeedPicker(activity, speech.sessionKey)
                     }, LinearLayout.LayoutParams(-1, dp(48)))
-                    body.addView(menuRow(Icons.CLOSE, "Dừng đọc", null) {
+                    body.addView(menuRow(Icons.MEDIA_STOP, "Dừng đọc", null) {
                         closeSurface()
-                        ReaderSpeechService.stop(activity)
+                        if (ReaderSpeechService.status?.sessionKey == speech.sessionKey) ReaderSpeechService.stop(activity)
                     }, LinearLayout.LayoutParams(-1, dp(48)))
                 }
             }

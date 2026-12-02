@@ -54,8 +54,12 @@ internal class LiveActivityCard(
     private val captionView = TextView(context)
     private val bar = ProgressBarView(context, Color.argb(60, Color.red(textColor), Color.green(textColor), Color.blue(textColor)))
     private val openBtn = FrameLayout(context)
+    private val readerControls = LinearLayout(context)
+    private val speedButton = TextView(context)
+    private val playbackButton = ImageView(context)
+    private val stopButton = TextView(context)
     private val dots = PageDots(context, textColor, d)
-    val contentViews: List<View> = listOf(bottomGlow, glow, iconView, column, openBtn, dots)
+    val contentViews: List<View> = listOf(bottomGlow, glow, iconView, column, openBtn, readerControls, dots)
 
     init {
         ElasticPull.menu(this)
@@ -130,6 +134,7 @@ internal class LiveActivityCard(
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             rightMargin = dp(16)
         })
+        setupReaderControls()
         addView(dots, LayoutParams(dp(10), -1).apply {
             gravity = Gravity.END
             rightMargin = dp(14)
@@ -137,6 +142,53 @@ internal class LiveActivityCard(
     }
 
     private var pageCount = 0
+
+    private fun setupReaderControls() {
+        readerControls.apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        for (label in listOf(speedButton, stopButton)) {
+            label.gravity = Gravity.CENTER
+            label.setTextColor(textColor)
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            label.minWidth = dp(48)
+            label.setPadding(dp(10), 0, dp(10), 0)
+        }
+        speedButton.contentDescription = "Tốc độ đọc"
+        playbackButton.scaleType = ImageView.ScaleType.FIT_CENTER
+        playbackButton.setPadding(dp(14), dp(14), dp(14), dp(14))
+        stopButton.compoundDrawablePadding = dp(6)
+        configureReaderControl(speedButton) {
+            currentReaderSession()?.let { showReaderSpeechSpeedPicker(context, it.sessionKey) }
+        }
+        configureReaderControl(playbackButton) {
+            if (currentReaderSession()?.preparing == false) ReaderSpeechService.toggle(context)
+        }
+        configureReaderControl(stopButton) {
+            if (currentReaderSession() != null) ReaderSpeechService.stop(context)
+        }
+        readerControls.addView(speedButton, LinearLayout.LayoutParams(-2, dp(48)))
+        readerControls.addView(playbackButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+        readerControls.addView(stopButton, LinearLayout.LayoutParams(-2, dp(48)))
+        addView(readerControls, LayoutParams(-1, dp(48), Gravity.BOTTOM).apply {
+            bottomMargin = dp(8)
+        })
+    }
+
+    private fun configureReaderControl(view: View, action: () -> Unit) {
+        view.isFocusable = true
+        view.background = context.roundedPressBackground(isNight, insetHDp = 3f, insetVDp = 4f)
+        view.setOnClickListener { action() }
+        AnimationSystem.press(view, Constants.PRESS_SCALE_ROW)
+    }
+
+    private fun currentReaderSession(): ReaderSpeechService.Status? {
+        val event = shown?.key?.let(LiveEventHub::findVisible)?.takeIf { it.kind == LiveKind.READER_AUDIO }
+            ?: return null
+        return ReaderSpeechService.status?.takeIf { it.sessionKey == event.key }
+    }
 
     override fun canScrollVertically(direction: Int): Boolean =
         if (direction < 0) index > 0 else index + 1 < pageCount
@@ -146,11 +198,27 @@ internal class LiveActivityCard(
         val showDots = count > 1
         val needsInsetUpdate = showDots != (dots.visibility == View.VISIBLE)
         dots.setPages(count, index)
-        if (needsInsetUpdate) {
-            (openBtn.layoutParams as LayoutParams).rightMargin = dp(if (showDots) 28 else 16)
-            (column.layoutParams as LayoutParams).rightMargin = dp(if (showDots) 96 else 84)
-            requestLayout()
+        if (needsInsetUpdate) updateContentLayout(shown?.kind)
+    }
+
+    private fun updateContentLayout(kind: LiveKind?) {
+        val isReaderAudio = kind == LiveKind.READER_AUDIO
+        val showDots = dots.visibility == View.VISIBLE
+        (openBtn.layoutParams as LayoutParams).rightMargin = dp(if (showDots) 28 else 16)
+        (column.layoutParams as LayoutParams).apply {
+            gravity = if (isReaderAudio) Gravity.TOP else Gravity.CENTER_VERTICAL
+            topMargin = if (isReaderAudio) dp(12) else 0
+            rightMargin = dp(if (isReaderAudio) {
+                if (showDots) 36 else 24
+            } else {
+                if (showDots) 96 else 84
+            })
         }
+        (iconView.layoutParams as LayoutParams).apply {
+            gravity = Gravity.START or (if (isReaderAudio) Gravity.TOP else Gravity.CENTER_VERTICAL)
+            topMargin = if (isReaderAudio) dp(19) else 0
+        }
+        requestLayout()
     }
 
     /** Trả false khi không còn phiên hiển thị. */
@@ -165,7 +233,9 @@ internal class LiveActivityCard(
     }
 
     private fun bind(event: LiveEvent) {
-        if (shown?.kind != event.kind) bindKind(event.kind)
+        val previous = shown
+        if (previous?.kind != event.kind) bindKind(event.kind)
+        if (event.kind == LiveKind.READER_AUDIO) bindReaderControls(event, previous)
         val title = event.title.ifBlank { labelOf(event.kind) }
         if (!TextUtils.equals(titleView.text, title)) titleView.text = title
         val progress = event.progress?.coerceIn(0f, 1f)
@@ -176,7 +246,33 @@ internal class LiveActivityCard(
         shown = event
     }
 
+    private fun bindReaderControls(event: LiveEvent, previous: LiveEvent?) {
+        val changedKind = previous?.kind != event.kind
+        if (changedKind || previous?.preparing != event.preparing) {
+            speedButton.visibility = if (event.preparing) View.GONE else View.VISIBLE
+            playbackButton.visibility = speedButton.visibility
+            stopButton.text = if (event.preparing) "Hủy" else "Dừng"
+            stopButton.contentDescription = if (event.preparing) "Hủy chuẩn bị bài đọc" else "Dừng đọc"
+            val icon = PathIcon(if (event.preparing) Icons.CLOSE else Icons.MEDIA_STOP, textColor)
+                .apply { setBounds(0, 0, dp(18), dp(18)) }
+            stopButton.setCompoundDrawablesRelative(icon, null, null, null)
+        }
+        if (changedKind || previous?.paused != event.paused) {
+            playbackButton.setImageDrawable(PathIcon(if (event.paused) Icons.MEDIA_PLAY else Icons.MEDIA_PAUSE, textColor))
+            playbackButton.contentDescription = if (event.paused) "Tiếp tục đọc" else "Tạm dừng đọc"
+        }
+        if (changedKind || previous?.playbackSpeed != event.playbackSpeed) {
+            val label = ReaderSpeechService.speedLabel(event.playbackSpeed ?: 1f)
+            speedButton.text = label
+            speedButton.contentDescription = "Tốc độ đọc $label"
+        }
+    }
+
     private fun bindKind(kind: LiveKind) {
+        val isReaderAudio = kind == LiveKind.READER_AUDIO
+        openBtn.visibility = if (isReaderAudio) View.GONE else View.VISIBLE
+        readerControls.visibility = if (isReaderAudio) View.VISIBLE else View.GONE
+        updateContentLayout(kind)
         val accent = accentOf(kind)
         iconView.setImageDrawable(PathIcon(Icons.live(kind), Color.WHITE))
         glow.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0, 0)).apply {
@@ -200,6 +296,7 @@ internal class LiveActivityCard(
         }
         LiveKind.READER -> if (progress != null) "Đã đọc ${(progress * 100).toInt()}%"
                            else event.subtitle.ifBlank { "Đang đọc" }
+        LiveKind.READER_AUDIO -> event.subtitle
         LiveKind.FOOTBALL -> event.subtitle.ifBlank { "Đang theo dõi" }
         LiveKind.VIDEO, LiveKind.MUSIC -> when {
             event.paused -> "Đã tạm dừng"
@@ -210,6 +307,7 @@ internal class LiveActivityCard(
     private fun labelOf(kind: LiveKind): String = when (kind) {
         LiveKind.DOWNLOAD -> "Tải xuống"
         LiveKind.READER -> "Đọc sách"
+        LiveKind.READER_AUDIO -> "Nghe bài viết"
         LiveKind.FOOTBALL -> "Bóng đá"
         LiveKind.VIDEO -> "Video"
         LiveKind.MUSIC -> "Âm nhạc"
@@ -269,6 +367,7 @@ internal class LiveActivityCard(
     private fun accentOf(kind: LiveKind): Int = when (kind) {
         LiveKind.DOWNLOAD -> Color.rgb(64, 156, 255)
         LiveKind.READER -> Color.rgb(255, 179, 64)
+        LiveKind.READER_AUDIO -> Color.rgb(145, 110, 225)
         LiveKind.FOOTBALL -> Color.rgb(52, 199, 89)
         LiveKind.VIDEO -> Color.rgb(255, 69, 108)
         LiveKind.MUSIC -> Color.rgb(175, 116, 255)
@@ -333,5 +432,6 @@ internal class LiveActivityCard(
 
     companion object {
         const val CARD_HEIGHT_DP = 88
+        const val CARD_WITH_READER_CONTROLS_HEIGHT_DP = 128
     }
 }
