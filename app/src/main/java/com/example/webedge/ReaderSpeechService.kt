@@ -33,7 +33,6 @@ class ReaderSpeechService : Service() {
     internal data class Status(val url: String, val playing: Boolean, val speed: Float)
     companion object {
         private const val TAG = "SummitReaderSpeech"
-        private const val GOOGLE_TTS = "com.google.android.tts"
         private const val START = "reader.speech.START"
         private const val PLAY = "reader.speech.PLAY"
         private const val PAUSE = "reader.speech.PAUSE"
@@ -91,8 +90,8 @@ class ReaderSpeechService : Service() {
     private var rangeBase = 0
     private var dead = false
     private val pauseTimeout = Runnable { finish() }
-    private val startupTimeout = Runnable { fail("Quá thời gian chuẩn bị (RS02). Kiểm tra Google TTS.") }
-    private val utteranceTimeout = Runnable { fail("Giọng đọc không phản hồi (RS07). Kiểm tra Google TTS.") }
+    private val startupTimeout = Runnable { fail("Quá thời gian chuẩn bị giọng đọc (RS02)") }
+    private val utteranceTimeout = Runnable { fail("Giọng đọc không phản hồi (RS07)") }
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { pause() }
     }
@@ -183,31 +182,20 @@ class ReaderSpeechService : Service() {
             tts = TextToSpeech(applicationContext) { result -> main.post {
                 if (!dead && token == generation && request != null) initVoice(result, locale)
             } }
-        } catch (e: Exception) { fail("Không khởi tạo được TTS (RS04). Kiểm tra Google TTS.") }
+        } catch (e: Exception) { fail("Không khởi tạo được dịch vụ đọc văn bản (RS04)") }
     }
 
     private fun initVoice(result: Int, locale: Locale) {
         val engine = tts ?: run { fail("Dịch vụ giọng đọc chưa sẵn sàng (RS04)"); return }
         main.removeCallbacks(startupTimeout)
-        if (result != TextToSpeech.SUCCESS) {
-            fail("TTS không khởi tạo được (RS04). Kiểm tra Google TTS."); return
-        }
-        // Advisory only: this is the system default, not the actual bound engine.
-        // A missing or unexpected value must never prevent voice selection/playback.
-        runCatching {
-            val defaultEngine = engine.defaultEngine
-            Log.d(TAG, "TTS default: $defaultEngine")
-            if (!defaultEngine.isNullOrBlank() && defaultEngine != GOOGLE_TTS) {
-                Toast.makeText(applicationContext, "TTS mặc định không phải Google. Nếu không đọc được, hãy đổi sang Google TTS.", Toast.LENGTH_LONG).show()
-            }
-        }.onFailure { Log.w(TAG, "TTS default diagnostic unavailable", it) }
+        if (result != TextToSpeech.SUCCESS) { fail("Máy chưa có dịch vụ đọc văn bản (RS04)"); return }
         val voices = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
         val voice = voices.filter { !it.isNetworkConnectionRequired && it.locale.language == locale.language &&
             !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
             .sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale == locale }.thenByDescending { it.quality })
             .firstOrNull { candidate -> runCatching { engine.setVoice(candidate) == TextToSpeech.SUCCESS }.getOrDefault(false) }
         if (voice == null) {
-            fail("Chưa có giọng đọc offline cho ${locale.displayLanguage}. Kiểm tra giọng offline của Google TTS (RS05)"); return
+            fail("Chưa có giọng đọc offline cho ${locale.displayLanguage}. Kiểm tra cài đặt TTS (RS05)"); return
         }
         engine.setAudioAttributes(attrs)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -222,7 +210,7 @@ class ReaderSpeechService : Service() {
                 main.removeCallbacks(utteranceTimeout); queue?.next(); speak()
             } }
             @Deprecated("Android callback")
-            override fun onError(id: String?) { main.post { if (id != null && id == utterance) fail("Không phát được giọng đọc (RS07). Kiểm tra Google TTS.") } }
+            override fun onError(id: String?) { main.post { if (id != null && id == utterance) fail("Không phát được giọng đọc (RS07)") } }
             override fun onRangeStart(id: String?, start: Int, end: Int, frame: Int) { main.post {
                 if (id != null && id == utterance && playing) queue?.range(rangeBase, start)
             } }
@@ -262,7 +250,7 @@ class ReaderSpeechService : Service() {
             engine.speak(q.remaining, TextToSpeech.QUEUE_FLUSH, Bundle(), id) == TextToSpeech.SUCCESS
         }.getOrDefault(false)
         if (!started) {
-            fail("Không phát được giọng đọc (RS07). Kiểm tra Google TTS."); return
+            fail("Không phát được giọng đọc (RS07)"); return
         }
         publish(true)
     }
