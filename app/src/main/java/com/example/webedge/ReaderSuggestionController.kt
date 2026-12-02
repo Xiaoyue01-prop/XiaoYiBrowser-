@@ -68,7 +68,14 @@ internal class ReaderSuggestionController(
 
     /** Reader vừa mở. Nếu không phải do bấm banner (vd. mở từ menu) thì gỡ banner luôn. */
     fun onReaderOpened() {
-        if (!opening) dismiss(animate = false)
+        checkToken++
+        if (opening) {
+            // Reader was added after the banner. Put the banner below it even while
+            // it is fading: a transparent, elevated banner can still intercept taps.
+            card?.z = 0f
+        } else {
+            dismiss(animate = false)
+        }
     }
 
     /** Reader đã đóng xong; banner (nếu còn, là nơi Reader thu về) mờ đi. */
@@ -87,6 +94,7 @@ internal class ReaderSuggestionController(
         hideRunnable = null
         val parent = c.parent as? ViewGroup
         if (animate && c.isAttachedToWindow) {
+            c.translationZ = 0f
             AnimationSystem.exit(c, offsetY = dp(16).toFloat(), toScale = 1f) { parent?.removeView(c) }
         } else {
             AnimationSystem.cancel(c)
