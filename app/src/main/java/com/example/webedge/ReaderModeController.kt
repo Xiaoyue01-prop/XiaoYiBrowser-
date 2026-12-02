@@ -89,6 +89,21 @@ internal class ReaderModeController(
     }
 
     private var overlay: FrameLayout? = null
+    private var speechBanner: FrameLayout? = null
+    private var speechBannerLabel: TextView? = null
+    private var speechBannerProgress: android.widget.ProgressBar? = null
+    private val speechBannerHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val speechBannerTick = object : Runnable {
+        override fun run() {
+            val state = ReaderSpeechService.status
+            if (overlay == null || !speechAllowed() || state?.preparing != true || state.url != article?.url) {
+                removeSpeechBanner(); return
+            }
+            updateSpeechBanner(state.progress)
+            speechBannerHandler.postDelayed(this, 200L)
+        }
+    }
+
     private var readerBlurTarget: BlurTarget? = null
     private var paperView: View? = null
     private var scrollContent: LinearLayout? = null
@@ -153,6 +168,7 @@ internal class ReaderModeController(
         buildToolbar(layer, value)
         applyPalette()
         onVisibilityChanged(true)
+        if (ReaderSpeechService.status?.preparing == true) watchSpeechBanner()
 
         val morphOrigin = origin?.takeIf { it.isAttachedToWindow }
         if (morphOrigin != null) {
@@ -281,6 +297,7 @@ internal class ReaderModeController(
     }
 
     fun destroy() {
+        removeSpeechBanner()
         val layer = overlay ?: return
         surface?.let { OriginTransitionController.cancel(it.card) }
         OriginTransitionController.cancel(layer)
@@ -305,6 +322,7 @@ internal class ReaderModeController(
     }
 
     private fun clearViews() {
+        removeSpeechBanner()
         translateJob?.cancel()
         translateJob = null
         translated = null
@@ -853,12 +871,12 @@ internal class ReaderModeController(
             if (speechAllowed()) {
                 val label = when {
                     !sameArticle -> "Nghe bài viết"
+                    speech?.preparing == true -> "Hủy chuẩn bị"
                     speech?.playing == true -> "Tạm dừng đọc"
                     else -> "Tiếp tục đọc"
                 }
                 body.addView(speechActionRow(label) {
                     // Keep the action independent of the glass morph/press animation.
-                    ReaderSpeechService.resetDiagnostics()
                     ReaderSpeechService.trace("ROW_CLICK")
                     if (surface?.closing == true || exiting) {
                         ReaderSpeechService.trace("ROW_IGNORED_CLOSING")
@@ -870,7 +888,8 @@ internal class ReaderModeController(
                             ReaderSpeechService.trace("PROTECTED_SESSION")
                             speechFeedback("Không thể đọc nền trong phiên duyệt được bảo vệ")
                         } else if (sameArticle && ReaderSpeechService.status?.url == article?.url) {
-                            ReaderSpeechService.toggle(activity)
+                            if (ReaderSpeechService.status?.preparing == true) ReaderSpeechService.stop(activity)
+                            else ReaderSpeechService.toggle(activity)
                         } else {
                             startSpeech()
                         }
@@ -882,7 +901,7 @@ internal class ReaderModeController(
                         closeSurface()
                     }
                 }, LinearLayout.LayoutParams(-1, dp(48)))
-                if (sameArticle && speech != null) {
+                if (sameArticle && speech != null && !speech.preparing) {
                     body.addView(menuRow(Icons.TUNE, "Tốc độ đọc", panelText("${speech.speed}×", 13f, false, secondary = true)) {
                         closeSurface()
                         ReaderSpeechService.speed(activity)
@@ -894,12 +913,6 @@ internal class ReaderModeController(
                 }
             }
 
-            if (speechAllowed()) {
-                body.addView(menuRow(Icons.HEADPHONES, "Chẩn đoán giọng đọc", null) {
-                    closeSurface(immediate = true)
-                    showSpeechDiagnostics()
-                }, LinearLayout.LayoutParams(-1, dp(48)))
-            }
             addDivider(body)
             body.addView(menuRow(Icons.CLOSE, "Ẩn Reader", null) {
                 closeSurface()
@@ -1131,22 +1144,65 @@ internal class ReaderModeController(
         Toast.makeText(activity.applicationContext, message, Toast.LENGTH_LONG).show()
     }
 
-    private fun showSpeechDiagnostics() {
-        if (!speechAllowed()) return
-        val report = ReaderSpeechService.diagnosticReport()
-        android.app.AlertDialog.Builder(activity)
-            .setTitle("Chẩn đoán giọng đọc")
-            .setMessage(report)
-            .setNeutralButton("Sao chép") { _, _ ->
-                activity.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                    ClipData.newPlainText("Reader diagnostics", report))
+    private fun watchSpeechBanner() {
+        speechBannerHandler.removeCallbacks(speechBannerTick)
+        speechBannerHandler.post(speechBannerTick)
+    }
+
+    private fun removeSpeechBanner() {
+        speechBannerHandler.removeCallbacks(speechBannerTick)
+        speechBanner?.let { card ->
+            GlassSystem.removePageToneObserver(card)
+            AnimationSystem.cancel(card)
+            (card.parent as? ViewGroup)?.removeView(card)
+        }
+        speechBanner = null; speechBannerLabel = null; speechBannerProgress = null
+    }
+
+    private fun updateSpeechBanner(progress: Int) {
+        val layer = overlay ?: return
+        val target = readerBlurTarget ?: return
+        if (speechBanner == null) {
+            val card = GlassSystem.createBannerCard(activity, target, density, theme == ReaderTheme.DARK)
+            val content = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(10), dp(14), dp(12))
             }
-            .setNegativeButton("Đóng", null)
-            .setPositiveButton("Thử đọc") { _, _ ->
-                ReaderSpeechService.resetDiagnostics()
-                ReaderSpeechService.trace("DIALOG_TEST_CLICK")
-                startSpeech()
-            }.show()
+            val heading = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+            heading.addView(ImageView(activity).apply {
+                setImageDrawable(PathIcon(Icons.HEADPHONES, Color.rgb(190, 166, 250)))
+            }, LinearLayout.LayoutParams(dp(24), dp(24)))
+            val labels = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0)
+            }
+            labels.addView(TextView(activity).apply {
+                text = "Đang chuẩn bị bài đọc"; textSize = 15f; setTypeface(typeface, Typeface.BOLD)
+                GlassSystem.setGlassTextPalette(this)
+            })
+            val label = TextView(activity).apply { textSize = 12f; GlassSystem.setGlassTextPalette(this, secondary = true) }
+            labels.addView(label)
+            heading.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+            heading.addView(ImageView(activity).apply {
+                setImageDrawable(PathIcon(Icons.CLOSE, if (theme == ReaderTheme.DARK) Color.WHITE else Color.BLACK))
+                setPadding(dp(13), dp(13), dp(13), dp(13)); contentDescription = "Hủy chuẩn bị bài đọc"
+                isClickable = true; isFocusable = true
+                setOnClickListener { ReaderSpeechService.stop(activity); removeSpeechBanner() }
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            content.addView(heading, LinearLayout.LayoutParams(-1, -2))
+            val bar = android.widget.ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100; isIndeterminate = false
+                progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(190, 166, 250))
+            }
+            content.addView(bar, LinearLayout.LayoutParams(-1, dp(5)))
+            card.addView(content, FrameLayout.LayoutParams(-1, -2))
+            layer.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+                leftMargin = dp(14) + leftInset(); rightMargin = dp(14) + rightInset(); topMargin = topInset() + dp(12)
+            })
+            speechBanner = card; speechBannerLabel = label; speechBannerProgress = bar
+            AnimationSystem.enter(card, offsetY = -dp(100).toFloat(), fromScale = 1f)
+        }
+        speechBannerLabel?.text = "$progress%"
+        speechBannerProgress?.progress = progress
     }
 
     private fun startSpeech() {
@@ -1161,7 +1217,7 @@ internal class ReaderModeController(
         speechFeedback("Đang chuẩn bị giọng đọc…")
         if (!ReaderSpeechService.start(activity, ReaderSpeechService.Request(current.url, title, "$title\n\n$text", hint))) {
             speechFeedback("Không thể khởi động dịch vụ đọc bài viết (RS01)")
-        }
+        } else watchSpeechBanner()
     }
 
     private fun applyWidth() {
