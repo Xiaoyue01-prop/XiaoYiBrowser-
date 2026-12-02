@@ -43,19 +43,35 @@ class ReaderSpeechService : Service() {
         private const val CHANNEL = "summit_reader_speech"
         private const val ID = 0x5EAE
         private var pending: Request? = null
+        private val diagnosticLines = java.util.ArrayDeque<String>()
+        private var diagnosticStart = android.os.SystemClock.elapsedRealtime()
+        @Synchronized internal fun resetDiagnostics() {
+            diagnosticLines.clear()
+            diagnosticStart = android.os.SystemClock.elapsedRealtime()
+        }
+        @Synchronized internal fun trace(stage: String) {
+            if (diagnosticLines.size >= 40) diagnosticLines.removeFirst()
+            diagnosticLines.addLast("+${android.os.SystemClock.elapsedRealtime() - diagnosticStart}ms  $stage")
+            Log.i(TAG, stage)
+        }
+        @Synchronized internal fun diagnosticReport(): String =
+            diagnosticLines.joinToString("\n").ifBlank { "Chưa ghi nhận thao tác đọc." }
         internal var status: Status? = null
             private set
         internal fun start(context: Context, request: Request): Boolean {
             pending = request
+            trace("START_REQUEST")
             return runCatching {
                 context.startForegroundService(Intent(context, ReaderSpeechService::class.java).setAction(START))
+                trace("START_DISPATCHED")
                 true
-            }.getOrElse { pending = null; Log.w(TAG, "RS01 start: ${it.javaClass.simpleName}"); false }
+            }.getOrElse { pending = null; trace("RS01: ${it.javaClass.simpleName}"); false }
         }
         internal fun toggle(context: Context) = send(context, if (status?.playing == true) PAUSE else PLAY)
         internal fun speed(context: Context) = send(context, SPEED)
         internal fun stop(context: Context) {
             pending = null
+            trace("STOP_REQUEST")
             context.stopService(Intent(context, ReaderSpeechService::class.java))
         }
         private fun send(context: Context, action: String) {
@@ -71,6 +87,7 @@ class ReaderSpeechService : Service() {
     private val focus by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attrs)
             .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener({ change ->
+                trace("AUDIO_FOCUS_CHANGE: $change")
                 if (change == AudioManager.AUDIOFOCUS_LOSS) finish()
                 else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) pause()
             }, main).build()
@@ -98,6 +115,7 @@ class ReaderSpeechService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        trace("SERVICE_CREATE")
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Đọc bài viết", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         session = MediaSession(this, "SummitReader").apply {
             setSessionActivity(openApp())
@@ -119,8 +137,9 @@ class ReaderSpeechService : Service() {
         when (intent?.action) {
             START -> {
                 Log.i(TAG, "RS_SERVICE: start received")
+                trace("SERVICE_START")
                 val next = pending.also { pending = null }
-                if (next == null) { if (request == null) finish() }
+                if (next == null) { trace("NO_PENDING_REQUEST"); if (request == null) finish() }
                 else begin(next)
             }
             PLAY -> play()
@@ -138,6 +157,7 @@ class ReaderSpeechService : Service() {
     }
 
     private fun begin(value: Request) {
+        trace("BEGIN")
         generation++
         val token = generation
         main.removeCallbacks(pauseTimeout)
@@ -151,6 +171,7 @@ class ReaderSpeechService : Service() {
         if (!publish(true)) return
         main.postDelayed(startupTimeout, 25000L)
         Log.d(TAG, "Preparing local language identification")
+        trace("LANGUAGE_ID_START")
         // The unbundled language model may not have been downloaded yet. Only use an explicit
         // language hint from Reader/HTML when ML Kit cannot return a usable language.
         val identifier = runCatching { LanguageIdentification.getClient() }.getOrElse {
@@ -163,6 +184,7 @@ class ReaderSpeechService : Service() {
             identifier.close()
             main.post {
                 if (!dead && token == generation && request != null) {
+                    trace("LANGUAGE_ID_RESULT: ${result.isSuccessful}")
                     prepareVoice(value, token, if (result.isSuccessful) result.result else null)
                 }
             }
@@ -174,10 +196,12 @@ class ReaderSpeechService : Service() {
             ?.let { Locale.forLanguageTag(it.replace('_', '-')) }
             ?.takeIf { it.language.isNotBlank() && it.language != "und" }
         val locale = validLocale(detected) ?: validLocale(value.languageHint)
+        trace("LANGUAGE: ${locale?.language ?: "unknown"}")
         if (locale == null) { fail("Chưa nhận diện được ngôn ngữ bài viết. Kiểm tra model ML Kit (RS03)"); return }
         queue = ReaderSpeechQueue(value.text, locale)
         if (queue?.finished != false) { fail("Bài viết không có văn bản để đọc (RS03)"); return }
         Log.d(TAG, "Initializing offline TTS")
+        trace("TTS_INIT_START")
         try {
             tts = TextToSpeech(applicationContext) { result -> main.post {
                 if (!dead && token == generation && request != null) initVoice(result, locale)
@@ -186,10 +210,13 @@ class ReaderSpeechService : Service() {
     }
 
     private fun initVoice(result: Int, locale: Locale) {
+        trace("TTS_INIT_RESULT: $result")
         val engine = tts ?: run { fail("Dịch vụ giọng đọc chưa sẵn sàng (RS04)"); return }
         main.removeCallbacks(startupTimeout)
         if (result != TextToSpeech.SUCCESS) { fail("Máy chưa có dịch vụ đọc văn bản (RS04)"); return }
+        trace("DEFAULT_ENGINE: ${runCatching { engine.defaultEngine }.getOrNull() ?: "unknown"}")
         val voices = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+        trace("TTS_VOICES: ${voices.size}")
         val voice = voices.filter { !it.isNetworkConnectionRequired && it.locale.language == locale.language &&
             !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
             .sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale == locale }.thenByDescending { it.quality })
@@ -197,12 +224,14 @@ class ReaderSpeechService : Service() {
         if (voice == null) {
             fail("Chưa có giọng đọc offline cho ${locale.displayLanguage}. Kiểm tra cài đặt TTS (RS05)"); return
         }
+        trace("VOICE_SELECTED: ${voice.locale.language}")
         engine.setAudioAttributes(attrs)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) { main.post {
                 if (id != null && id == utterance) {
                     main.removeCallbacks(utteranceTimeout)
                     Log.d(TAG, "TTS playback started")
+                    trace("TTS_ON_START")
                 }
             } }
             override fun onDone(id: String?) { main.post {
@@ -228,6 +257,7 @@ class ReaderSpeechService : Service() {
         if (!ready) return
         if (!hasFocus) {
             hasFocus = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            trace("AUDIO_FOCUS: $hasFocus")
             if (!hasFocus) { fail("Không lấy được quyền phát âm thanh (RS06)"); return }
         }
         // Stop existing WebView media to avoid concurrent playback in the same app.
@@ -249,6 +279,7 @@ class ReaderSpeechService : Service() {
             engine.setSpeechRate(speed)
             engine.speak(q.remaining, TextToSpeech.QUEUE_FLUSH, Bundle(), id) == TextToSpeech.SUCCESS
         }.getOrDefault(false)
+        trace("SPEAK_RESULT: $started")
         if (!started) {
             fail("Không phát được giọng đọc (RS07)"); return
         }
@@ -306,6 +337,7 @@ class ReaderSpeechService : Service() {
         return runCatching {
             if (wantsForeground && !foreground) {
                 startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK); foreground = true
+                trace("MEDIA_FOREGROUND_OK")
             } else {
                 if (!wantsForeground && foreground) { stopForeground(STOP_FOREGROUND_DETACH); foreground = false }
                 manager.notify(ID, n)
@@ -314,11 +346,13 @@ class ReaderSpeechService : Service() {
         }.getOrElse { Log.w(TAG, "RS08 media: ${it.javaClass.simpleName}"); fail("Không thể hiển thị phiên phát media (RS08)"); false }
     }
     private fun fail(message: String) {
+        trace(message.substringAfterLast("(").substringBefore(")").take(12))
         Log.w(TAG, message)
         Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
         finish()
     }
     private fun finish() {
+        trace("SESSION_FINISH")
         generation++; playing = false; ready = false; request = null; queue = null; status = null
         main.removeCallbacks(pauseTimeout); main.removeCallbacks(startupTimeout)
         cancelUtterance(); releaseFocus(); tts?.shutdown(); tts = null
@@ -327,6 +361,7 @@ class ReaderSpeechService : Service() {
     }
     override fun onTaskRemoved(rootIntent: Intent?) { if (!playing) finish() }
     override fun onDestroy() {
+        trace("SERVICE_DESTROY")
         dead = true; generation++; status = null; request = null; queue = null
         main.removeCallbacksAndMessages(null); cancelUtterance(); releaseFocus(); tts?.shutdown(); tts = null
         unregisterReceiver(noisy); session.isActive = false; session.release(); manager.cancel(ID)

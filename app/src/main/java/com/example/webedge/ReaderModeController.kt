@@ -858,10 +858,16 @@ internal class ReaderModeController(
                 }
                 body.addView(speechActionRow(label) {
                     // Keep the action independent of the glass morph/press animation.
-                    if (surface?.closing == true || exiting) return@speechActionRow
+                    ReaderSpeechService.resetDiagnostics()
+                    ReaderSpeechService.trace("ROW_CLICK")
+                    if (surface?.closing == true || exiting) {
+                        ReaderSpeechService.trace("ROW_IGNORED_CLOSING")
+                        return@speechActionRow
+                    }
                     Log.i("SummitReaderSpeech", "RS_TOUCH: listen row clicked")
                     try {
                         if (!speechAllowed()) {
+                            ReaderSpeechService.trace("PROTECTED_SESSION")
                             speechFeedback("Không thể đọc nền trong phiên duyệt được bảo vệ")
                         } else if (sameArticle && ReaderSpeechService.status?.url == article?.url) {
                             ReaderSpeechService.toggle(activity)
@@ -869,6 +875,7 @@ internal class ReaderModeController(
                             startSpeech()
                         }
                     } catch (error: Exception) {
+                        ReaderSpeechService.trace("RS09: ${error.javaClass.simpleName}")
                         Log.w("SummitReaderSpeech", "RS09: reader action ${error.javaClass.simpleName}")
                         speechFeedback("Không thể bắt đầu đọc bài viết (RS09)")
                     } finally {
@@ -887,6 +894,12 @@ internal class ReaderModeController(
                 }
             }
 
+            if (speechAllowed()) {
+                body.addView(menuRow(Icons.HEADPHONES, "Chẩn đoán giọng đọc", null) {
+                    closeSurface(immediate = true)
+                    showSpeechDiagnostics()
+                }, LinearLayout.LayoutParams(-1, dp(48)))
+            }
             addDivider(body)
             body.addView(menuRow(Icons.CLOSE, "Ẩn Reader", null) {
                 closeSurface()
@@ -1118,7 +1131,26 @@ internal class ReaderModeController(
         Toast.makeText(activity.applicationContext, message, Toast.LENGTH_LONG).show()
     }
 
+    private fun showSpeechDiagnostics() {
+        if (!speechAllowed()) return
+        val report = ReaderSpeechService.diagnosticReport()
+        android.app.AlertDialog.Builder(activity)
+            .setTitle("Chẩn đoán giọng đọc")
+            .setMessage(report)
+            .setNeutralButton("Sao chép") { _, _ ->
+                activity.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                    ClipData.newPlainText("Reader diagnostics", report))
+            }
+            .setNegativeButton("Đóng", null)
+            .setPositiveButton("Thử đọc") { _, _ ->
+                ReaderSpeechService.resetDiagnostics()
+                ReaderSpeechService.trace("DIALOG_TEST_CLICK")
+                startSpeech()
+            }.show()
+    }
+
     private fun startSpeech() {
+        ReaderSpeechService.trace("ARTICLE_PREPARE")
         val current = article ?: run { speechFeedback("Không tìm thấy bài viết"); return }
         if (!speechAllowed()) { speechFeedback("Không thể đọc nền trong phiên duyệt được bảo vệ"); return }
         val title = articleTitle?.text?.toString().orEmpty().ifBlank { current.title }

@@ -1,0 +1,2 @@
+# Reader Speech diagnostic build
+Based on the exact V1.2 Touch Fix archive, not V1.3 or V1.4. Adds a temporary Reader menu item, Chẩn đoán giọng đọc, displaying a local in-memory bounded stage trace with copy and direct test actions. No article content, URL, or audio is logged; no upload, persistence or new permission. The diagnostic default-engine value is only the Android-reported default, not proof of the bound engine. No engine eligibility, initialization, or voice-selection decisions changed. Static checks only; APK build and behavior on Honor remain unverified.
