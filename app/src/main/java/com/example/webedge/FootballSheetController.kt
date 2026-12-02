@@ -70,7 +70,7 @@ class FootballSheetController(
             clipToPadding = false
             addView(page)
         }
-        // BrowserBottomSheet chỉ chừa chỗ dưới tiêu đề khi ScrollView là con ĐẦU của content (như trang Tải xuống).
+        // Form controls start below the fixed header, without a blur over the first row.
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(10), dp(16), dp(18))

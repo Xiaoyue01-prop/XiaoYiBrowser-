@@ -79,7 +79,7 @@ internal class VisualIntelligenceController(
     private fun valid(target: VisualImageCapture.Target) = alive() && BrowserLockPolicy.allowBrowserWindow(activity) && isCurrent(target)
     private fun newSheet(privateTab: Boolean) = BrowserBottomSheet(activity, density,
         { GlassSystem.isDarkPage() }, GlassSystem.pagePrimaryText(), Color.rgb(0, 122, 255),
-        secureContent = privateTab, opaqueSurface = true)
+        secureContent = privateTab)
     private fun label(value: String, size: Float = 14f, secondary: Boolean = false) = TextView(activity).apply {
         text = value; textSize = size; GlassSystem.setGlassTextPalette(this, secondary)
     }

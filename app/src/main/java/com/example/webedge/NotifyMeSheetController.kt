@@ -15,9 +15,11 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import org.json.JSONObject
 import org.json.JSONTokener
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -82,13 +84,11 @@ internal class NotifyMeSheetController(
         update(GlassSystem.currentPageBackground())
         tones += update
     }
-    private fun surface(view: View, radius: Int = 20, primary: Boolean = false) {
+    private fun surface(view: View, radius: Int = 20) {
         val drawable = GradientDrawable().apply { cornerRadius = dp(radius).toFloat() }
         view.background = drawable
         val update: (Int?) -> Unit = { color ->
-            val dark = GlassSystem.isDarkPage(color)
-            drawable.setColor(if (primary) { if (dark) Color.WHITE else Color.rgb(25, 26, 30) }
-                else SenseSheetStyle.cardColor(color))
+            drawable.setColor(SenseSheetStyle.cardColor(color))
         }
         update(GlassSystem.currentPageBackground())
         tones += update
@@ -116,11 +116,30 @@ internal class NotifyMeSheetController(
         gravity = Gravity.CENTER
         minHeight = dp(48)
         setPadding(dp(12), dp(10), dp(12), dp(10))
-        surface(this, 28, primary)
         if (primary) {
-            val update: (Int?) -> Unit = { color -> setTextColor(if (GlassSystem.isDarkPage(color)) Color.rgb(25, 26, 30) else Color.WHITE) }
+            // This control owns its inverse foreground. The global glass recolorer
+            // must not turn black text white on its white dark-mode background.
+            GlassSystem.preserveForegroundPalette(this)
+            backgroundTintList = null
+            val disabledState = intArrayOf(-android.R.attr.state_enabled)
+            val normalState = intArrayOf()
+            val disabledFill = GradientDrawable().apply { cornerRadius = dp(28).toFloat() }
+            val enabledFill = GradientDrawable().apply { cornerRadius = dp(28).toFloat() }
+            background = StateListDrawable().apply {
+                addState(disabledState, disabledFill)
+                addState(normalState, enabledFill)
+            }
+            val update: (Int?) -> Unit = { color ->
+                val dark = GlassSystem.isDarkPage(color)
+                enabledFill.setColor(if (dark) Color.WHITE else Color.rgb(25, 26, 30))
+                disabledFill.setColor(if (dark) Color.rgb(63, 65, 73) else Color.rgb(224, 225, 230))
+                setTextColor(ColorStateList(arrayOf(disabledState, normalState), intArrayOf(
+                    if (dark) Color.rgb(202, 204, 212) else Color.rgb(82, 82, 88),
+                    if (dark) Color.rgb(25, 26, 30) else Color.WHITE
+                )))
+            }
             update(GlassSystem.currentPageBackground()); tones += update
-        }
+        } else surface(this, 28)
         setOnClickListener { if (allowed()) action() }
         AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
     }
@@ -295,8 +314,7 @@ internal class NotifyMeSheetController(
             }
         }
         // One scrollable column: the glass selector is a normal item above the section body.
-        // BrowserBottomSheet requires ScrollView to be the FIRST direct child to transfer
-        // the header inset into the viewport and install the shared top gradient correctly.
+        // The fixed header owns its own inset; the selector scrolls with the section body.
         val scrollContent = column().apply {
             clipChildren = false
             clipToPadding = false
@@ -366,7 +384,6 @@ internal class NotifyMeSheetController(
                             }
                         }
                         save.isEnabled = rule != null && !busy
-                        save.alpha = if (save.isEnabled) 1f else .45f
                         add(body, save, 14)
                     }
                 }

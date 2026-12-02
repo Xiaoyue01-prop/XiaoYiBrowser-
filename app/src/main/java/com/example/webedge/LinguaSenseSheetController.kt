@@ -54,7 +54,7 @@ internal class LinguaSenseSheetController(
         if (activity.isFinishing || activity.isDestroyed || !BrowserLockPolicy.allowBrowserWindow(activity)) return
         val privateTab = isPrivate()
         val owner = BrowserBottomSheet(activity, density, isNight, foreground, accent,
-            secureContent = privateTab, opaqueSurface = true)
+            secureContent = privateTab)
         val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         sheet = owner; scope = work
         val tones = mutableListOf<(Int?) -> Unit>()

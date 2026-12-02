@@ -6,6 +6,7 @@ import androidx.activity.ComponentDialog
 import androidx.activity.addCallback
 import android.graphics.Outline
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
@@ -15,6 +16,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -27,10 +29,7 @@ class BrowserBottomSheet(
     private val isNight: () -> Boolean,
     private val foreground: Int,
     private val accent: Int,
-    // Fixed controls (e.g. Notify Me segments) need their own space below the header.
-    private val overlayHeader: Boolean = true,
-    private val secureContent: Boolean = false,
-    private val opaqueSurface: Boolean = false
+    private val secureContent: Boolean = false
 ) {
     private var dialog: Dialog? = null
     private var sheetView: View? = null
@@ -99,7 +98,7 @@ class BrowserBottomSheet(
         val contentTarget = BlurTarget(activity)
 
         // Cửa sổ của sheet: BlurTarget chứa lớp tối + sheet; hộp thoại kính nằm cạnh nó để blur lấy đúng nền.
-        val windowRoot = FrameLayout(activity)
+        val windowRoot = FrameLayout(activity).apply { isForceDarkAllowed = false }
         val blurTarget = BlurTarget(activity)
         windowRoot.addView(blurTarget, FrameLayout.LayoutParams(-1, -1))
         val root: FrameLayout = blurTarget
@@ -112,8 +111,7 @@ class BrowserBottomSheet(
 
         val corner = dp(36)
         val sheet = FrameLayout(activity).apply {
-            background = if (opaqueSurface) GradientDrawable().apply { setColor(GlassSystem.pageSurfaceColor()) }
-                else GlassSystem.createSheetTint()
+            background = GradientDrawable().apply { setColor(GlassSystem.pageSurfaceColor()) }
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
                     outline.setRoundRect(0, 0, view.width, view.height + corner, corner.toFloat())
@@ -126,7 +124,15 @@ class BrowserBottomSheet(
         val sheetLp = FrameLayout.LayoutParams(-1, -1)
         root.addView(sheet, sheetLp)
 
-        val dragZone = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        // Nền sheet đặc; header nằm trên vùng cuộn, không lấy hình từ website.
+        // Chỉ dùng header đặc dự phòng nếu nội dung không có ScrollView chính.
+        val primaryScroll = (content as? ViewGroup)?.getChildAt(0) as? ScrollView
+        val headerPx = dp(8) + dp(5) + dp(56)
+        val fadeExtraPx = (GlassSystem.TOP_FADE_EXTRA_DP * density).toInt()
+        val dragZone = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            if (primaryScroll == null) setBackgroundColor(GlassSystem.pageSurfaceColor())
+        }
         val grabber = View(activity).apply {
             background = roundedDrawable(dp(3).toFloat(), grabberColor)
         }
@@ -179,11 +185,28 @@ class BrowserBottomSheet(
         )
         dragZone.addView(header, LinearLayout.LayoutParams(-1, dp(56)))
 
-        // Nội dung phủ kín sheet và cuộn xuống DƯỚI tiêu đề (tiêu đề trong suốt nằm đè lên trên),
-        // để phần nội dung sát mép tiêu đề bị mờ dần như header menu Tab.
+        // Khi nghỉ, nội dung nằm SAU cả header lẫn vùng chuyển tiếp blur (69 + 24dp).
+        // Padding ở ScrollView (không phải margin của sheet) sẽ cuộn đi cùng nội dung.
         (content.parent as? ViewGroup)?.removeView(content)
         val contentLp = FrameLayout.LayoutParams(-1, -1).apply {
-            if (!overlayHeader) topMargin = dp(8) + dp(5) + dp(56)
+            if (primaryScroll == null) topMargin = headerPx
+        }
+        primaryScroll?.let { scroll ->
+            scroll.setPadding(
+                scroll.paddingLeft, scroll.paddingTop + content.paddingTop + headerPx + fadeExtraPx,
+                scroll.paddingRight, scroll.paddingBottom
+            )
+            content.setPadding(content.paddingLeft, 0, content.paddingRight, content.paddingBottom)
+            scroll.clipToPadding = false
+            // Chỉ làm mờ nội dung cuộn; tiêu đề, nút X và grabber được vẽ riêng phía trên.
+            scroll.addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                val w = right - left
+                val h = bottom - top
+                if (w > 0 && h > 0 && (w != oldRight - oldLeft || h != oldBottom - oldTop)) {
+                    v.clipBounds = Rect(0, 0, w, h)
+                    GlassSystem.applyTopFade(v, headerPx, 0, density, GlassSystem.isDarkPage())
+                }
+            }
         }
         if (onChromeReady != null) {
             contentTarget.addView(content, FrameLayout.LayoutParams(-1, -1))
@@ -193,20 +216,6 @@ class BrowserBottomSheet(
         }
         sheet.addView(dragZone, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         onChromeReady?.invoke(Chrome(sheet, header, titleView, closeButton, contentTarget))
-
-        // Giống menu Tab: vùng mờ = chiều cao tiêu đề + 24dp; mép dưới (thanh điều hướng) để nguyên nội dung.
-        val headerPx = dp(BrowserSheetMotion.HEADER_HEIGHT_DP)
-        if (overlayHeader) findScrollViews(content).forEach { scroll ->
-            val first = (content as? ViewGroup)?.getChildAt(0) === scroll
-            if (first) {
-                // Khoảng đệm trên của trang chuyển xuống ScrollView, cộng thêm chiều cao tiêu đề để lúc nghỉ
-                // nội dung nằm ngay dưới tiêu đề, còn khi cuộn thì chui xuống dưới và bị mờ.
-                scroll.setPadding(scroll.paddingLeft, scroll.paddingTop + content.paddingTop + headerPx, scroll.paddingRight, scroll.paddingBottom)
-                content.setPadding(content.paddingLeft, 0, content.paddingRight, content.paddingBottom)
-            }
-            scroll.clipToPadding = false
-            GlassSystem.installTopFade(scroll, headerPx, 0, density, night)
-        }
 
         // Nội dung phải tràn tới sát đáy màn hình (xuyên qua thanh điều hướng) như popup website:
         // bỏ khoảng đệm đáy của trang, chuyển nó xuống phần tử cuối (thường là ScrollView) để
@@ -317,7 +326,13 @@ class BrowserBottomSheet(
         GlassSystem.bindForegroundRoot(windowRoot)
         GlassSystem.observePageTone(windowRoot) { color ->
             val dark = GlassSystem.isDarkPage(color)
-            if (opaqueSurface) (sheet.background as? GradientDrawable)?.setColor(GlassSystem.pageSurfaceColor(color))
+            (sheet.background as? GradientDrawable)?.setColor(GlassSystem.pageSurfaceColor(color))
+            if (primaryScroll == null) {
+                dragZone.setBackgroundColor(GlassSystem.pageSurfaceColor(color))
+            } else {
+                // Đổi veil của blur theo tone mới, không thay đổi nền đặc của sheet.
+                GlassSystem.applyTopFade(primaryScroll, headerPx, 0, density, dark)
+            }
             if (closeButton is ImageView) {
                 closeButton.background = ovalDrawable(GlassSystem.pageSheetButtonColor(color))
             }
@@ -335,12 +350,6 @@ class BrowserBottomSheet(
             ViewCompat.requestApplyInsets(windowRoot)
             detents.show()
         }
-    }
-
-    private fun findScrollViews(v: View): List<android.widget.ScrollView> {
-        if (v is android.widget.ScrollView) return listOf(v)
-        if (v !is ViewGroup) return emptyList()
-        return (0 until v.childCount).flatMap { findScrollViews(v.getChildAt(it)) }
     }
 
     private fun animateClose(velocity: Float = 0f) {
