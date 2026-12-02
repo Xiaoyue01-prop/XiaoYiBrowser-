@@ -113,6 +113,9 @@ class MenuController(
     private var menuCard: FrameLayout? = null
     internal val openCard: View? get() = menuCard
     private var menuBackAction: (() -> Unit)? = null
+    private var translationBannerLayer: FrameLayout? = null
+    private var translationBannerCard: FrameLayout? = null
+    val isTranslationBannerShowing: Boolean get() = translationBannerLayer != null
     /** Bề rộng (px) của trang menu đang hiển thị; [relayout] dùng để thẻ không tràn ra ngoài lề trái. */
     private var pageWidthPx = 0
     private var menuAnimationStarted = false
@@ -371,6 +374,7 @@ class MenuController(
 
     /** Mở menu; nếu đang mở thì đóng. */
     fun toggle(requested: Kind = Kind.MAIN) {
+        dismissTranslationBanner()
         if (menuLayer != null) {
             close()
             return
@@ -574,7 +578,8 @@ class MenuController(
         compactFallback = null
     }
 
-        fun destroy() {
+    fun destroy() {
+        dismissTranslationBanner()
         val layer = menuLayer
         val card = menuCard
         menuLayer = null
@@ -654,6 +659,7 @@ class MenuController(
     // Đặt vị trí khung menu: góc dưới-phải trùng góc dưới-phải của nút ba chấm
     /** Đặt lại vị trí khung menu khi vùng đệm hệ thống (thanh trạng thái, bàn phím) thay đổi. */
     fun relayout() {
+        relayoutTranslationBanner()
         val layer = menuLayer ?: return
         val card = menuCard ?: return
         layer.setPadding(0, host.insetTop + dp(12), 0, 0)
@@ -804,10 +810,7 @@ class MenuController(
             quick.orientation = LinearLayout.HORIZONTAL
             quick.setPadding(dp(8), 0, dp(8), 0)
             cell(quick, "Chia sẻ", Icons.SHARE) { shareUrl() }
-            cell(quick, "In / PDF", Icons.PRINT) {
-                // Chờ thẻ menu thu về xong rồi mới mở hộp thoại in của hệ thống.
-                root.postDelayed({ printPage() }, 360L)
-            }
+            cell(quick, "Dịch", Icons.TRANSLATE) { showTranslationBanner() }
             cell(
                 quick,
                 if (marked) "Bỏ lưu" else "Lưu trang",
@@ -821,6 +824,10 @@ class MenuController(
 
             gap()
             item("Tìm trong trang", Icons.SEARCH, true) { host.openFind() }
+            item("In / PDF", Icons.PRINT, true) {
+                // Chờ thẻ menu thu về xong rồi mới mở hộp thoại in của hệ thống.
+                root.postDelayed({ printPage() }, 360L)
+            }
             if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
                 item("Notify Me", Icons.BELL, true) {
                     val url = host.currentUrl
@@ -886,7 +893,134 @@ class MenuController(
             }
             box.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        setMenuPage(box, 280, animate)
+        // PageMenu có thêm một hàng In/PDF; cuộn khi chiều cao bị giới hạn.
+        val page = if (kind == Kind.PAGE) ScrollView(activity).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            addView(box, FrameLayout.LayoutParams(-1, -2))
+        } else box
+        setMenuPage(page, 280, animate)
+    }
+
+    /** Banner dùng chung vật liệu kính của Toast/DownloadPrompt; chỉ hiện theo thao tác người dùng. */
+    private fun showTranslationBanner() {
+        if (activity.isFinishing || activity.isDestroyed || !activity.hasWindowFocus()) return
+        dismissTranslationBanner()
+        val target = host.web
+        val url = target.url
+        val layer = FrameLayout(activity).apply {
+            elevation = dp(24).toFloat()
+            setOnClickListener { dismissTranslationBanner() }
+        }
+        val card = GlassSystem.createBannerCard(activity, blurTarget, d, GlassSystem.isDarkPage()).apply {
+            // Chạm vào khoảng trống trong banner không được xuyên qua hoặc đóng banner.
+            isClickable = true
+        }
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(12))
+        }
+        val heading = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val icon = ImageView(activity).apply {
+            setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(Color.WHITE)))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        heading.addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)))
+        val title = TextView(activity).apply {
+            text = "Chọn chế độ dịch"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            GlassSystem.setGlassTextPalette(this)
+            setPadding(dp(10), 0, 0, 0)
+        }
+        heading.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        val cancel = ImageView(activity).apply {
+            setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(Color.WHITE)))
+            contentDescription = "Đóng"
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = ripple()
+            isFocusable = true
+            setOnClickListener { dismissTranslationBanner() }
+        }
+        AnimationSystem.press(cancel, Constants.PRESS_SCALE_CELL)
+        heading.addView(cancel, LinearLayout.LayoutParams(dp(48), dp(48)))
+        content.addView(heading)
+
+        val rows = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val surfaces = mutableListOf<android.graphics.drawable.GradientDrawable>()
+        fun choice(label: String, action: () -> Unit): TextView = TextView(activity).apply {
+            text = label
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            GlassSystem.setGlassTextPalette(this)
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            minHeight = dp(48)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(GlassSystem.pageSheetButtonColor())
+                surfaces.add(this)
+            }
+            isFocusable = true
+            setOnClickListener {
+                if (translationBannerLayer !== layer) return@setOnClickListener
+                dismissTranslationBanner()
+                // Không chạy lựa chọn cũ sau khi đổi tab, điều hướng hoặc rời Activity.
+                if (!activity.isFinishing && !activity.isDestroyed && activity.hasWindowFocus() &&
+                    host.web === target && target.url == url && target.isAttachedToWindow &&
+                    BrowserLockPolicy.allowBrowserWindow(activity)) action()
+            }
+            AnimationSystem.press(this, Constants.PRESS_SCALE_ROW)
+        }
+        val webChoice = choice(if (isPageTranslated()) "Xem bản gốc" else "Dịch trang web", onPageTranslate)
+        val screenChoice = choice("Dịch màn hình", onScreenTranslate)
+        rows.addView(webChoice, LinearLayout.LayoutParams(0, -2, 1f))
+        rows.addView(View(activity), LinearLayout.LayoutParams(dp(8), 1))
+        rows.addView(screenChoice, LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(rows, LinearLayout.LayoutParams(-1, -2))
+        card.addView(content, FrameLayout.LayoutParams(-1, -2))
+        layer.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        translationBannerLayer = layer
+        translationBannerCard = card
+        root.addView(layer, FrameLayout.LayoutParams(-1, -1))
+        relayoutTranslationBanner()
+        GlassSystem.observePageTone(card) { color ->
+            surfaces.forEach { it.setColor(GlassSystem.pageSheetButtonColor(color)) }
+            icon.setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(color)))
+            cancel.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(color)))
+        }
+        AnimationSystem.enter(card, offsetY = -dp(130).toFloat(), fromScale = 1f)
+    }
+
+    private fun relayoutTranslationBanner() {
+        val card = translationBannerCard ?: return
+        val lp = card.layoutParams as FrameLayout.LayoutParams
+        val system = androidx.core.view.ViewCompat.getRootWindowInsets(root)?.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        lp.topMargin = maxOf(host.insetTop, system?.top ?: 0) + dp(12)
+        lp.leftMargin = maxOf(host.insetLeft, system?.left ?: 0) + dp(14)
+        lp.rightMargin = maxOf(host.insetRight, system?.right ?: 0) + dp(14)
+        card.layoutParams = lp
+    }
+
+    fun dismissTranslationBanner(): Boolean {
+        val layer = translationBannerLayer ?: return false
+        val card = translationBannerCard
+        translationBannerLayer = null
+        translationBannerCard = null
+        if (card != null) {
+            GlassSystem.removePageToneObserver(card)
+            AnimationSystem.cancel(card)
+        }
+        // Gỡ ngay trước callback dịch để PixelCopy không chụp chính banner.
+        root.removeView(layer)
+        return true
     }
 
     private fun buildGoogleAccountRow(
@@ -1034,9 +1168,6 @@ class MenuController(
         }
         entry("LiveSense", "Tỷ số bóng đá trực tiếp", Icons.FOOTBALL) { footballSheet.show() }
         entry("LinguaSense", "Dịch văn bản trên thiết bị", Icons.TRANSLATE) { linguaSheet.show() }
-        entry(if (isPageTranslated()) "Xem bản gốc" else "Dịch trang web",
-            if (isPageTranslated()) "Tắt dịch và khôi phục văn bản" else "Dịch trang sang tiếng Việt · Offline", Icons.TRANSLATE) { onPageTranslate() }
-        entry("Dịch màn hình", "Live Translate · Dịch khi dừng cuộn", Icons.TRANSLATE) { onScreenTranslate() }
         showPanel(panel)
     }
 

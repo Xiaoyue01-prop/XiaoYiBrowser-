@@ -102,7 +102,7 @@ internal class PageTranslateController(
                         if (!activity.hasWindowFocus() || !web.isShown) { delay(800); continue }
                         val batch = evaluate(s,call(s,"collect")) ?: throw CancellationException("Document changed")
                         if (batch.optBoolean("limited")) {
-                            toast("Đã đạt giới hạn dịch của trang. Có thể xem lại bản gốc trong Visual Sense.")
+                            toast("Đã đạt giới hạn dịch của trang. Có thể xem lại bản gốc trong menu trang → Dịch.")
                             break
                         }
                         val rows = batch.optJSONArray("rows") ?: JSONArray()
@@ -120,7 +120,7 @@ internal class PageTranslateController(
                         check(s)
                         if (out.length() > 0) {
                             val applied = evaluateRaw(s,call(s,"apply",out.toString())).toIntOrNull() ?: 0
-                            if (applied > 0 && !announced) { announced = true; toast("Đã bật dịch trang · Visual Sense để xem bản gốc") }
+                            if (applied > 0 && !announced) { announced = true; toast("Đã bật dịch trang · Menu trang → Dịch để xem bản gốc") }
                             idle = 0
                         } else idle = minOf(idle + 1, 5)
                         delay(if (idle > 2) 850L else 200L)

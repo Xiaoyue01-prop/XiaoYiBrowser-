@@ -365,6 +365,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             if (this@MainActivity::web.isInitialized && view === web) {
                 screenTranslate?.stop()
                 pageTranslate?.stop()
+                if (this@MainActivity::menu.isInitialized) menu.dismissTranslationBanner()
                 contextMenuController?.closeVisual()
                 contextMenuController?.dismiss(false)
                 fullscreenTouchAt = 0L
@@ -696,7 +697,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus) screenTranslate?.stop()
+        if (!hasFocus) {
+            screenTranslate?.stop()
+            if (::menu.isInitialized) menu.dismissTranslationBanner()
+        }
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !isLockUiActive()) {
             if (readerModeController?.isActive == true) {
@@ -1227,6 +1231,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
 
             override fun handleOnBackPressed() {
+                if (::menu.isInitialized && menu.dismissTranslationBanner()) return
                 if (screenTranslate?.stop() == true) return
                 if (orbController?.closeLiveCard() == true) return
                 if (readerModeController?.handleBack() == true) return
@@ -1258,7 +1263,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         readerModeController?.isActive != true &&
             !isFullscreenVideoShowing() && !isInPictureInPictureMode &&
             !(::glassDialog.isInitialized && glassDialog.isShowing) && !popup.isShowing &&
-            !(::menu.isInitialized && menu.isOpen) && !findBarController.isShown && !urlBar.hasFocus() &&
+            !(::menu.isInitialized && (menu.isOpen || menu.isTranslationBannerShowing)) && !findBarController.isShown && !urlBar.hasFocus() &&
             !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing)
 
     private fun requestPageTranslate() {
@@ -1525,6 +1530,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun activateTab(tab: TabManager.Tab) {
         screenTranslate?.stop()
         pageTranslate?.stop()
+        if (::menu.isInitialized) menu.dismissTranslationBanner()
         contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)
         if (::pageTransition.isInitialized) pageTransition.cancelNow()
@@ -1737,6 +1743,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onBrowserStartedWhileLocked() {
         screenTranslate?.stop()
         pageTranslate?.stop()
+        if (::menu.isInitialized) menu.dismissTranslationBanner()
         setLockedAutoplayGuard(true)
     }
 
@@ -1803,6 +1810,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onBrowserLockPolicyChanged(enabled: Boolean) {
         screenTranslate?.stop()
         pageTranslate?.stop()
+        if (::menu.isInitialized) menu.dismissTranslationBanner()
         updateSecureRecentsAppearance(enabled)
         if (enabled && ::pipController.isInitialized) pipController.setAutoEnter(false)
         if (enabled) ReaderLiveUpdate.cancel(this)
@@ -1844,6 +1852,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         screenTranslate?.onTouch(ev)
         if (isLockUiActive()) return super.dispatchTouchEvent(ev)
+        if (::menu.isInitialized && menu.isTranslationBannerShowing) return super.dispatchTouchEvent(ev)
         if (isFullscreenVideoShowing()) {
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> fullscreenTouchAt = SystemClock.elapsedRealtime()
@@ -1989,6 +1998,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onPause() {
         screenTranslate?.stop()
         pageTranslate?.stop()
+        if (::menu.isInitialized) menu.dismissTranslationBanner()
         if (::web.isInitialized) selectionPill.close()
         contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)

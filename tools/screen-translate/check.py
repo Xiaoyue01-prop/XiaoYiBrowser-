@@ -8,7 +8,7 @@ A = (SRC / 'MainActivity.kt').read_text()
 M = (SRC / 'MenuController.kt').read_text()
 class ScreenTranslatePolicy(unittest.TestCase):
     def test_menu_wired(self):
-        self.assertIn('entry("Dịch màn hình"', M)
+        self.assertIn('choice("Dịch màn hình", onScreenTranslate)', M)
         self.assertIn('onScreenTranslate = ::requestScreenTranslate', A)
     def test_secure_gate(self):
         self.assertIn('FLAG_SECURE', C)
