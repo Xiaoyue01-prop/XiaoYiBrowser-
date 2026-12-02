@@ -875,12 +875,11 @@ internal class ReaderModeController(
                     speech?.playing == true -> "Tạm dừng đọc"
                     else -> "Tiếp tục đọc"
                 }
-                body.addView(speechActionRow(label) {
-                    // Keep the action independent of the glass morph/press animation.
+                body.addView(menuRow(Icons.HEADPHONES, label, null) {
                     ReaderSpeechService.trace("ROW_CLICK")
                     if (surface?.closing == true || exiting) {
                         ReaderSpeechService.trace("ROW_IGNORED_CLOSING")
-                        return@speechActionRow
+                        return@menuRow
                     }
                     Log.i("SummitReaderSpeech", "RS_TOUCH: listen row clicked")
                     try {
@@ -920,21 +919,6 @@ internal class ReaderModeController(
             }, LinearLayout.LayoutParams(-1, dp(48)))
         }
     }
-
-    /** Single native click target (including the icon and label). No scaled hit box or elastic listener. */
-    private fun speechActionRow(label: String, action: () -> Unit): TextView =
-        panelText(label, 15f, false).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = activity.roundedPressBackground(GlassSystem.isDarkPage(), PILL_RADIUS_DP.toFloat(), 4f, 1f)
-            setPadding(dp(12), 0, dp(12), 0)
-            val icon = PathIcon(Icons.HEADPHONES, ICON_BASE).apply { setBounds(0, 0, dp(22), dp(22)) }
-            setCompoundDrawablesRelative(icon, null, null, null)
-            compoundDrawablePadding = dp(14)
-            isClickable = true
-            isFocusable = true
-            contentDescription = label
-            setOnClickListener { action() }
-        }
 
     private fun menuAction(iconPath: String, label: String, onClick: () -> Unit): LinearLayout =
         LinearLayout(activity).apply {
