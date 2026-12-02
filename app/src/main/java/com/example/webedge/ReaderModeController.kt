@@ -36,7 +36,8 @@ internal data class ReaderArticle(
     val paragraphs: List<String>,
     val source: String,
     val author: String = "",
-    val url: String = ""
+    val url: String = "",
+    val languageTag: String = ""
 )
 
 /** Ảnh chụp tiến độ đọc để đẩy lên Live Update khi người dùng vuốt ra màn hình chính. */
@@ -854,7 +855,9 @@ internal class ReaderModeController(
                 }
                 body.addView(menuRow(Icons.HEADPHONES, label, null) {
                     closeSurface()
-                    if (speechAllowed()) {
+                    if (!speechAllowed()) {
+                        toast("Không thể đọc nền trong phiên duyệt được bảo vệ")
+                    } else {
                         if (sameArticle && ReaderSpeechService.status?.url == article?.url) {
                             ReaderSpeechService.toggle(activity)
                         } else startSpeech()
@@ -1084,13 +1087,16 @@ internal class ReaderModeController(
     // ---------------------------------------------------------------------------------------------
 
     private fun startSpeech() {
-        val current = article ?: return
-        if (!speechAllowed()) return
+        val current = article ?: run { toast("Không tìm thấy bài viết"); return }
+        if (!speechAllowed()) { toast("Không thể đọc nền trong phiên duyệt được bảo vệ"); return }
         val title = articleTitle?.text?.toString().orEmpty().ifBlank { current.title }
-        val text = articleBody?.text?.toString().orEmpty()
-        if (text.isBlank()) return
-        if (!ReaderSpeechService.start(activity, ReaderSpeechService.Request(current.url, title, "$title\n\n$text"))) {
-            toast("Không thể bắt đầu đọc bài viết")
+        val text = articleBody?.text?.toString().orEmpty().ifBlank { current.paragraphs.joinToString("\n\n") }
+        if (text.isBlank()) { toast("Bài viết không có văn bản để đọc"); return }
+        val hint = if (showTranslated && translated?.all { it != null } == true) "vi"
+            else if (!showTranslated) current.languageTag else ""
+        toast("Đang chuẩn bị giọng đọc…")
+        if (!ReaderSpeechService.start(activity, ReaderSpeechService.Request(current.url, title, "$title\n\n$text", hint))) {
+            toast("Không thể khởi động dịch vụ đọc bài viết (RS01)")
         }
     }
 
@@ -1288,7 +1294,7 @@ internal class ReaderModeController(
               const title = clean(titleNode && titleNode.innerText) || clean(document.title) || 'Bài viết';
               const authorNode = document.querySelector('[rel="author"], [itemprop="author"], .author, .byline');
               const author = clean(authorNode && authorNode.innerText);
-              return JSON.stringify({ title: title, author: author, source: location.hostname || '', paragraphs: paragraphs });
+              return JSON.stringify({ title: title, author: author, source: location.hostname || '', language: (root.closest('[lang]') || document.documentElement).getAttribute('lang') || '', paragraphs: paragraphs });
             })();
         """.trimIndent()
 
@@ -1308,7 +1314,7 @@ internal class ReaderModeController(
             val source = json.optString("source").ifBlank {
                 runCatching { android.net.Uri.parse(fallbackUrl).host ?: "SUMMIT READER" }.getOrDefault("SUMMIT READER")
             }
-            ReaderArticle(title, content, source, json.optString("author"), fallbackUrl)
+            ReaderArticle(title, content, source, json.optString("author"), fallbackUrl, json.optString("language").take(64))
         }.getOrNull()
     }
 }
