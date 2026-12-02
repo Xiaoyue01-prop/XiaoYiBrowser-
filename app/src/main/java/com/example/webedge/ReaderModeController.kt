@@ -1126,6 +1126,10 @@ internal class ReaderModeController(
         if (text.isBlank()) { speechFeedback("Bài viết không có văn bản để đọc"); return }
         val hint = if (showTranslated && translated?.all { it != null } == true) "vi"
             else if (!showTranslated) current.languageTag else ""
+        ReaderSpeechService.googleEngineIssue(activity)?.let {
+            speechFeedback(it)
+            return
+        }
         speechFeedback("Đang chuẩn bị giọng đọc…")
         if (!ReaderSpeechService.start(activity, ReaderSpeechService.Request(current.url, title, "$title\n\n$text", hint))) {
             speechFeedback("Không thể khởi động dịch vụ đọc bài viết (RS01)")
