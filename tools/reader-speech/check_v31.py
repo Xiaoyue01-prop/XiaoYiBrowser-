@@ -19,5 +19,38 @@ class ListeningSpace(unittest.TestCase):
     def test_fingerprint(self):
         self.assertIn('fingerprint != expectedFingerprint',src('ReaderModeController.kt')); self.assertIn('playFromListeningSpace(listeningItem.fingerprint)',src('MainActivity.kt'))
     def test_sheet(self):
-        s=src('ListeningSpaceSheet.kt'); self.assertIn('BrowserBottomSheet(',s); self.assertIn('ScrollView(activity)',s); self.assertIn('"Nghe sau" else "Nghe tiếp"',s); self.assertIn('sheet.confirm(',s)
+        s=src('ListeningSpaceSheet.kt'); self.assertIn('BrowserBottomSheet(',s); self.assertIn('ScrollView(activity)',s); self.assertIn('labels = listOf("Nghe tiếp", "Nghe sau")',s); self.assertIn('sheet.confirm(',s)
+    def test_shared_segmented_control(self):
+        s=src('ListeningSpaceSheet.kt')
+        self.assertIn('GlassSystem.SegmentedControl(',s)
+        self.assertIn('GlassSystem.createSegmentedTrack(28, density, dark)',s)
+        self.assertIn('control.applyPageTone(',s)
+        self.assertIn('list.addView(control.view',s)
+        render=s.split('private fun render()',1)[1].split('private fun remove(',1)[0]
+        self.assertIn('body.removeAllViews()',render)
+        self.assertNotIn('SegmentedControl(',render)
+        self.assertNotIn('list.removeAllViews()',render)
+    def test_shared_toolbar_motion(self):
+        s=src('ReaderModeController.kt')
+        motion=s.split('private fun setBarCompact(',1)[1].split('private fun glassCircle(',1)[0]
+        self.assertEqual(motion.count('AnimationSystem.springFloat('),1)
+        self.assertIn('from = barCompactProgress, to = target',motion)
+        self.assertIn('for (button in listOf(back, more))',motion)
+        self.assertIn('button.alpha = 1f - p',motion)
+        self.assertIn('pill.scaleX = 1f - .42f * p',motion)
+        self.assertIn('barCompactMotion?.cancel()',motion)
+        self.assertNotIn('getLocationInWindow(',motion)
+        self.assertNotIn('compactMoreButton(',s)
+    def test_compact_input_and_cleanup(self):
+        s=src('ReaderModeController.kt')
+        motion=s.split('private fun setBarCompact(',1)[1].split('private fun glassCircle(',1)[0]
+        self.assertIn('it.isEnabled = false',motion)
+        self.assertIn('it.isClickable = false',motion)
+        self.assertIn('if (!canceled)',motion)
+        self.assertIn('if (compact) View.INVISIBLE else View.VISIBLE',motion)
+        self.assertIn('it.isEnabled = !compact',motion)
+        cleanup=s.split('private fun clearViews()',1)[1].split('private fun buildToolbar(',1)[0]
+        self.assertIn('barCompactMotion?.cancel()',cleanup)
+        self.assertIn('barCompactProgress = 0f',cleanup)
+
 if __name__=='__main__': unittest.main(verbosity=2)

@@ -223,6 +223,8 @@ internal class ReaderModeController(
     private var pillFrame: FrameLayout? = null
     private var backButton: View? = null
     private var barCompact = false
+    private var barCompactProgress = 0f
+    private var barCompactMotion: AnimationSystem.FloatSpringHandle? = null
     private var scrollAccum = 0
 
     private var surface: Surface? = null
@@ -459,6 +461,9 @@ internal class ReaderModeController(
         pillHost = null
         pillFrame = null
         backButton = null
+        barCompactMotion?.cancel()
+        barCompactMotion = null
+        barCompactProgress = 0f
         barCompact = false
         scrollAccum = 0
         surface = null
@@ -671,50 +676,71 @@ internal class ReaderModeController(
         }
     }
 
-    /** Thu nhỏ/mở rộng thanh công cụ đúng như viên thuốc: pill co lại, hai nút bên ẩn đi, ba chấm co vào tâm pill. */
+    /** One spring drives the pill and both side buttons, so they collapse and expand together. */
     private fun setBarCompact(compact: Boolean) {
-        if (compact == barCompact) return
-        if (compact && (surface != null || exiting || !autoHide())) return
+        if (compact == barCompact || exiting) return
+        if (compact && (surface != null || !autoHide())) return
         val pill = pillFrame ?: return
         val back = backButton ?: return
         val more = moreButton ?: return
+        val aa = aaButton ?: return
+        if (pill.width == 0 || back.width == 0 || more.width == 0) return
         barCompact = compact
-        AnimationSystem.scaleTo(pill, if (compact) 0.58f else 1f, if (compact) 0.62f else 1f)
-        pillHost?.let { AnimationSystem.scaleTo(it, if (compact) 1.2f else 1f) }
-        back.isClickable = !compact
-        more.isClickable = !compact
-        aaButton?.isClickable = !compact
-        AnimationSystem.fade(back, if (compact) 0f else 1f, AnimationSystem.SETTLE)
-        AnimationSystem.scaleTo(back, if (compact) 0.5f else 1f)
-        aaButton?.let { AnimationSystem.fade(it, if (compact) 0f else 1f, AnimationSystem.SETTLE) }
-        compactMoreButton(more, pill, compact)
-    }
-
-    /** Co nút ba chấm vào tâm viên thuốc bằng đúng spring của morph menu (như ToolbarController). */
-    private fun compactMoreButton(more: View, pill: View, compact: Boolean) {
-        if (compact) {
-            val buttonLoc = IntArray(2)
-            val pillLoc = IntArray(2)
-            val b = floatArrayOf(more.translationX, more.translationY, more.scaleX, more.scaleY)
-            val p = floatArrayOf(pill.translationX, pill.translationY, pill.scaleX, pill.scaleY)
-            more.translationX = 0f; more.translationY = 0f; more.scaleX = 1f; more.scaleY = 1f
-            pill.translationX = 0f; pill.translationY = 0f; pill.scaleX = 1f; pill.scaleY = 1f
-            more.getLocationInWindow(buttonLoc)
-            pill.getLocationInWindow(pillLoc)
-            more.translationX = b[0]; more.translationY = b[1]; more.scaleX = b[2]; more.scaleY = b[3]
-            pill.translationX = p[0]; pill.translationY = p[1]; pill.scaleX = p[2]; pill.scaleY = p[3]
-            val targetX = pillLoc[0] + pill.width / 2f - buttonLoc[0] - more.width / 2f
-            val targetY = pillLoc[1] + pill.height / 2f - buttonLoc[1] - more.height / 2f
-            AnimationSystem.spring(more, DynamicAnimation.TRANSLATION_X, targetX, AnimationSystem.MENU_MORPH_CLOSE)
-            AnimationSystem.spring(more, DynamicAnimation.TRANSLATION_Y, targetY, AnimationSystem.MENU_MORPH_CLOSE)
-            AnimationSystem.scaleTo(more, AnimationSystem.COLLAPSE_SCALE, spec = AnimationSystem.MENU_MORPH_CLOSE)
-            AnimationSystem.fade(more, 0f, AnimationSystem.MENU_MORPH_CLOSE)
-        } else {
-            AnimationSystem.spring(more, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)
-            AnimationSystem.spring(more, DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.MENU_MORPH)
-            AnimationSystem.scaleTo(more, 1f, 1f, AnimationSystem.MENU_MORPH)
-            AnimationSystem.fade(more, 1f, AnimationSystem.QUICK)
+        barCompactMotion?.cancel()
+        val controls = listOf(back, more, aa)
+        val host = pillHost
+        // Stop independent press/fade springs before taking ownership of their transforms.
+        (controls + listOfNotNull(pill, host)).forEach { AnimationSystem.cancel(it) }
+        controls.forEach {
+            it.isPressed = false
+            it.isClickable = false
+            it.isFocusable = false
+            it.isEnabled = false
+            it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            it.visibility = View.VISIBLE
         }
+        val target = if (compact) 1f else 0f
+        val spec = if (compact) AnimationSystem.MENU_MORPH_CLOSE else AnimationSystem.MENU_MORPH
+        fun applyProgress(value: Float) {
+            val p = value.coerceIn(0f, 1f)
+            barCompactProgress = p
+            pill.scaleX = 1f - .42f * p
+            pill.scaleY = 1f - .38f * p
+            host?.let { it.scaleX = 1f + .2f * p; it.scaleY = 1f + .2f * p }
+            aa.alpha = 1f - p
+            // All three are siblings. Use layout coordinates, not transformed window bounds.
+            val centerX = pill.left + pill.width / 2f
+            val centerY = pill.top + pill.height / 2f
+            for (button in listOf(back, more)) {
+                button.translationX = (centerX - button.left - button.width / 2f) * p
+                button.translationY = (centerY - button.top - button.height / 2f) * p
+                val scale = 1f - (1f - AnimationSystem.COLLAPSE_SCALE) * p
+                button.scaleX = scale
+                button.scaleY = scale
+                button.alpha = 1f - p
+            }
+        }
+        applyProgress(barCompactProgress)
+        AnimationSystem.boostFrameRate(pill)
+        barCompactMotion = AnimationSystem.springFloat(
+            from = barCompactProgress, to = target, spec = spec,
+            minimumVisibleChange = AnimationSystem.NORMALIZED_VALUE_MIN_CHANGE,
+            onUpdate = { applyProgress(it) },
+            onEnd = { canceled, _, _ ->
+                AnimationSystem.releaseFrameRate(pill)
+                if (!canceled) {
+                    applyProgress(target)
+                    controls.forEach {
+                        it.visibility = if (compact) View.INVISIBLE else View.VISIBLE
+                        it.isEnabled = !compact
+                        it.isClickable = !compact
+                        it.isFocusable = !compact
+                        it.importantForAccessibility = if (compact) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                            else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    }
+                }
+            }
+        )
     }
 
     /** Nút tròn kính giống nút quay lại / nút ba chấm của thanh dưới trình duyệt. */

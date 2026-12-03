@@ -27,7 +27,11 @@ internal class ListeningSpaceSheet(
 ) {
     private val sheet = BrowserBottomSheet(activity, density, { GlassSystem.isDarkPage() },
         GlassSystem.pagePrimaryText(), accent)
-    private val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val body = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = false
+        clipToPadding = false
+    }
     private var later = false
     private fun dp(n: Int) = (n * density + .5f).toInt()
     private fun rounded(color: Int, radius: Int = 16) = GradientDrawable().apply {
@@ -40,37 +44,48 @@ internal class ListeningSpaceSheet(
     fun show() {
         if (!allowed()) return
         val content = FrameLayout(activity)
+        val list = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(16), dp(4), dp(16), dp(20))
+        }
         val scroll = ScrollView(activity).apply {
             isFillViewport = true; isVerticalScrollBarEnabled = false
+            clipToPadding = false
             addView(list, FrameLayout.LayoutParams(-1, -2))
         }
-        list.setPadding(dp(16), dp(4), dp(16), dp(20))
         content.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        val dark = GlassSystem.isDarkPage()
+        lateinit var control: GlassSystem.SegmentedControl
+        control = GlassSystem.SegmentedControl(
+            context = activity, density = density, isNight = dark,
+            labels = listOf("Nghe tiếp", "Nghe sau"), initialIndex = if (later) 1 else 0,
+            selectedColor = accent, normalColor = GlassSystem.pageSecondaryText(),
+            trackFill = GlassSystem.createSegmentedTrack(28, density, dark)
+        ) { index ->
+            if (allowed()) {
+                later = index == 1
+                render()
+                scroll.scrollTo(0, 0)
+            } else control.select(if (later) 1 else 0, animate = false)
+        }
+        // Keep the shared glass thumb attached: only replace the section body.
+        list.addView(control.view, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(14) })
+        (body.parent as? android.view.ViewGroup)?.removeView(body)
+        list.addView(body, LinearLayout.LayoutParams(-1, -2))
         render()
-        sheet.show("Listening Space", content, onPageToneChanged = { render() })
+        sheet.show("Listening Space", content, onPageToneChanged = { color ->
+            control.applyPageTone(GlassSystem.isDarkPage(color), accent, GlassSystem.pageSecondaryText(color))
+            render()
+        })
     }
     private fun render() {
-        list.removeAllViews()
-        val selector = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            background = rounded(GlassSystem.pageCardColor(), 24)
-        }
-        list.addView(selector, LinearLayout.LayoutParams(-1, dp(48)))
-        listOf(false, true).forEach { option ->
-            selector.addView(label(if (option) "Nghe sau" else "Nghe tiếp", 14f).apply {
-                gravity = Gravity.CENTER; isSelected = later == option
-                if (isSelected) {
-                    typeface = Typeface.DEFAULT_BOLD
-                    background = rounded(GlassSystem.pageSheetButtonColor(), 22)
-                }
-                setOnClickListener { later = option; render() }
-            }, LinearLayout.LayoutParams(0, -1, 1f))
-        }
+        body.removeAllViews()
         val result = runCatching { ListeningSpaceStore.list(activity) }
         val entries = result.getOrDefault(emptyList()).filter { it.later == later }
         if (entries.isEmpty()) {
-            list.addView(label(if (result.isFailure) "Không đọc được thư viện" else if (later) "Chưa có bài nghe sau" else "Chưa có bài nghe tiếp", 14f, true).apply {
+            body.addView(label(if (result.isFailure) "Không đọc được thư viện" else if (later) "Chưa có bài nghe sau" else "Chưa có bài nghe tiếp", 14f, true).apply {
                 gravity = Gravity.CENTER; setPadding(0, dp(32), 0, dp(32))
             })
             return
@@ -118,8 +133,8 @@ internal class ListeningSpaceSheet(
                 setPadding(dp(14), dp(14), dp(14), dp(14)); contentDescription = "Xóa ${item.title}"
                 setOnClickListener { remove(item) }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
-            list.addView(row, LinearLayout.LayoutParams(-1, -2))
-            list.addView(View(activity).apply { setBackgroundColor(GlassSystem.pageDividerColor()) }, LinearLayout.LayoutParams(-1, dp(1)))
+            body.addView(row, LinearLayout.LayoutParams(-1, -2))
+            body.addView(View(activity).apply { setBackgroundColor(GlassSystem.pageDividerColor()) }, LinearLayout.LayoutParams(-1, dp(1)))
         }
     }
     private fun remove(item: ListeningSpaceStore.Item) {
