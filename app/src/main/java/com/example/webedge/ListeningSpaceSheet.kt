@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.app.Activity
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -23,7 +24,7 @@ internal class ListeningSpaceSheet(
     private val density: Float,
     private val accent: Int,
     private val allowed: () -> Boolean,
-    private val onPlay: (ListeningSpaceStore.Item) -> Unit
+    private val onPlay: (ListeningSpaceStore.Item, RectF?) -> Unit
 ) {
     private val sheet = BrowserBottomSheet(activity, density, { GlassSystem.isDarkPage() },
         GlassSystem.pagePrimaryText(), accent)
@@ -33,6 +34,7 @@ internal class ListeningSpaceSheet(
         clipToPadding = false
     }
     private var later = false
+    private var pendingPlay: Pair<ListeningSpaceStore.Item, RectF?>? = null
     private fun dp(n: Int) = (n * density + .5f).toInt()
     private fun rounded(color: Int, radius: Int = 16) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat()
@@ -75,7 +77,21 @@ internal class ListeningSpaceSheet(
         (body.parent as? android.view.ViewGroup)?.removeView(body)
         list.addView(body, LinearLayout.LayoutParams(-1, -2))
         render()
-        sheet.show("Listening Space", content, onPageToneChanged = { color ->
+        sheet.show("Listening Space", content, onDismiss = {
+            val request = pendingPlay
+            pendingPlay = null
+            if (request != null) {
+                // A Dialog has its own window; wait for Activity focus, not an arbitrary transition delay.
+                val decor = activity.window.decorView
+                val deadline = android.os.SystemClock.elapsedRealtime() + 750L
+                fun deliver() {
+                    if (!allowed() || activity.isFinishing || activity.isDestroyed) return
+                    if (activity.hasWindowFocus()) onPlay(request.first, request.second)
+                    else if (android.os.SystemClock.elapsedRealtime() < deadline) decor.postDelayed({ deliver() }, 16L)
+                }
+                decor.post { deliver() }
+            }
+        }, onPageToneChanged = { color ->
             control.applyPageTone(GlassSystem.isDarkPage(color), accent, GlassSystem.pageSecondaryText(color))
             render()
         })
@@ -117,10 +133,10 @@ internal class ListeningSpaceSheet(
             } else words.addView(label(host, 12f, true))
             row.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
             fun play() {
-                if (!allowed()) return
-                sheet.dismiss(immediate = true)
-                // Wait for the dialog window to return focus to the Activity.
-                activity.window.decorView.postDelayed({ if (allowed()) onPlay(item) }, 180L)
+                if (!allowed() || pendingPlay != null) return
+                // Capture screen coordinates before the sheet's exit detaches the row.
+                pendingPlay = item to OriginTransitionController.boundsOnScreen(row)
+                sheet.dismiss()
             }
             row.setOnClickListener { play() }
             row.addView(ImageView(activity).apply {

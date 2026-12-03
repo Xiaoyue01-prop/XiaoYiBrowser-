@@ -17,7 +17,7 @@ class ListeningSpace(unittest.TestCase):
     def test_navigation(self):
         a=src('MainActivity.kt'); self.assertIn('pending.owner !== view',a); self.assertIn('pending.deadline',a); self.assertIn('ListeningSpaceStore.validUrl(item.url)',a); self.assertIn('isErrorPage(view, url) || !host.onListeningPageReady',src('BrowserWebViewClient.kt'))
     def test_fingerprint(self):
-        self.assertIn('fingerprint != expectedFingerprint',src('ReaderModeController.kt')); self.assertIn('playFromListeningSpace(listeningItem.fingerprint)',src('MainActivity.kt'))
+        self.assertIn('fingerprint != expectedFingerprint',src('ReaderModeController.kt')); self.assertIn('reader.playFromListeningSpace(listeningItem.fingerprint)',src('MainActivity.kt'))
     def test_sheet(self):
         s=src('ListeningSpaceSheet.kt'); self.assertIn('BrowserBottomSheet(',s); self.assertIn('ScrollView(activity)',s); self.assertIn('labels = listOf("Nghe tiếp", "Nghe sau")',s); self.assertIn('sheet.confirm(',s)
     def test_shared_segmented_control(self):
@@ -52,5 +52,24 @@ class ListeningSpace(unittest.TestCase):
         cleanup=s.split('private fun clearViews()',1)[1].split('private fun buildToolbar(',1)[0]
         self.assertIn('barCompactMotion?.cancel()',cleanup)
         self.assertIn('barCompactProgress = 0f',cleanup)
+
+    def test_library_morph(self):
+        sheet=src('ListeningSpaceSheet.kt'); reader=src('ReaderModeController.kt'); main=src('MainActivity.kt')
+        self.assertIn('pendingPlay = item to OriginTransitionController.boundsOnScreen(row)',sheet)
+        self.assertIn('onDismiss = {',sheet)
+        self.assertNotIn('180L',sheet)
+        self.assertIn('openReader(null, pending.item, pending.originRect)',main)
+        self.assertIn('originRect = originRect',reader)
+        self.assertIn('onEnd = { opened() }',reader)
+        self.assertIn('openedFrom = morphOrigin?.let',reader)
+    def test_compact_reader_card(self):
+        card=src('LiveActivityCard.kt')
+        self.assertIn('CARD_HEIGHT_DP = 88',card)
+        self.assertIn('CARD_WITH_READER_CONTROLS_HEIGHT_DP = 104',card)
+        self.assertIn('readerProgressRow.addView(seekBar',card)
+        self.assertIn('readerControls.addView(stopButton, LinearLayout.LayoutParams(dp(48), dp(48)))',card)
+        self.assertIn('if (isReaderAudio) textColor else Color.WHITE',card)
+        self.assertIn('if (isReaderAudio) 48 else 150',card)
+        self.assertIn('minOf(width, height) / 2f',card)
 
 if __name__=='__main__': unittest.main(verbosity=2)

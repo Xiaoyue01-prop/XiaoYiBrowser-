@@ -170,7 +170,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private lateinit var suggestBox: LinearLayout
     private lateinit var suggestBlurView: BlurView
     private var readerModeController: ReaderModeController? = null
-    private data class ListeningOpen(val item: ListeningSpaceStore.Item, val owner: WebView, val deadline: Long)
+    private data class ListeningOpen(val item: ListeningSpaceStore.Item, val owner: WebView, val deadline: Long, val originRect: android.graphics.RectF?)
     private var listeningOpen: ListeningOpen? = null
     private var readerStatusWasVisible = true
     private var readerBarWasHidden = false
@@ -454,7 +454,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             if (view !== web || !canOpenListeningSpace() || !hasWindowFocus() || urlBar.hasFocus() ||
                 android.os.SystemClock.elapsedRealtime() > pending.deadline ||
                 ListeningSpaceStore.normalized(url) != ListeningSpaceStore.normalized(pending.item.url)) return false
-            openReader(null, pending.item)
+            openReader(null, pending.item, pending.originRect)
             return true
         }
         override fun checkReaderHint(view: WebView, url: String) {
@@ -2133,15 +2133,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         ListeningSpaceSheet(this, d, accent, ::canOpenListeningSpace, ::openListeningItem).show()
     }
 
-    private fun openListeningItem(item: ListeningSpaceStore.Item) {
+    private fun openListeningItem(item: ListeningSpaceStore.Item, originRect: android.graphics.RectF?) {
         if (!canOpenListeningSpace() || !ListeningSpaceStore.validUrl(item.url)) return
         if (ListeningSpaceStore.normalized(web.url.orEmpty()) == ListeningSpaceStore.normalized(item.url)) {
-            openReader(null, item)
+            openReader(null, item, originRect)
             return
         }
         tabOperations.openInForeground(item.url, item.title)
         if (!canOpenListeningSpace()) return
-        val pending = ListeningOpen(item, web, android.os.SystemClock.elapsedRealtime() + 30000L)
+        val pending = ListeningOpen(item, web, android.os.SystemClock.elapsedRealtime() + 30000L, originRect)
         listeningOpen = pending
         handler.postDelayed({
             if (listeningOpen === pending) {
@@ -2151,7 +2151,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }, 30000L)
     }
 
-    private fun openReader(origin: View?, listeningItem: ListeningSpaceStore.Item? = null) {
+    private fun openReader(origin: View?, listeningItem: ListeningSpaceStore.Item? = null, originRect: android.graphics.RectF? = null) {
         if (readerModeController?.isActive == true) return
         if (!::web.isInitialized || web.url.isNullOrBlank()) {
             toast("Chưa có trang để đọc")
@@ -2178,8 +2178,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 toast("Trang này chưa có nội dung phù hợp với Reader Mode")
                 readerSuggestion.cancelOpening()
             } else {
-                readerModeController?.show(article, origin)
-                if (listeningItem != null) readerModeController?.playFromListeningSpace(listeningItem.fingerprint)
+                val reader = readerModeController ?: return@evaluateJavascript
+                reader.show(article, origin, originRect = originRect, onOpened = {
+                    if (listeningItem != null && canOpenListeningSpace() && sourceWeb === web &&
+                        hasWindowFocus() && ListeningSpaceStore.normalized(sourceWeb.url.orEmpty()) == ListeningSpaceStore.normalized(listeningItem.url)) {
+                        reader.playFromListeningSpace(listeningItem.fingerprint)
+                    }
+                })
             }
         }
     }

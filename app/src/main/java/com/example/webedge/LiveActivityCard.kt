@@ -53,10 +53,33 @@ internal class LiveActivityCard(
     private val titleView = TextView(context)
     private val captionView = TextView(context)
     private val bar = ProgressBarView(context, Color.argb(60, Color.red(textColor), Color.green(textColor), Color.blue(textColor)))
+    private val readerProgressRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
+    private val readerCaption = TextView(context).apply {
+        setTextColor(textColor); alpha = 0.78f
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        maxWidth = dp(116)
+    }
+    private val readerPrepareBar = ProgressBarView(context, Color.argb(60, Color.red(textColor), Color.green(textColor), Color.blue(textColor)))
     private val seekBar = android.widget.SeekBar(context).apply {
         max = 1000
-        progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(145, 110, 225))
-        thumbTintList = progressTintList
+        val track = GradientDrawable().apply { setColor(Color.argb(60, Color.red(textColor), Color.green(textColor), Color.blue(textColor))); cornerRadius = dp(2).toFloat() }
+        val fill = GradientDrawable().apply { setColor(textColor); cornerRadius = dp(2).toFloat() }
+        progressDrawable = android.graphics.drawable.LayerDrawable(arrayOf(track,
+            android.graphics.drawable.ClipDrawable(fill, Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL))).apply {
+            setId(0, android.R.id.background); setId(1, android.R.id.progress)
+            for (i in 0..1) { setLayerHeight(i, dp(3)); setLayerGravity(i, Gravity.FILL_HORIZONTAL or Gravity.CENTER_VERTICAL) }
+        }
+        thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(textColor); setSize(dp(11), dp(11)) }
+        progressTintList = android.content.res.ColorStateList.valueOf(textColor)
+        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.argb(60, Color.red(textColor), Color.green(textColor), Color.blue(textColor)))
+        thumbTintList = android.content.res.ColorStateList.valueOf(textColor)
+        splitTrack = false
+        setPadding(dp(6), 0, dp(6), 0)
         contentDescription = "Tua bài đọc"
         visibility = View.GONE
     }
@@ -66,7 +89,7 @@ internal class LiveActivityCard(
     private val readerControls = LinearLayout(context)
     private val speedButton = TextView(context)
     private val playbackButton = ImageView(context)
-    private val stopButton = TextView(context)
+    private val stopButton = ImageView(context)
     private val dots = PageDots(context, textColor, d)
     val contentViews: List<View> = listOf(bottomGlow, glow, iconView, column, openBtn, readerControls, dots)
 
@@ -107,7 +130,10 @@ internal class LiveActivityCard(
             topMargin = dp(8)
             bottomMargin = dp(6)
         })
-        column.addView(seekBar, LinearLayout.LayoutParams(-1, dp(40)))
+        readerProgressRow.addView(seekBar, LinearLayout.LayoutParams(0, dp(32), 1f))
+        readerProgressRow.addView(readerPrepareBar, LinearLayout.LayoutParams(0, dp(3), 1f).apply { marginEnd = dp(6) })
+        readerProgressRow.addView(readerCaption, LinearLayout.LayoutParams(-2, -2))
+        column.addView(readerProgressRow, LinearLayout.LayoutParams(-1, dp(32)))
         seekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(view: android.widget.SeekBar) {
                 draggingSeek = true; dragKey = currentReaderSession()?.sessionKey
@@ -177,7 +203,7 @@ internal class LiveActivityCard(
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
-        for (label in listOf(speedButton, stopButton)) {
+        for (label in listOf(speedButton)) {
             label.gravity = Gravity.CENTER
             label.setTextColor(textColor)
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -187,7 +213,8 @@ internal class LiveActivityCard(
         speedButton.contentDescription = "Tốc độ đọc"
         playbackButton.scaleType = ImageView.ScaleType.FIT_CENTER
         playbackButton.setPadding(dp(14), dp(14), dp(14), dp(14))
-        stopButton.compoundDrawablePadding = dp(6)
+        stopButton.scaleType = ImageView.ScaleType.FIT_CENTER
+        stopButton.setPadding(dp(15), dp(15), dp(15), dp(15))
         configureReaderControl(speedButton) {
             currentReaderSession()?.let { showReaderSpeechSpeedPicker(context, it.sessionKey) }
         }
@@ -199,9 +226,11 @@ internal class LiveActivityCard(
         }
         readerControls.addView(speedButton, LinearLayout.LayoutParams(-2, dp(48)))
         readerControls.addView(playbackButton, LinearLayout.LayoutParams(dp(48), dp(48)))
-        readerControls.addView(stopButton, LinearLayout.LayoutParams(-2, dp(48)))
+        readerControls.addView(stopButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         addView(readerControls, LayoutParams(-1, dp(48), Gravity.BOTTOM).apply {
-            bottomMargin = dp(8)
+            bottomMargin = 0
+            leftMargin = dp(76)
+            rightMargin = dp(24)
         })
     }
 
@@ -235,7 +264,8 @@ internal class LiveActivityCard(
         (openBtn.layoutParams as LayoutParams).rightMargin = dp(if (showDots) 28 else 16)
         (column.layoutParams as LayoutParams).apply {
             gravity = if (isReaderAudio) Gravity.TOP else Gravity.CENTER_VERTICAL
-            topMargin = if (isReaderAudio) dp(12) else 0
+            topMargin = if (isReaderAudio) dp(5) else 0
+            leftMargin = dp(if (isReaderAudio) 76 else 84)
             rightMargin = dp(if (isReaderAudio) {
                 if (showDots) 36 else 24
             } else {
@@ -243,8 +273,8 @@ internal class LiveActivityCard(
             })
         }
         (iconView.layoutParams as LayoutParams).apply {
-            gravity = Gravity.START or (if (isReaderAudio) Gravity.TOP else Gravity.CENTER_VERTICAL)
-            topMargin = if (isReaderAudio) dp(19) else 0
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            topMargin = 0
         }
         requestLayout()
     }
@@ -272,10 +302,14 @@ internal class LiveActivityCard(
         seekBar.visibility = if (canSeek) View.VISIBLE else View.GONE
         seekBar.isEnabled = canSeek
         if (canSeek && !draggingSeek) seekBar.progress = ((progress ?: 0f) * 1000).toInt()
-        bar.visibility = if (progress == null || canSeek) View.GONE else View.VISIBLE
+        val reader = event.kind == LiveKind.READER_AUDIO
+        bar.visibility = if (reader || progress == null) View.GONE else View.VISIBLE
         bar.progress = progress ?: 0f
+        readerPrepareBar.visibility = if (reader && !canSeek && progress != null) View.VISIBLE else View.GONE
+        readerPrepareBar.progress = progress ?: 0f
         val caption = captionOf(event, progress)
         if (!TextUtils.equals(captionView.text, caption)) captionView.text = caption
+        if (!TextUtils.equals(readerCaption.text, caption)) readerCaption.text = caption
         shown = event
     }
 
@@ -284,11 +318,8 @@ internal class LiveActivityCard(
         if (changedKind || previous?.preparing != event.preparing) {
             speedButton.visibility = if (event.preparing) View.GONE else View.VISIBLE
             playbackButton.visibility = speedButton.visibility
-            stopButton.text = if (event.preparing) "Hủy" else "Dừng"
             stopButton.contentDescription = if (event.preparing) "Hủy chuẩn bị bài đọc" else "Dừng đọc"
-            val icon = PathIcon(if (event.preparing) Icons.CLOSE else Icons.MEDIA_STOP, textColor)
-                .apply { setBounds(0, 0, dp(18), dp(18)) }
-            stopButton.setCompoundDrawablesRelative(icon, null, null, null)
+            stopButton.setImageDrawable(PathIcon(if (event.preparing) Icons.CLOSE else Icons.MEDIA_STOP, textColor))
         }
         if (changedKind || previous?.paused != event.paused) {
             playbackButton.setImageDrawable(PathIcon(if (event.paused) Icons.MEDIA_PLAY else Icons.MEDIA_PAUSE, textColor))
@@ -307,16 +338,19 @@ internal class LiveActivityCard(
         readerControls.visibility = if (isReaderAudio) View.VISIBLE else View.GONE
         updateContentLayout(kind)
         val accent = accentOf(kind)
-        iconView.setImageDrawable(PathIcon(Icons.live(kind), Color.WHITE))
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isReaderAudio) 15f else 17f)
+        captionView.visibility = if (isReaderAudio) View.GONE else View.VISIBLE
+        readerProgressRow.visibility = if (isReaderAudio) View.VISIBLE else View.GONE
+        iconView.setImageDrawable(PathIcon(Icons.live(kind), if (isReaderAudio) textColor else Color.WHITE))
         glow.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0, 0)).apply {
             gradientType = GradientDrawable.RADIAL_GRADIENT
             gradientRadius = dp(56).toFloat()
-            colors = intArrayOf(Color.argb(150, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.TRANSPARENT)
+            colors = intArrayOf(Color.argb(if (isReaderAudio) 48 else 150, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.TRANSPARENT)
             setGradientCenter(0.5f, 0.5f)
         }
         bottomGlow.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.TRANSPARENT, Color.argb(120, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            intArrayOf(Color.TRANSPARENT, Color.argb(if (isReaderAudio) 36 else 120, Color.red(accent), Color.green(accent), Color.blue(accent)))
         )
         bar.accent = accent
     }
@@ -465,6 +499,6 @@ internal class LiveActivityCard(
 
     companion object {
         const val CARD_HEIGHT_DP = 88
-        const val CARD_WITH_READER_CONTROLS_HEIGHT_DP = 162
+        const val CARD_WITH_READER_CONTROLS_HEIGHT_DP = 104
     }
 }

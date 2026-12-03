@@ -249,7 +249,7 @@ internal class ReaderModeController(
     val isSurfaceOpen: Boolean get() = surface != null
 
     /** [origin] khác null: Reader bung ra từ view đó ([OriginTransitionController]) thay vì thanh công cụ trượt lên. */
-    fun show(value: ReaderArticle, origin: View? = null) {
+    fun show(value: ReaderArticle, origin: View? = null, originRect: android.graphics.RectF? = null, onOpened: (() -> Unit)? = null) {
         if (isActive) return
         surface = null
         exiting = false
@@ -278,14 +278,20 @@ internal class ReaderModeController(
         if (ReaderSpeechService.status?.preparing == true) watchSpeechBanner()
 
         val morphOrigin = origin?.takeIf { it.isAttachedToWindow }
-        if (morphOrigin != null) {
-            openedFrom = WeakReference(morphOrigin)
+        fun opened() {
+            if (overlay === layer && !exiting) onOpened?.invoke()
+        }
+        if (morphOrigin != null || originRect != null) {
+            // Only a live banner is a valid return target; a dismissed library row is not.
+            openedFrom = morphOrigin?.let { WeakReference(it) }
             // Chờ layout xong (có khung thật) rồi mới morph; layout chạy trước khi vẽ nên không lộ khung hình toàn màn hình.
             layer.doOnLayout {
                 if (overlay !== layer || exiting) return@doOnLayout
-                OriginTransitionController.open(
+                val started = OriginTransitionController.open(
                     layer,
                     origin = morphOrigin,
+                    originRect = originRect,
+                    onEnd = { opened() },
                     endCornerRadiusPx = 0f,
                     springSpec = AnimationSystem.MENU_MORPH,
                     // Vỏ giấy đặc ngay từ banner; chữ và thanh công cụ hiện muộn hơn để không bị bóp méo khi vỏ còn nhỏ.
@@ -294,12 +300,13 @@ internal class ReaderModeController(
                     contentStart = 0.15f,
                     contentSpan = 0.4f
                 )
+                if (!started) opened()
             }
             return
         }
 
         // Thanh công cụ trượt/hiện nhẹ lên đúng chỗ thanh địa chỉ của trình duyệt vừa nhường lại.
-        val bar = toolbar ?: return
+        val bar = toolbar ?: run { opened(); return }
         // Giữ thanh gần như vô hình cho tới khi BlurView vẽ xong khung hình mờ thật đầu tiên,
         // để không có vài khung hình kính trong chạy trước kính mờ.
         bar.alpha = 0.01f
@@ -308,6 +315,7 @@ internal class ReaderModeController(
             if (overlay !== layer || exiting) return@afterFirstGlassFrame
             AnimationSystem.spring(bar, DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.MENU_MORPH)
             AnimationSystem.fade(bar, 1f, AnimationSystem.QUICK)
+            opened()
         }
     }
 
