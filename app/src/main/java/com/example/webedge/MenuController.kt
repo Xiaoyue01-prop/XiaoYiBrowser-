@@ -86,6 +86,7 @@ class MenuController(
     private val accent: Int,
     private val onVisibilityChanged: () -> Unit = {},
     private val onOpenReader: () -> Unit = {},
+    private val onOpenListeningSpace: () -> Unit = {},
     private val onScreenTranslate: () -> Unit = {},
     private val onPageTranslate: () -> Unit = {},
     private val isPageTranslated: () -> Boolean = { false },
@@ -862,6 +863,11 @@ class MenuController(
             item("Chế độ đọc", Icons.BOOK_OPEN, true) {
                 // Chờ thẻ menu thu về xong rồi mới đưa Reader Module lên trên Browser Module.
                 root.postDelayed({ onOpenReader() }, 360L)
+            }
+            if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
+                item("Listening Space", Icons.HEADPHONES, true) {
+                    root.postDelayed({ onOpenListeningSpace() }, 360L)
+                }
             }
             item("Dấu trang", Icons.BOOKMARK_OUTLINE, true) { entrySheet.show("Dấu trang", "bookmarks") }
             item("Lịch sử", Icons.HISTORY, true) { entrySheet.show("Lịch sử", "history") }

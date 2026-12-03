@@ -25,6 +25,7 @@ data class PersistedTab(
     val groupId: Long = TabManager.MAIN_GROUP_ID
 )
 class Store private constructor(context: Context) {
+    private val appContext = context.applicationContext
     companion object {
         // All Activities in this process use the same caches and pending history writer.
         private var instance: Store? = null
@@ -409,12 +410,13 @@ class Store private constructor(context: Context) {
         if (ProtectedRecords.failed) return
         l.removeAll { it.url == url }
         when (key) {
-            "history" -> mutateSync { it.removeHistory(url, System.currentTimeMillis()) }
+            "history" -> { ReaderSpeechResume.clear(appContext, url); mutateSync { it.removeHistory(url, System.currentTimeMillis()) } }
             "bookmarks" -> mutateSync { it.bookmark(null, url, System.currentTimeMillis()) }
         }
         save(key, l)
     }
     fun clearHistory() {
+        ReaderSpeechResume.clear(appContext)
         historyDirty = false
         handler.removeCallbacks(persistHistory)
         mutateSync { it.clearHistory(System.currentTimeMillis()) }

@@ -20,7 +20,7 @@ fun main() {
     try {
         val a = File(dir,"a.wav"); val b = File(dir,"b.wav"); val out = File(dir,"out.wav")
         wav(a, 16000, 8000, 1, junk = true); wav(b,16000,16000,2)
-        val merge = ReaderSpeechWave(out); merge.append(a); merge.append(b)
+        val merge = ReaderSpeechWave(out); check(merge.durationMs() == 0L); merge.append(a); check(merge.durationMs() == 500L); merge.append(b); check(merge.durationMs() == 1500L)
         check(merge.finish() == 1500L)
         val data = out.readBytes()
         check(data.size == 48044)
@@ -34,6 +34,6 @@ fun main() {
         wav(a, 8000, 3, 7, bits=8); val odd = ReaderSpeechWave(out); odd.append(a); odd.finish(); check(out.length() == 48L)
         check(out.readBytes()[47] == 0.toByte())
         check(runCatching { ReaderSpeechWave(out).finish() }.isFailure)
-        println("12 WAV assertions passed")
+        println("15 WAV assertions passed")
     } finally { dir.deleteRecursively() }
 }

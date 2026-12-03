@@ -57,6 +57,8 @@ internal class ReaderSpeechWave(private val output: File) {
         }
     }
 
+    fun durationMs(): Long = if (frameBytes > 0 && rate > 0) bytes / frameBytes * 1000 / rate else 0L
+
     fun finish(): Long {
         require(bytes > 0 && frameBytes > 0 && rate > 0)
         RandomAccessFile(output, "rw").use { dst ->

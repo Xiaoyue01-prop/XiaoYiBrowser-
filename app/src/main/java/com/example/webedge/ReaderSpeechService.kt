@@ -35,6 +35,9 @@ import java.util.concurrent.Executors
 class ReaderSpeechService : Service() {
     internal data class Request(val url: String, val title: String, val text: String, val languageHint: String = "") {
         val sessionKey = "reader-audio:${UUID.randomUUID()}"
+        val fingerprint = ReaderSpeechTimeline.fingerprint(text)
+        val resumeKey = ReaderSpeechResume.key(url, fingerprint)
+        val resumeEpoch = ReaderSpeechResume.epoch
     }
     internal data class Status(
         val sessionKey: String,
@@ -42,7 +45,12 @@ class ReaderSpeechService : Service() {
         val playing: Boolean,
         val speed: Float,
         val preparing: Boolean,
-        val progress: Int = 0
+        val progress: Int = 0,
+        val positionMs: Long = 0L,
+        val durationMs: Long = 0L,
+        val fingerprint: String = "",
+        val sentence: ReaderSpeechTimeline.Range? = null,
+        val timerDeadline: Long = 0L
     )
     companion object {
         private const val TAG = "SummitReaderSpeech"
@@ -53,6 +61,9 @@ class ReaderSpeechService : Service() {
         private const val PREVIOUS = "reader.speech.PREVIOUS"
         private const val STOP = "reader.speech.STOP"
         private const val SPEED = "reader.speech.SPEED"
+        private const val SEEK = "reader.speech.SEEK"
+        private const val TIMER = "reader.speech.TIMER"
+        private const val EXTRA_VALUE = "reader.speech.value"
         private const val EXTRA_SPEED = "reader.speech.speed"
         private const val EXTRA_SESSION_KEY = "reader.speech.sessionKey"
         private const val CHANNEL = "summit_reader_speech"
@@ -84,6 +95,12 @@ class ReaderSpeechService : Service() {
         }
         internal fun toggle(context: Context) = send(context, if (status?.playing == true) PAUSE else PLAY)
         internal fun setSpeed(context: Context, value: Float) = send(context, SPEED, value)
+        internal fun seekTo(context: Context, key: String, value: Long) {
+            if (status?.sessionKey == key && status?.preparing == false) send(context, SEEK, value = value)
+        }
+        internal fun setTimer(context: Context, key: String, minutes: Int) {
+            if (status?.sessionKey == key && status?.preparing == false) send(context, TIMER, value = minutes.toLong())
+        }
         internal fun stop(context: Context) {
             LiveEventHub.removeWhere { it.kind == LiveKind.READER_AUDIO }
             pending = null
@@ -91,11 +108,12 @@ class ReaderSpeechService : Service() {
             trace("STOP_REQUEST")
             context.stopService(Intent(context, ReaderSpeechService::class.java))
         }
-        private fun send(context: Context, action: String, speed: Float? = null) {
+        private fun send(context: Context, action: String, speed: Float? = null, value: Long? = null) {
             val current = status ?: return
             val intent = Intent(context, ReaderSpeechService::class.java).setAction(action)
                 .putExtra(EXTRA_SESSION_KEY, current.sessionKey)
             if (speed != null) intent.putExtra(EXTRA_SPEED, speed)
+            if (value != null) intent.putExtra(EXTRA_VALUE, value)
             runCatching { context.startService(intent) }
         }
     }
@@ -131,13 +149,64 @@ class ReaderSpeechService : Service() {
     private var completed = 0
     private var duration = 0L
     private var seeking = false
+    private var resumeAfterSeek = false
+    private var queuedSeek: Long? = null
+    private var sentenceRanges = emptyList<ReaderSpeechTimeline.Range>()
+    private val sentenceEnds = mutableListOf<Long>()
+    private var timerDeadline = 0L
+    private var lastPublish = 0L
+    private var lastSave = 0L
+    private val timerTask = Runnable { checkTimer() }
+    private val seekTimeout = Runnable { if (seeking) fail("Không nhận được phản hồi khi tua (RS15)") }
+
+    private fun setTimer(minutes: Int) {
+        main.removeCallbacks(timerTask)
+        timerDeadline = if (minutes in 1..120) android.os.SystemClock.elapsedRealtime() + minutes * 60_000L else 0L
+        if (timerDeadline > 0) main.postDelayed(timerTask, minutes * 60_000L)
+        updateStatus(); publishLiveEvent()
+    }
+    private fun checkTimer() {
+        if (timerDeadline == 0L) return
+        val remaining = timerDeadline - android.os.SystemClock.elapsedRealtime()
+        if (remaining > 0) { main.removeCallbacks(timerTask); main.postDelayed(timerTask, remaining); return }
+        timerDeadline = 0L
+        pause()
+        updateStatus(); publishLiveEvent()
+    }
+    private fun updateStatus() {
+        val item = request ?: return
+        val old = status?.takeIf { it.sessionKey == item.sessionKey } ?: return
+        val at = if (seeking) old.positionMs else position()
+        val idx = if (ready) ReaderSpeechTimeline.indexAt(sentenceEnds, at) else -1
+        status = old.copy(positionMs = at, durationMs = duration, fingerprint = item.fingerprint,
+            sentence = sentenceRanges.getOrNull(idx), timerDeadline = timerDeadline)
+    }
+    private fun saveResume() {
+        val item = request ?: return
+        if (!ready || seeking || item.resumeEpoch != ReaderSpeechResume.epoch) return
+        val pos = position()
+        val idx = ReaderSpeechTimeline.indexAt(sentenceEnds, pos)
+        if (idx < 0) return
+        if (pos == 0L || pos >= duration) {
+            runCatching { ReaderSpeechResume.remove(this, item.resumeKey) }
+            runCatching { ListeningSpaceStore.completed(this, item.resumeKey) }
+            return
+        }
+        val start = if (idx == 0) 0L else sentenceEnds[idx - 1]
+        val fraction = ((pos - start).toDouble() / (sentenceEnds[idx] - start).coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f)
+        runCatching { ReaderSpeechResume.save(this, item.resumeKey, idx, fraction) }
+        runCatching { ListeningSpaceStore.save(this, item.url, item.title, item.resumeKey, pos, duration) }
+    }
     private val synthesisLimit = Runnable { fail("Quá thời gian tổng hợp bài đọc (RS13)") }
     private val positionTick = object : Runnable {
         override fun run() {
             if (playing && ready && request != null) {
-                publishPlaybackState()
-                publishLiveEvent()
-                main.postDelayed(this, 1000L)
+                if (timerDeadline > 0 && android.os.SystemClock.elapsedRealtime() >= timerDeadline) { checkTimer(); return }
+                updateStatus()
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastPublish >= 1000L) { lastPublish = now; publishPlaybackState(); publishLiveEvent() }
+                if (now - lastSave >= 5000L) { lastSave = now; saveResume() }
+                main.postDelayed(this, 200L)
             }
         }
     }
@@ -200,6 +269,8 @@ class ReaderSpeechService : Service() {
             PREVIOUS -> skip(false)
             STOP -> finish()
             SPEED -> changeSpeed(intent.getFloatExtra(EXTRA_SPEED, Float.NaN))
+            SEEK -> seek(intent.getLongExtra(EXTRA_VALUE, 0L))
+            TIMER -> if (ready) setTimer(intent.getLongExtra(EXTRA_VALUE, 0L).toInt())
             else -> if (request == null) finish()
         }
         return START_NOT_STICKY
@@ -207,6 +278,7 @@ class ReaderSpeechService : Service() {
 
     private fun begin(value: Request) {
         trace("BEGIN")
+        saveResume()
         request?.let { LiveEventHub.remove(it.sessionKey) }
         generation++
         val token = generation
@@ -218,6 +290,7 @@ class ReaderSpeechService : Service() {
         releaseFocus()
         request = value; queue = null; ready = false; playing = false; speed = 1f
         completed = 0; duration = 0L; chunks = emptyList()
+        sentenceRanges = emptyList(); sentenceEnds.clear(); lastSave = 0L; lastPublish = 0L
         ReaderLiveUpdate.cancel(this)
         session.isActive = false
         if (!publish(true)) return
@@ -288,14 +361,10 @@ class ReaderSpeechService : Service() {
         // Create on the disk queue, after startup cleanup and any prior session cleanup.
         directory = dir
         val token = generation
-        chunks = buildList {
-            var part = ""
-            for (sentence in queue?.parts.orEmpty()) {
-                if (part.isNotEmpty() && part.length + sentence.length + 1 > 1000) { add(part); part = "" }
-                part = if (part.isEmpty()) sentence else "$part $sentence"
-            }
-            if (part.isNotEmpty()) add(part)
-        }
+        // Synthesize each sentence separately: exact sentence boundaries in the merged PCM.
+        chunks = ReaderSpeechTimeline.parts(request?.text.orEmpty(), locale)
+        sentenceRanges = runCatching { ReaderSpeechTimeline.ranges(request?.text.orEmpty(), chunks) }
+            .getOrElse { fail("Không xác định được vị trí câu đọc (RS14)"); return }
         if (chunks.isEmpty()) { fail("Bài viết không có văn bản để đọc (RS03)"); return }
         val writer = ReaderSpeechWave(File(dir, "article.wav"))
         engine.setSpeechRate(1f)
@@ -308,10 +377,11 @@ class ReaderSpeechService : Service() {
                 val chunk = File(dir, "chunk.wav")
                 val last = completed + 1 == chunks.size
                 disk.execute {
-                    val result = runCatching { writer.append(chunk); chunk.delete(); if (last) writer.finish() else 0L }
+                    val result = runCatching { writer.append(chunk); chunk.delete(); if (last) writer.finish() else writer.durationMs() }
                     main.post done@{
                         if (dead || token != generation || request == null || status == null) return@done
                         if (result.isFailure) { Log.w(TAG, "WAVE merge failed", result.exceptionOrNull()); fail("Không ghép được âm thanh (RS14)"); return@done }
+                        sentenceEnds.add(result.getOrThrow())
                         completed++
                         if (last) {
                             tts?.shutdown(); tts = null
@@ -354,6 +424,8 @@ class ReaderSpeechService : Service() {
             val p = MediaPlayer()
             player = p
             p.setAudioAttributes(attrs)
+            // Keep audio playback and its elapsed-realtime sleep timer running with screen off.
+            p.setWakeMode(applicationContext, android.os.PowerManager.PARTIAL_WAKE_LOCK)
             p.setDataSource(file.absolutePath)
             p.setOnErrorListener { _, _, _ -> if (token == generation && !dead) fail("Không phát được âm thanh (RS15)"); true }
             p.setOnPreparedListener {
@@ -363,15 +435,35 @@ class ReaderSpeechService : Service() {
                     if (duration <= 0) { fail("Không xác định được thời lượng (RS15)"); return@setOnPreparedListener }
                     ready = true
                     session.isActive = true
-                    play()
+                    val item = request ?: return@setOnPreparedListener
+                    val saved = if (item.resumeEpoch == ReaderSpeechResume.epoch) runCatching { ReaderSpeechResume.load(this, item.resumeKey) }.getOrNull() else null
+                    val resume = saved?.let { ReaderSpeechTimeline.restore(sentenceEnds, it.index, it.fraction) } ?: 0L
+                    if (resume in 1L until duration) {
+                        resumeAfterSeek = true
+                        seek(resume)
+                    } else play()
                 }
             }
-            p.setOnCompletionListener { if (token == generation && player === p) finish() }
+            p.setOnCompletionListener {
+                if (token == generation && player === p) {
+                    request?.let { if (it.resumeEpoch == ReaderSpeechResume.epoch) {
+                        runCatching { ReaderSpeechResume.remove(this, it.resumeKey) }
+                        runCatching { ListeningSpaceStore.completed(this, it.resumeKey) }
+                        Unit
+                    } }
+                    ready = false // Do not persist a completed article again in finish().
+                    finish()
+                }
+            }
             p.setOnSeekCompleteListener {
                 if (token == generation && player === p) {
+                    main.removeCallbacks(seekTimeout)
                     seeking = false
-                    publishPlaybackState()
-                    publishLiveEvent()
+                    val next = queuedSeek.also { queuedSeek = null }
+                    if (next != null) { seek(next); return@setOnSeekCompleteListener }
+                    updateStatus()
+                    if (resumeAfterSeek) { resumeAfterSeek = false; play() }
+                    else { saveResume(); publishPlaybackState(); publishLiveEvent() }
                 }
             }
             p.prepareAsync()
@@ -379,7 +471,7 @@ class ReaderSpeechService : Service() {
     }
 
     private fun play() {
-        if (request == null || status == null || dead || !ready || playing) return
+        if (request == null || status == null || dead || !ready || playing || resumeAfterSeek) return
         val p = player ?: return
         main.removeCallbacks(pauseTimeout)
         // Promote before requesting focus on recent Android versions.
@@ -400,7 +492,8 @@ class ReaderSpeechService : Service() {
 
     private fun cancelUtterance() { main.removeCallbacks(utteranceTimeout); utterance = null; tts?.stop() }
     private fun clearAudio() {
-        main.removeCallbacks(synthesisLimit); main.removeCallbacks(positionTick)
+        main.removeCallbacks(synthesisLimit); main.removeCallbacks(positionTick); main.removeCallbacks(timerTask); main.removeCallbacks(seekTimeout)
+        timerDeadline = 0L; resumeAfterSeek = false; queuedSeek = null
         player?.let { runCatching { it.release() } }; player = null
         seeking = false
         val old = directory; directory = null
@@ -411,7 +504,7 @@ class ReaderSpeechService : Service() {
         if (!ready || !playing) return
         playing = false
         main.removeCallbacks(positionTick)
-        runCatching { player?.pause() }; releaseFocus()
+        runCatching { player?.pause() }; releaseFocus(); saveResume()
         // Keep the service foreground while paused; the existing timeout releases it.
         if (!publish(true)) return
         main.removeCallbacks(pauseTimeout)
@@ -420,8 +513,9 @@ class ReaderSpeechService : Service() {
     private fun position(): Long = runCatching { player?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L).coerceIn(0L, duration)
     private fun seek(value: Long) {
         if (!ready) return
+        if (seeking) { queuedSeek = value; return }
         val p = player ?: return
-        try { seeking = true; p.seekTo(value.coerceIn(0L, duration), MediaPlayer.SEEK_CLOSEST) }
+        try { seeking = true; main.removeCallbacks(seekTimeout); main.postDelayed(seekTimeout, 10000L); p.seekTo(value.coerceIn(0L, duration), MediaPlayer.SEEK_CLOSEST) }
         catch (e: Exception) { seeking = false; fail("Không tua được âm thanh (RS15)") }
     }
     private fun skip(forward: Boolean) = seek(position() + if (forward) 15000L else -15000L)
@@ -458,15 +552,19 @@ class ReaderSpeechService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
+    private fun formatTime(ms: Long): String = "%d:%02d".format(Locale.ROOT, ms / 60000, ms / 1000 % 60)
+
     private fun publishLiveEvent() {
         val item = request ?: return
         val state = status?.takeIf { it.sessionKey == item.sessionKey } ?: return
         val progress = if (state.preparing) state.progress / 100f
             else if (duration > 0L) position().toFloat() / duration else null
+        val time = if (duration > 0L) "${formatTime(position())} / ${formatTime(duration)}" else ""
+        val timer = if (timerDeadline > 0L) " · Hẹn giờ" else ""
         val subtitle = when {
             state.preparing -> "Đang chuẩn bị · ${state.progress}%"
-            state.playing -> "Đang đọc"
-            else -> "Đã tạm dừng"
+            state.playing -> "$time$timer"
+            else -> "$time · Tạm dừng$timer"
         }
         LiveEventHub.post(LiveEvent(
             key = item.sessionKey,
@@ -486,6 +584,7 @@ class ReaderSpeechService : Service() {
         if (status?.sessionKey != item.sessionKey) return false
         val progress = if (chunks.isEmpty()) 0 else completed * 100 / chunks.size
         status = Status(item.sessionKey, item.url, playing, speed, preparing = !ready, progress = progress)
+        updateStatus()
         val subtitle = if (!ready) "Đang chuẩn bị · $progress%" else speedLabel(speed)
         val builder = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat_reader)
             .setContentTitle(if (ready) item.title else "Đang chuẩn bị bài đọc").setContentText(subtitle).setContentIntent(openApp())
@@ -526,6 +625,7 @@ class ReaderSpeechService : Service() {
         finish()
     }
     private fun finish() {
+        saveResume()
         trace("SESSION_FINISH")
         clearLiveSession()
         generation++; playing = false; ready = false; request = null; queue = null
@@ -537,6 +637,7 @@ class ReaderSpeechService : Service() {
     }
     override fun onTaskRemoved(rootIntent: Intent?) { if (!playing && ready) finish() }
     override fun onDestroy() {
+        saveResume()
         trace("SERVICE_DESTROY")
         clearLiveSession()
         dead = true; generation++; request = null; queue = null

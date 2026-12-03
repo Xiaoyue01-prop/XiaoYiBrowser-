@@ -121,6 +121,84 @@ internal class ReaderModeController(
     private var articleBody: TextView? = null
     private var articleMeta: TextView? = null
     private var article: ReaderArticle? = null
+    private var followSpeech = true
+    private var manualScrollUntil = 0L
+    private var fingerDown = false
+    private var highlighted: android.text.style.BackgroundColorSpan? = null
+    private var highlightedView: TextView? = null
+    private var highlightKey: Triple<String, Int, Int>? = null
+    private var checkedTitle: CharSequence? = null
+    private var checkedBody: CharSequence? = null
+    private var lastAutoScroll = 0L
+    private var displayedFingerprint = ""
+    private val syncTick = object : Runnable {
+        override fun run() {
+            if (overlay == null || exiting) { clearSpeechHighlight(); return }
+            syncSpeechHighlight()
+            speechBannerHandler.postDelayed(this, if (ReaderSpeechService.status?.url == article?.url) 200L else 1000L)
+        }
+    }
+
+    private fun clearSpeechHighlight() {
+        val span = highlighted
+        if (span != null) (highlightedView?.text as? android.text.Spannable)?.removeSpan(span)
+        highlighted = null; highlightedView = null; highlightKey = null
+    }
+
+    private fun syncSpeechHighlight() {
+        val state = ReaderSpeechService.status
+        val title = articleTitle ?: return
+        val body = articleBody ?: return
+        val range = state?.sentence
+        if (state == null || state.preparing || range == null || state.url != article?.url || !speechAllowed()) {
+            clearSpeechHighlight(); return
+        }
+        val titleText = title.text; val bodyText = body.text
+        if (titleText !== checkedTitle || bodyText !== checkedBody) {
+            checkedTitle = titleText; checkedBody = bodyText
+            displayedFingerprint = ReaderSpeechTimeline.fingerprint("$titleText\n\n$bodyText")
+        }
+        if (state.fingerprint != displayedFingerprint) { clearSpeechHighlight(); return }
+        // Title and paragraphs are split before sentence synthesis.
+        val offset = titleText.length + 2
+        val target = if (range.end > offset) body else title
+        val start = if (target === body) (range.start - offset).coerceAtLeast(0) else range.start
+        val end = if (target === body) (range.end - offset).coerceAtMost(body.length()) else range.end.coerceAtMost(title.length())
+        if (start !in 0 until end || end > target.length()) { clearSpeechHighlight(); return }
+        val key = Triple(state.sessionKey, range.start, range.end)
+        if (highlightKey != key || highlightedView !== target ||
+            highlighted?.let { (target.text as? android.text.Spannable)?.getSpanStart(it) } != start) {
+            clearSpeechHighlight()
+            val spans = target.text as? android.text.Spannable ?: android.text.SpannableString(target.text).also {
+                target.setText(it, TextView.BufferType.SPANNABLE)
+            }
+            val actual = target.text as? android.text.Spannable ?: spans
+            val color = if (theme == ReaderTheme.DARK) Color.argb(95, 164, 133, 239) else Color.argb(75, 150, 112, 220)
+            val span = android.text.style.BackgroundColorSpan(color)
+            actual.setSpan(span, start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            highlighted = span; highlightedView = target; highlightKey = key
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!followSpeech || fingerDown || body.hasSelection() || surface != null || !activity.hasWindowFocus() ||
+            now < manualScrollUntil || now - lastAutoScroll < 400L) return
+        val scroll = scrollView ?: return
+        val layout = target.layout ?: return
+        val firstLine = layout.getLineForOffset(start)
+        val lastLine = layout.getLineForOffset(end - 1)
+        val top = (scrollContent?.top ?: 0) + target.top + target.totalPaddingTop + layout.getLineTop(firstLine)
+        val bottom = (scrollContent?.top ?: 0) + target.top + target.totalPaddingTop + layout.getLineBottom(lastLine)
+        val visibleTop = scroll.scrollY + scroll.paddingTop
+        val visibleBottom = scroll.scrollY + scroll.height - scroll.paddingBottom
+        if (top < visibleTop || (bottom > visibleBottom && top > visibleTop + (visibleBottom - visibleTop) / 2)) {
+            val maxScroll = ((scroll.getChildAt(0)?.height ?: 0) - scroll.height + scroll.paddingTop + scroll.paddingBottom).coerceAtLeast(0)
+            val destination = (top - scroll.paddingTop - dp(28)).coerceIn(0, maxScroll)
+            if (kotlin.math.abs(destination - scroll.scrollY) > dp(8)) {
+                lastAutoScroll = now
+                scroll.smoothScrollTo(0, destination)
+            }
+        }
+    }
+
 
     private var toolbar: LinearLayout? = null
     private var aaButton: TextView? = null
@@ -176,6 +254,9 @@ internal class ReaderModeController(
         buildToolbar(layer, value)
         applyPalette()
         onVisibilityChanged(true)
+        followSpeech = true; manualScrollUntil = 0L; fingerDown = false
+        speechBannerHandler.removeCallbacks(syncTick)
+        speechBannerHandler.post(syncTick)
         if (ReaderSpeechService.status?.preparing == true) watchSpeechBanner()
 
         val morphOrigin = origin?.takeIf { it.isAttachedToWindow }
@@ -335,6 +416,9 @@ internal class ReaderModeController(
     private fun clearViews() {
         closeSelection()
         readerSelection = null
+        speechBannerHandler.removeCallbacks(syncTick)
+        clearSpeechHighlight()
+        checkedTitle = null; checkedBody = null; displayedFingerprint = ""; lastAutoScroll = 0L
         removeSpeechBanner()
         translateJob?.cancel()
         translateJob = null
@@ -372,7 +456,18 @@ internal class ReaderModeController(
     // ---------------------------------------------------------------------------------------------
 
     private fun buildArticleContent(layer: FrameLayout, value: ReaderArticle) {
-        val scroll = ScrollView(activity).apply {
+        val scroll = object : ScrollView(activity) {
+            override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> fingerDown = true
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        fingerDown = false
+                        manualScrollUntil = android.os.SystemClock.elapsedRealtime() + 8000L
+                    }
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
             isFillViewport = false
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -715,10 +810,22 @@ internal class ReaderModeController(
         surfaceDividers.clear()
         settingsOptionRows.clear()
         build(content)
-        card.addView(content, FrameLayout.LayoutParams(-1, -2))
-
+        // V3 adds two Reader actions. Measure once to cap the menu on compact/landscape screens.
+        val maxMenuHeight = ((if (layer.height > 0) layer.height else root.height) - topInset() - bottomInset() - dp(32)).coerceAtLeast(dp(96))
+        val menuScroll = ScrollView(activity).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            addView(content, FrameLayout.LayoutParams(-1, -2))
+        }
         val available = (if (layer.width > 0) layer.width else root.width) - leftInset() - rightInset() - dp(28)
-        val width = minOf(dp(widthDp), available)
+        val width = minOf(dp(widthDp), available).coerceAtLeast(1)
+        content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        if (content.measuredHeight <= maxMenuHeight) {
+            menuScroll.removeView(content)
+            card.addView(content, FrameLayout.LayoutParams(-1, -2))
+        } else card.addView(menuScroll, FrameLayout.LayoutParams(-1, maxMenuHeight))
         val lp = FrameLayout.LayoutParams(
             width, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or (if (fromStart) Gravity.START else Gravity.END)
@@ -933,10 +1040,26 @@ internal class ReaderModeController(
                         closeSurface()
                     }
                 }, LinearLayout.LayoutParams(-1, dp(48)))
+                body.addView(menuRow(Icons.BOOKMARK_OUTLINE, "Nghe sau", null) {
+                    closeSurface()
+                    val item = article
+                    if (item != null && speechAllowed() && ListeningSpaceStore.addLater(activity, item.url, item.title)) {
+                        speechFeedback("Đã có trong Listening Space")
+                    } else speechFeedback("Không lưu được bài nghe")
+                }, LinearLayout.LayoutParams(-1, dp(48)))
                 if (sameArticle && speech != null && !speech.preparing) {
                     body.addView(menuRow(Icons.TUNE, "Tốc độ đọc", panelText(ReaderSpeechService.speedLabel(speech.speed), 13f, false, secondary = true)) {
                         closeSurface()
                         showReaderSpeechSpeedPicker(activity, speech.sessionKey)
+                    }, LinearLayout.LayoutParams(-1, dp(48)))
+                    body.addView(menuRow(Icons.TUNE, "Hẹn giờ dừng đọc", null) {
+                        closeSurface()
+                        showReaderSpeechTimerPicker(activity, speech.sessionKey)
+                    }, LinearLayout.LayoutParams(-1, dp(48)))
+                    body.addView(menuRow(Icons.TUNE, if (followSpeech) "Tắt tự cuộn" else "Bật tự cuộn", null) {
+                        followSpeech = !followSpeech
+                        manualScrollUntil = 0L
+                        closeSurface()
                     }, LinearLayout.LayoutParams(-1, dp(48)))
                     body.addView(menuRow(Icons.MEDIA_STOP, "Dừng đọc", null) {
                         closeSurface()
@@ -1223,6 +1346,22 @@ internal class ReaderModeController(
         speechBannerProgress?.progress = progress
     }
 
+    internal fun playFromListeningSpace(expectedFingerprint: String?) {
+        val current = article ?: return
+        if (!speechAllowed() || exiting) return
+        val title = articleTitle?.text?.toString().orEmpty().ifBlank { current.title }
+        val text = articleBody?.text?.toString().orEmpty().ifBlank { current.paragraphs.joinToString("\n\n") }
+        val fingerprint = ReaderSpeechTimeline.fingerprint("$title\n\n$text")
+        if (!expectedFingerprint.isNullOrBlank() && fingerprint != expectedFingerprint) {
+            speechFeedback("Nội dung hoặc ngôn ngữ đã đổi. Bấm Nghe bài viết để bắt đầu lại.")
+            return
+        }
+        val state = ReaderSpeechService.status
+        if (state != null && state.url == current.url && state.fingerprint == fingerprint && !state.preparing) {
+            if (!state.playing) ReaderSpeechService.toggle(activity)
+        } else if (state == null || state.url != current.url || !state.preparing) startSpeech()
+    }
+
     private fun startSpeech() {
         ReaderSpeechService.trace("ARTICLE_PREPARE")
         val current = article ?: run { speechFeedback("Không tìm thấy bài viết"); return }
@@ -1256,6 +1395,7 @@ internal class ReaderModeController(
 
     private fun applyPalette() {
         val layer = overlay ?: return
+        clearSpeechHighlight()
         val paper = backgroundColor()
         layer.setBackgroundColor(paper)
         paperView?.setBackgroundColor(paper)

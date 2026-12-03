@@ -53,6 +53,15 @@ internal class LiveActivityCard(
     private val titleView = TextView(context)
     private val captionView = TextView(context)
     private val bar = ProgressBarView(context, Color.argb(60, Color.red(textColor), Color.green(textColor), Color.blue(textColor)))
+    private val seekBar = android.widget.SeekBar(context).apply {
+        max = 1000
+        progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(145, 110, 225))
+        thumbTintList = progressTintList
+        contentDescription = "Tua bài đọc"
+        visibility = View.GONE
+    }
+    private var draggingSeek = false
+    private var dragKey: String? = null
     private val openBtn = FrameLayout(context)
     private val readerControls = LinearLayout(context)
     private val speedButton = TextView(context)
@@ -97,6 +106,25 @@ internal class LiveActivityCard(
         column.addView(bar, LinearLayout.LayoutParams(-1, dp(4)).apply {
             topMargin = dp(8)
             bottomMargin = dp(6)
+        })
+        column.addView(seekBar, LinearLayout.LayoutParams(-1, dp(40)))
+        seekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onStartTrackingTouch(view: android.widget.SeekBar) {
+                draggingSeek = true; dragKey = currentReaderSession()?.sessionKey
+                view.parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            override fun onProgressChanged(view: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser && !draggingSeek) {
+                    currentReaderSession()?.let { ReaderSpeechService.seekTo(context, it.sessionKey, it.durationMs * progress / 1000L) }
+                }
+            }
+            override fun onStopTrackingTouch(view: android.widget.SeekBar) {
+                val key = dragKey
+                val session = currentReaderSession()?.takeIf { it.sessionKey == key && !it.preparing }
+                if (session != null) ReaderSpeechService.seekTo(context, session.sessionKey, session.durationMs * view.progress / 1000L)
+                draggingSeek = false; dragKey = null
+                view.parent?.requestDisallowInterceptTouchEvent(false)
+            }
         })
         column.addView(captionView.apply {
             setTextColor(textColor)
@@ -239,7 +267,12 @@ internal class LiveActivityCard(
         val title = event.title.ifBlank { labelOf(event.kind) }
         if (!TextUtils.equals(titleView.text, title)) titleView.text = title
         val progress = event.progress?.coerceIn(0f, 1f)
-        bar.visibility = if (progress == null) View.GONE else View.VISIBLE
+        val canSeek = event.kind == LiveKind.READER_AUDIO && !event.preparing && progress != null
+        if (previous?.key != event.key) { draggingSeek = false; dragKey = null }
+        seekBar.visibility = if (canSeek) View.VISIBLE else View.GONE
+        seekBar.isEnabled = canSeek
+        if (canSeek && !draggingSeek) seekBar.progress = ((progress ?: 0f) * 1000).toInt()
+        bar.visibility = if (progress == null || canSeek) View.GONE else View.VISIBLE
         bar.progress = progress ?: 0f
         val caption = captionOf(event, progress)
         if (!TextUtils.equals(captionView.text, caption)) captionView.text = caption
@@ -432,6 +465,6 @@ internal class LiveActivityCard(
 
     companion object {
         const val CARD_HEIGHT_DP = 88
-        const val CARD_WITH_READER_CONTROLS_HEIGHT_DP = 128
+        const val CARD_WITH_READER_CONTROLS_HEIGHT_DP = 162
     }
 }

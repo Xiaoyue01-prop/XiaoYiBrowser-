@@ -6,6 +6,8 @@
         <exclude domain="sharedpref" path="summit_football.xml" />
         <exclude domain="sharedpref" path="summit_translate.xml" />
         <exclude domain="sharedpref" path="edge.xml" />
+        <exclude domain="sharedpref" path="summit_reader_resume.xml" />
+        <exclude domain="sharedpref" path="summit_listening_space.xml" />
         <exclude domain="file" path="tab_thumbnails/" />
         <exclude domain="sharedpref" path="summit_biometric.xml" />
         <exclude domain="sharedpref" path="summit_notify_release_options.xml" />
@@ -15,6 +17,8 @@
         <exclude domain="sharedpref" path="summit_football.xml" />
         <exclude domain="sharedpref" path="summit_translate.xml" />
         <exclude domain="sharedpref" path="edge.xml" />
+        <exclude domain="sharedpref" path="summit_reader_resume.xml" />
+        <exclude domain="sharedpref" path="summit_listening_space.xml" />
         <exclude domain="file" path="tab_thumbnails/" />
         <exclude domain="sharedpref" path="summit_biometric.xml" />
         <exclude domain="sharedpref" path="summit_notify_release_options.xml" />

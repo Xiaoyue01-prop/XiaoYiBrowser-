@@ -52,6 +52,8 @@ internal interface BrowserWebViewHost {
     fun activateTab(tab: TabManager.Tab)
     /** Trang chính vừa tải xong: xem có nên gợi ý Chế độ đọc không. */
     fun checkReaderHint(view: WebView, url: String)
+    fun onListeningNavigation(view: WebView, url: String) {}
+    fun onListeningPageReady(view: WebView, url: String): Boolean = false
     /** Bắt đầu điều hướng trang chính: gỡ banner gợi ý Chế độ đọc của trang cũ. */
     fun dismissReaderHint()
 }
@@ -158,6 +160,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        host.onListeningNavigation(view, url)
         // Trang chủ: nền tối ngay khi bắt đầu tải (hết nháy trắng); trang khác: về nền mặc định.
         view.setBackgroundColor(
             if (host.webDarkMode && HomePage.isHome(url)) 0xFF141416.toInt() else android.graphics.Color.WHITE
@@ -251,7 +254,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         host.pullRefresh?.finish()
         host.currentUrl = url
         host.updateTabDescription()
-        host.checkReaderHint(view, url)
+        if (isErrorPage(view, url) || !host.onListeningPageReady(view, url)) host.checkReaderHint(view, url)
     }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

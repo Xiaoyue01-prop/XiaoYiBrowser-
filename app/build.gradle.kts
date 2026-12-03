@@ -71,8 +71,8 @@ android {
         minSdk = 36
         targetSdk = 36
         testInstrumentationRunner = "com.example.webedge.SecurityInstrumentation"
-        versionCode = 7
-        versionName = "0.3.4.2"
+        versionCode = 8
+        versionName = "1.2"
         resValue("string", "google_web_client_id", googleWebClientId)
     }
 
