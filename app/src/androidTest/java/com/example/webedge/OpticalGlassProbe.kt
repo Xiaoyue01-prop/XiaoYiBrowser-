@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -30,18 +32,23 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
     fun run() {
         val result = Bundle()
         val status = try {
-            activity = test.startActivitySync(Intent(test.targetContext, MainActivity::class.java)
+            activity = test.startActivitySync(Intent().setClassName(test.targetContext, "android.app.Activity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             val loaded = CountDownLatch(1)
             test.runOnMainSync {
                 root = FrameLayout(activity)
                 val target = BlurTarget(activity)
-                web = WebView(activity).apply {
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView, url: String) = loaded.countDown()
+                target.addView(object : View(activity) {
+                    private val paint = Paint()
+                    override fun onDraw(canvas: Canvas) {
+                        canvas.drawColor(Color.WHITE)
+                        paint.color = Color.BLACK
+                        paint.strokeWidth = 8f
+                        for (x in -height..width step 20) {
+                            canvas.drawLine(x.toFloat(), 0f, (x + height).toFloat(), height.toFloat(), paint)
+                        }
                     }
-                }
-                target.addView(web)
+                })
                 root.addView(target)
                 shell = FrameLayout(activity).apply { pivotX = 0f; pivotY = 0f }
                 glass = GlassSystem.createBlurView(activity, target, GlassSystem.Preset.MENU_CARD,
@@ -52,10 +59,28 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
                     FrameLayout.LayoutParams(8, 8, android.view.Gravity.CENTER))
                 root.addView(shell, FrameLayout.LayoutParams(240, 120))
                 activity.setContentView(root)
+            }
+            capture { }.recycle()
+            capture { shell.getLocationInWindow(origin) }.recycle()
+            if (OpticalRenderConfig.ENABLED) {
+                verifyRenderedEffect()
+                verifyClarity()
+                verifyFallback()
+                test.sendStatus(0, Bundle().apply { putString("stream", "PASS Android local shader pixels, foreground, V2.1/V3 core comparison and managed fallback\n") })
+            }
+            test.runOnMainSync {
+                val target = root.getChildAt(0) as BlurTarget
+                target.removeAllViews()
+                web = WebView(activity).apply {
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) = loaded.countDown()
+                    }
+                }
+                target.addView(web)
                 web.loadDataWithBaseURL(null, """<meta name="viewport" content="width=device-width">
                   <style>*{margin:0}body{height:400vh;background:repeating-linear-gradient(28deg,
                   #f2e6af 0 15px,#182343 16px 24px,#62bed4 25px 39px,#ca6289 40px 49px)}
-                  p{margin:32px;font:18px sans-serif}</style><p>Summit 0123456789</p>
+                  p{margin:32px;font:18px sans-serif}</style><p>Summit 0123456789</p><div style="height:48px;background:repeating-conic-gradient(#222 0 25%,white 0 50%) 0 0/16px 16px"></div>
                   <svg width="160" height="80"><circle cx="80" cy="40" r="38" fill="coral"/></svg>""",
                     "text/html", "utf-8", null)
             }
@@ -78,6 +103,100 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
             if (::activity.isInitialized) test.runOnMainSync { activity.finish() }
         }
         test.finish(status, result)
+    }
+
+    /** Remove only the local effect. Managed blur, tint, geometry and page stay identical. */
+    private fun verifyRenderedEffect() {
+        val optical = capture { }
+        val plain = capture { glass.setRenderEffect(null) }
+        try {
+            val cx = origin[0] + (shell.width * shell.scaleX / 2).toInt()
+            val top = origin[1]
+            val cy = top + (shell.height * shell.scaleY / 2).toInt()
+            fun delta(x: Int, y: Int): Int {
+                val a = optical.getPixel(x, y)
+                val b = plain.getPixel(x, y)
+                return listOf(0, 8, 16).maxOf { abs(((a ushr it) and 255) - ((b ushr it) and 255)) }
+            }
+            var changed = 0
+            var darker = 0
+            for (y in top + 3..top + 15) for (x in cx - 36..cx + 36) {
+                if (delta(x, y) > 8) changed++
+                if (Color.red(plain.getPixel(x, y)) - Color.red(optical.getPixel(x, y)) > 15) darker++
+            }
+            check(changed >= 30 && darker >= 3) { "No rendered edge displacement: $changed / $darker" }
+            check((-12..12).count { delta(cx + it, cy) <= 3 } >= 22) { "Core or foreground changed" }
+        } finally {
+            optical.recycle()
+            plain.recycle()
+            test.runOnMainSync {
+                // Exercise the normal detach/attach fallback and reinstall path.
+                val params = glass.layoutParams
+                shell.removeView(glass)
+                shell.addView(glass, 0, params)
+            }
+        }
+    }
+
+    /** Same view, shader and input pixels. Only blur and tint vary between captures. */
+    private fun verifyClarity() {
+        val density = activity.resources.displayMetrics.density
+        val current = capture { }
+        val baseline = capture {
+            glass.setBlurRadius(2f * density)
+            glass.setOverlayColor(0x38F2F2F2)
+            glass.invalidate()
+        }
+        try {
+            fun contrast(bitmap: Bitmap): Int {
+                val values = (25..85).map { dx ->
+                    Color.red(bitmap.getPixel(origin[0] + dx, origin[1] + shell.height / 2))
+                }
+                return values.max() - values.min()
+            }
+            val before = contrast(baseline)
+            val after = contrast(current)
+            check(after > before + 5) { "Core contrast V2.1=$before V3=$after" }
+        } finally {
+            current.recycle()
+            baseline.recycle()
+            test.runOnMainSync {
+                val params = glass.layoutParams
+                shell.removeView(glass)
+                shell.addView(glass, 0, params)
+            }
+        }
+    }
+
+    /** Inject the shader-failure latch, then exercise the normal resize/demotion path. */
+    private fun verifyFallback() {
+        val failed = LiquidGlassBlurView::class.java.getDeclaredField("opticalFailed").apply {
+            isAccessible = true
+        }
+        val fallback = capture {
+            failed.setBoolean(glass, true)
+            shell.layoutParams = FrameLayout.LayoutParams(242, 120)
+        }
+        val reference = capture {
+            glass.setRenderEffect(null)
+            glass.setBlurRadius(2f * activity.resources.displayMetrics.density)
+            glass.setOverlayColor(0xAAF2F2F2.toInt())
+            glass.invalidate()
+        }
+        try {
+            for (y in 3..70 step 4) for (x in 70..169 step 3) {
+                val a = fallback.getPixel(origin[0] + x, origin[1] + y)
+                val b = reference.getPixel(origin[0] + x, origin[1] + y)
+                check(abs(Color.red(a) - Color.red(b)) <= 2) { "Fallback differs from managed reference" }
+            }
+        } finally {
+            fallback.recycle()
+            reference.recycle()
+            test.runOnMainSync {
+                failed.setBoolean(glass, false)
+                shell.layoutParams = FrameLayout.LayoutParams(240, 120)
+            }
+        }
     }
 
     private fun capture(change: () -> Unit): Bitmap {
@@ -148,7 +267,7 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
             if (abs(i - 11) < 2) continue
             val error = listOf(0, 8, 16).maxOf { shift ->
                 val channel = (reference[i] ushr shift) and 255
-                val expected = (channel * 199 + 242 * 56) / 255
+                val expected = (channel * 207 + 242 * 48) / 255
                 abs(expected - ((rendered[i] ushr shift) and 255))
             }
             if (error <= 12) matched++
