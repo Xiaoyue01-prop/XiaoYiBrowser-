@@ -64,7 +64,11 @@ window.EdgeBridge = {
     if (!e || e.isTrusted !== true || e.type !== 'contextmenu') return false;
     return s('lp', [l, i]);
   },
-  mediaState: function(a, p, t, ar, art, pos, dur, rate, w, h){ s('ms', [a, p, t, ar, art, pos, dur, rate, w, h]); }
+  mediaState: function(a, p, t, ar, art, pos, dur, rate, w, h, session, seekable){
+    var state = [a, p, t, ar, art, pos, dur, rate, w, h];
+    if (typeof session === 'string') state.push(session, !!seekable);
+    s('ms', state);
+  }
 };
 })();
 """
@@ -143,7 +147,7 @@ internal class BrowserWebMessageBridge(
                 }
             }
             "ms" -> {
-                if (args.length() != 11) return
+                if (args.length() != 11 && args.length() != 13) return
                 val active = args.intAt(1)?.takeIf { it == 0 || it == 1 } ?: return
                 val playing = args.booleanAt(2) ?: return
                 val title = args.stringAt(3, MAX_MEDIA_TEXT) ?: return
@@ -154,6 +158,11 @@ internal class BrowserWebMessageBridge(
                 val rate = args.numberOrDefaultAt(8, 1.0)?.takeIf { it in MIN_PLAYBACK_RATE..MAX_PLAYBACK_RATE } ?: return
                 val width = args.intOrDefaultAt(9, 0)?.takeIf { it in 0..MAX_VIDEO_DIMENSION } ?: return
                 val height = args.intOrDefaultAt(10, 0)?.takeIf { it in 0..MAX_VIDEO_DIMENSION } ?: return
+                val hasSession = args.length() == 13
+                val session = if (hasSession) {
+                    args.stringAt(11, 64)?.takeIf(MEDIA_SESSION_KEY::matches) ?: return
+                } else null
+                val canSeek = if (hasSession) args.booleanAt(12) ?: return else false
                 if (!allowMedia(sourceOrigin)) return
                 bridge.mediaState(
                     active = active,
@@ -165,7 +174,9 @@ internal class BrowserWebMessageBridge(
                     durMs = duration,
                     rate = rate,
                     videoWidth = width,
-                    videoHeight = height
+                    videoHeight = height,
+                    sessionKey = session,
+                    canSeek = canSeek
                 )
             }
         }
@@ -258,6 +269,7 @@ internal class BrowserWebMessageBridge(
         const val MAX_URL_CHARS = 2_000
         const val MAX_MEDIA_TEXT = 200
         const val MAX_VIDEO_DIMENSION = 16_384
+        val MEDIA_SESSION_KEY = Regex("[a-z0-9]+-[a-z0-9]+-[0-9]+")
         const val MAX_MEDIA_TIME_MS = 604_800_000.0 // 7 ngày
         const val MIN_PLAYBACK_RATE = 0.0625
         const val MAX_PLAYBACK_RATE = 16.0

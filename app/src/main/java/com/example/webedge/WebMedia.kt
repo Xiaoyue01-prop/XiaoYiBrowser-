@@ -40,9 +40,11 @@ data class WebMediaInfo(
     val durationMs: Long = 0L,
     val rate: Float = 1f,
     val videoWidth: Int = 0,
-    val videoHeight: Int = 0
+    val videoHeight: Int = 0,
+    val sessionKey: String? = null,
+    val canSeek: Boolean = false
 ) {
-    val seekable: Boolean get() = durationMs > 0L
+    val seekable: Boolean get() = canSeek && durationMs > 0L
     val aspect: Float get() = if (videoWidth > 0 && videoHeight > 0) videoWidth.toFloat() / videoHeight else 0f
 }
 
@@ -110,9 +112,9 @@ class WebMediaPlayer : SimpleBasePlayer(Looper.getMainLooper()) {
         val item = MediaItemData.Builder(MEDIA_ID)
             .setMediaItem(mediaItem)
             .setMediaMetadata(metadata)
-            .setDurationUs(if (info.seekable) info.durationMs * 1000L else C.TIME_UNSET)
+            .setDurationUs(if (info.durationMs > 0L) info.durationMs * 1000L else C.TIME_UNSET)
             .setIsSeekable(info.seekable)
-            .setIsDynamic(!info.seekable)
+            .setIsDynamic(info.durationMs <= 0L)
             .build()
 
         val commands = Player.Commands.Builder()
@@ -216,6 +218,8 @@ class WebMediaService : MediaSessionService() {
 class WebMediaController(private val activity: ComponentActivity) {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var notificationAsked = false
+    internal var currentInfo = WebMediaInfo()
+        private set
 
     private val notificationPermission = activity.registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -227,15 +231,19 @@ class WebMediaController(private val activity: ComponentActivity) {
             connect()
             askNotificationPermission()
         }
+        currentInfo = info
         WebMediaHub.player.update(info)
     }
 
     /** Đổi tab hoặc tải trang mới: bỏ trạng thái cũ, trang mới sẽ tự báo lại. */
-    fun reset() = WebMediaHub.player.clear()
+    fun reset() {
+        currentInfo = WebMediaInfo()
+        WebMediaHub.player.clear()
+    }
 
     fun release() {
         WebMediaHub.jsRunner = null
-        WebMediaHub.player.clear()
+        reset()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
     }
@@ -273,6 +281,43 @@ internal const val MEDIA_JS = """
 (function(){
 if (window.__summitMedia) return;
 var cur = null, lastSent = 0, pipEl = null, guardUntil = 0;
+var documentKey = Date.now().toString(36) + '-' + (Math.floor(Math.random() * 0x100000000)).toString(36);
+var nextSession = 0, session = '', sessionElement = null, sessionSrc = '', sessionObject = null;
+var pendingReport = 0;
+
+function sessionFor(m){
+  if (m !== sessionElement || m.currentSrc !== sessionSrc || m.srcObject !== sessionObject) {
+    session = documentKey + '-' + (++nextSession);
+    sessionElement = m;
+    sessionSrc = m.currentSrc;
+    sessionObject = m.srcObject;
+  }
+  return session;
+}
+
+function selectMedia(m){
+  if (m === cur) return;
+  cur = m;
+  if (m) sessionFor(m);
+  else sessionElement = null;
+}
+
+function canSeek(m){
+  return Number.isFinite(m.duration) && m.duration > 0 &&
+    m.seekable.length > 0 && m.seekable.end(m.seekable.length - 1) > m.seekable.start(0);
+}
+
+function capsuleSeek(m, target){
+  if (!canSeek(m) || !Number.isFinite(target)) return;
+  var ranges = m.seekable, nearest = null;
+  for (var i = 0; i < ranges.length; i++) {
+    var start = ranges.start(i), end = ranges.end(i);
+    if (end <= start) continue;
+    var point = Math.max(start, Math.min(end, target));
+    if (nearest === null || Math.abs(point - target) < Math.abs(nearest - target)) nearest = point;
+  }
+  if (nearest !== null) m.currentTime = nearest;
+}
 
 // WebView không hỗ trợ Picture-in-Picture của web (nút PiP trong trình phát bấm không có tác dụng).
 // Giả lập: chuyển video sang toàn màn hình rồi nhờ app vào PiP của Android.
@@ -282,7 +327,7 @@ try {
     { get: function(){ return false; }, set: function(){}, configurable: true });
   HTMLVideoElement.prototype.requestPictureInPicture = function(){
     var v = this;
-    cur = v; watch();
+    selectMedia(v); watch();
     // Đợi app xác nhận đã đặt cờ PiP rồi mới xin toàn màn hình: nếu không, app có thể xoay ngang trước khi biết là đang xin PiP.
     // (Quyền kích hoạt do người dùng chạm kéo dài vài giây nên xin trễ một chút vẫn được.)
     return new Promise(function(resolve, reject){
@@ -335,40 +380,63 @@ function info(){
 
 function send(force){
   var now = Date.now();
-  if (!force && now - lastSent < 1000) return;
+  var elapsed = now - lastSent;
+  if (!force && elapsed < 1000) return;
+  // Match the native per-origin limit while retaining the last state of rapid media events.
+  if (elapsed < 175) {
+    if (!pendingReport) pendingReport = setTimeout(function(){ pendingReport = 0; send(true); }, 175 - elapsed);
+    return;
+  }
+  clearTimeout(pendingReport);
+  pendingReport = 0;
   lastSent = now;
   var m = cur;
-  if (!m || !m.isConnected) { EdgeBridge.mediaState(0, false, '', '', '', 0, 0, 1, 0, 0); return; }
+  if (!m || !m.isConnected) {
+    sessionElement = null;
+    EdgeBridge.mediaState(0, false, '', '', '', 0, 0, 1, 0, 0);
+    return;
+  }
   // <video> chưa có metadata thì chưa biết có hình hay không: đợi loadedmetadata (onEvent tự gửi lại) để khỏi báo nhầm là nhạc.
   if (m.tagName === 'VIDEO' && m.readyState < 1) return;
   var i = info();
   var dur = isFinite(m.duration) ? m.duration * 1000 : 0;
-  EdgeBridge.mediaState(1, !m.paused && !m.ended, i.title, i.artist, i.art,
+  EdgeBridge.mediaState(1, !m.paused && !m.ended, i.title.slice(0, 200), i.artist.slice(0, 200), i.art,
     Math.round(m.currentTime * 1000), Math.round(dur), m.playbackRate || 1,
-    m.videoWidth || 0, m.videoHeight || 0);
+    m.videoWidth || 0, m.videoHeight || 0, sessionFor(m), canSeek(m));
 }
 
 function onEvent(e){
   var t = e.target;
   if (!(t instanceof HTMLMediaElement)) return;
-  if (e.type === 'play' || e.type === 'playing') { cur = t; watch(); }
+  if (e.type === 'play' || e.type === 'playing') { selectMedia(t); watch(); }
   if (t !== cur) return;
-  send(e.type !== 'timeupdate');
+  if (e.type === 'emptied') sessionElement = null;
+  send(e.type !== 'progress');
 }
 
-['play', 'playing', 'pause', 'ended', 'seeked', 'ratechange', 'durationchange', 'loadedmetadata', 'emptied']
+['play', 'playing', 'pause', 'ended', 'seeked', 'ratechange', 'durationchange', 'loadedmetadata', 'emptied', 'progress', 'canplay']
   .forEach(function(n){ document.addEventListener(n, onEvent, true); });
 document.addEventListener('timeupdate', function(e){ if (e.target === cur) send(false); }, true);
-window.addEventListener('pagehide', function(){ cur = null; send(true); });
+window.addEventListener('pagehide', function(){ selectMedia(null); send(true); });
 var watchTimer = 0;
 function watch(){
   if (cur && !watchTimer) watchTimer = setInterval(function(){
-    if (cur && !cur.isConnected) { cur = null; send(true); }
+    if (cur && !cur.isConnected) { selectMedia(null); send(true); }
     if (!cur) { clearInterval(watchTimer); watchTimer = 0; }
   }, 3000);
 }
 
 window.__summitMedia = {
+  capsule: function(expected, action, seconds){
+    var m = cur;
+    if (!m || !m.isConnected || m.readyState < 1 || expected !== sessionFor(m)) return;
+    if (action === 'toggle') {
+      if (m.paused || m.ended) window.__summitMedia.play();
+      else m.pause();
+    }
+    else if (action === 'seek') capsuleSeek(m, seconds);
+    else if (action === 'reveal') m.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  },
   play: function(){ if (cur) { var p = cur.play(); if (p && p.catch) p.catch(function(){}); } },
   // guard(true, ms): chặn trang gọi exitFullscreen trong ms mili giây (ms <= 0: cho tới khi guard(false)).
   guard: function(on, ms){ guardUntil = on ? (ms > 0 ? Date.now() + ms : Infinity) : 0; },
@@ -404,14 +472,14 @@ window.__summitMedia = {
   report: function(){
     if (!cur) {
       var list = document.querySelectorAll('video,audio');
-      for (var k = 0; k < list.length; k++) { if (!list[k].paused) { cur = list[k]; break; } }
+      for (var k = 0; k < list.length; k++) { if (!list[k].paused) { selectMedia(list[k]); break; } }
     }
     watch();
     send(true);
   }
 };
 // Chuyển lệnh từ app xuống mọi khung con (iframe chứa trình phát). Chỉ nhận tin từ khung cha, chỉ các lệnh trong danh sách.
-var ALLOWED = { play: 1, pause: 1, seek: 1, pip: 1, nudge: 1, holdPlaying: 1, restorePlaying: 1, guard: 1 };
+var ALLOWED = { capsule: 1, play: 1, pause: 1, seek: 1, pip: 1, nudge: 1, holdPlaying: 1, restorePlaying: 1, guard: 1 };
 function relay(msg){
   try { var fr = window.frames; for (var i = 0; i < fr.length; i++) { try { fr[i].postMessage(msg, '*'); } catch (e) {} } } catch (e) {}
 }

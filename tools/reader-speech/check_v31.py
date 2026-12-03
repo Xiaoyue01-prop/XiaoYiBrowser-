@@ -62,14 +62,13 @@ class ListeningSpace(unittest.TestCase):
         self.assertIn('originRect = originRect',reader)
         self.assertIn('onEnd = { opened() }',reader)
         self.assertIn('openedFrom = morphOrigin?.let',reader)
-    def test_compact_reader_card(self):
-        card=src('LiveActivityCard.kt')
-        self.assertIn('CARD_HEIGHT_DP = 88',card)
-        self.assertIn('CARD_WITH_READER_CONTROLS_HEIGHT_DP = 104',card)
-        self.assertIn('readerProgressRow.addView(seekBar',card)
-        self.assertIn('readerControls.addView(stopButton, LinearLayout.LayoutParams(dp(48), dp(48)))',card)
-        self.assertIn('if (isReaderAudio) textColor else Color.WHITE',card)
-        self.assertIn('if (isReaderAudio) 48 else 150',card)
-        self.assertIn('minOf(width, height) / 2f',card)
+    def test_unified_reader_audio_capsule(self):
+        card=src('LiveActivityCard.kt'); orb=src('OrbMenuController.kt')
+        self.assertIn('MEDIA(104), DOWNLOAD(96), STATUS(88)',card)
+        self.assertIn('LiveKind.MUSIC, LiveKind.VIDEO, LiveKind.READER_AUDIO -> MEDIA',card)
+        self.assertIn('row.addView(play, LinearLayout.LayoutParams(dp(48), dp(48))',card)
+        self.assertIn('val height = card.preferredHeightPx',orb)
+        self.assertNotIn('Icons.MEDIA_STOP',card)
+        self.assertNotIn('showReaderSpeechSpeedPicker',card)
 
 if __name__=='__main__': unittest.main(verbosity=2)

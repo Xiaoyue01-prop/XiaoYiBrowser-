@@ -30,8 +30,9 @@ class V3(unittest.TestCase):
         self.assertIn('timerDeadline = 0L\n        pause()', service)
         self.assertIn('main.removeCallbacks(timerTask)', service)
     def test_seek(self):
-        self.assertIn('it.sessionKey == key && !it.preparing', card)
-        self.assertIn('if (canSeek && !draggingSeek)', card)
+        self.assertIn('it.sessionKey == key && !it.preparing', service)
+        self.assertIn('if (!seek.isTracking)', card)
+        self.assertIn('commandKey != request?.sessionKey || commandKey != status?.sessionKey', service)
         self.assertIn('PlaybackState.ACTION_SEEK_TO', service)
         self.assertIn('override fun onSeekTo(pos: Long) { seek(pos) }', service)
 if __name__ == '__main__': unittest.main(verbosity=2)

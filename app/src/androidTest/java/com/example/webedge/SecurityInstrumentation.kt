@@ -11,16 +11,22 @@ import java.util.UUID
 /** Run on a disposable test install. */
 class SecurityInstrumentation : Instrumentation() {
     private var opticalProbe: String? = null
+    private var liveCapsuleProbe = false
     private var downloadArguments: Bundle? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         opticalProbe = arguments?.getString("optical_glass")
+        liveCapsuleProbe = arguments?.getString("live_capsule") == "1"
         downloadArguments = arguments?.takeIf { it.containsKey("download_probe") }
         start()
     }
 
     override fun onStart() {
+        if (liveCapsuleProbe) {
+            LiveCapsuleProbe(this).run()
+            return
+        }
         if (opticalProbe == "1" || opticalProbe == "native") {
             OpticalGlassProbe(this).run(nativeOnly = opticalProbe == "native")
             return

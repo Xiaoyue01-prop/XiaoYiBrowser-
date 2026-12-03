@@ -94,6 +94,10 @@ class ReaderSpeechService : Service() {
             }
         }
         internal fun toggle(context: Context) = send(context, if (status?.playing == true) PAUSE else PLAY)
+        internal fun toggle(context: Context, key: String) {
+            val current = status?.takeIf { it.sessionKey == key && !it.preparing } ?: return
+            send(context, if (current.playing) PAUSE else PLAY)
+        }
         internal fun setSpeed(context: Context, value: Float) = send(context, SPEED, value)
         internal fun seekTo(context: Context, key: String, value: Long) {
             if (status?.sessionKey == key && status?.preparing == false) send(context, SEEK, value = value)
@@ -552,19 +556,16 @@ class ReaderSpeechService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun formatTime(ms: Long): String = "%d:%02d".format(Locale.ROOT, ms / 60000, ms / 1000 % 60)
-
     private fun publishLiveEvent() {
         val item = request ?: return
         val state = status?.takeIf { it.sessionKey == item.sessionKey } ?: return
         val progress = if (state.preparing) state.progress / 100f
             else if (duration > 0L) position().toFloat() / duration else null
-        val time = if (duration > 0L) "${formatTime(position())} / ${formatTime(duration)}" else ""
         val timer = if (timerDeadline > 0L) " · Hẹn giờ" else ""
         val subtitle = when {
             state.preparing -> "Đang chuẩn bị · ${state.progress}%"
-            state.playing -> "$time$timer"
-            else -> "$time · Tạm dừng$timer"
+            state.playing -> "Đang phát$timer"
+            else -> "Đã tạm dừng$timer"
         }
         LiveEventHub.post(LiveEvent(
             key = item.sessionKey,
@@ -575,7 +576,10 @@ class ReaderSpeechService : Service() {
             paused = !state.preparing && !state.playing,
             pageKey = LiveEventHub.pageKeyOf(item.url),
             preparing = state.preparing,
-            playbackSpeed = state.speed
+            media = LiveMediaState(
+                item.sessionKey, state.positionMs, state.durationMs,
+                canSeek = !state.preparing && state.durationMs > 0L
+            )
         ))
     }
 

@@ -64,7 +64,9 @@ internal class BrowserJavascriptBridge(
         durMs: Double,
         rate: Double,
         videoWidth: Int,
-        videoHeight: Int
+        videoHeight: Int,
+        sessionKey: String?,
+        canSeek: Boolean
     ) {
         val info = WebMediaInfo(
             active = active == 1,
@@ -76,7 +78,9 @@ internal class BrowserJavascriptBridge(
             durationMs = durMs.toLong().coerceAtLeast(0L),
             rate = rate.toFloat(),
             videoWidth = videoWidth,
-            videoHeight = videoHeight
+            videoHeight = videoHeight,
+            sessionKey = sessionKey,
+            canSeek = canSeek
         )
         withOwner { host, owner -> host.onBridgeMediaState(owner, info) }
     }

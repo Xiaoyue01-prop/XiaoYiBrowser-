@@ -254,9 +254,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     }
 
-    /** Sự kiện media đang đăng lên bảng tin (key + dấu vết nội dung) để chỉ đăng lại khi thật sự đổi, không đăng mỗi lần cập nhật vị trí. */
     private var mediaLiveKey: String? = null
-    private var mediaLiveSig: String? = null
 
     /**
      * Trang đang có MediaSession (video/nhạc) thì orb hiện icon phát; hết media thì gỡ, orb chạy ngược về vòng nhẫn.
@@ -269,18 +267,14 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (!info.active) {
             mediaLiveKey?.let { LiveEventHub.remove(it) }
             mediaLiveKey = null
-            mediaLiveSig = null
             return
         }
         val pageUrl = web.url ?: tab.url
         // Có hình (videoWidth/Height > 0) là video; không có hình là nhạc/podcast.
         val kind = if (info.videoWidth > 0 && info.videoHeight > 0) LiveKind.VIDEO else LiveKind.MUSIC
-        val sig = "$kind|${info.title}|${info.artist}|${info.playing}|$pageUrl"
-        if (key == mediaLiveKey && sig == mediaLiveSig) return
         // Chuyển sang media của tab khác: gỡ sự kiện cũ.
-        if (mediaLiveKey != null && mediaLiveKey != key) LiveEventHub.remove(mediaLiveKey!!)
+        mediaLiveKey?.takeIf { it != key }?.let(LiveEventHub::remove)
         mediaLiveKey = key
-        mediaLiveSig = sig
         LiveEventHub.post(
             LiveEvent(
                 key = key,
@@ -289,7 +283,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 subtitle = info.artist,
                 paused = !info.playing,
                 tabId = tab.id,
-                pageKey = LiveEventHub.pageKeyOf(pageUrl)
+                pageKey = LiveEventHub.pageKeyOf(pageUrl),
+                media = LiveMediaState(info.sessionKey, info.positionMs, info.durationMs, info.seekable)
             )
         )
     }
@@ -1596,6 +1591,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val previous = if (::web.isInitialized) web else null
         val target = tabWebViewLifecycle.attach(tab, blurTarget, previous)
         if (previous !== target) {
+            orbController?.cancelLiveCardGesture()
             listeningOpen = null
             webPermissions.cancelAll()
             previous?.let { contextMenuController?.invalidateBridgeGesture(it) }
@@ -2287,6 +2283,70 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         readerModeController?.updateInsets()
     }
 
+    private fun currentReaderAudio(event: LiveEvent): ReaderSpeechService.Status? {
+        if (!canOpenListeningSpace()) return null
+        return ReaderSpeechService.status?.takeIf { it.sessionKey == event.key }
+    }
+
+    private fun openReaderAudio(event: LiveEvent) {
+        val session = currentReaderAudio(event) ?: return
+        val url = session.url
+        val page = LiveEventHub.pageKeyOf(url)
+        if (LiveEventHub.pageKeyOf(web.url.orEmpty()) == page) {
+            openReader(null)
+            return
+        }
+        if (!ListeningSpaceStore.validUrl(url)) return
+        val source = tabManager.getAll().firstOrNull {
+            !it.isPrivate && LiveEventHub.pageKeyOf(it.webView?.url ?: it.url) == page
+        }
+        if (source != null) {
+            activateTab(source)
+            if (LiveEventHub.pageKeyOf(web.url.orEmpty()) == page) openReader(null)
+        } else {
+            tabOperations.openInForeground(url, event.title)
+        }
+    }
+
+    private fun currentWebMedia(event: LiveEvent): WebMediaInfo? {
+        if (isBridgeHostDestroyed() || !::web.isInitialized || !::tabManager.isInitialized) return null
+        val tab = tabManager.getForWebView(web) ?: return null
+        val page = LiveEventHub.pageKeyOf(web.url ?: tab.url)
+        if (event.key != mediaLiveKey || event.tabId != tab.id || event.pageKey != page) return null
+        return webMedia.currentInfo.takeIf {
+            it.active && it.sessionKey != null && it.sessionKey == event.media?.sessionKey
+        }
+    }
+
+    private fun runWebMediaAction(info: WebMediaInfo, action: String, positionMs: Long? = null) {
+        val session = org.json.JSONObject.quote(info.sessionKey ?: return)
+        val position = positionMs?.let { ",${it.coerceIn(0L, info.durationMs) / 1000.0}" }.orEmpty()
+        web.evaluateJavascript(mediaJs("capsule($session,'$action'$position)"), null)
+    }
+
+    private fun onLiveMediaAction(snapshot: LiveEvent, action: LiveMediaAction) {
+        val event = LiveEventHub.findVisible(snapshot.key)?.takeIf(snapshot::sameActivity) ?: return
+        when (event.kind) {
+            LiveKind.READER_AUDIO -> {
+                val session = currentReaderAudio(event)?.takeUnless { it.preparing } ?: return
+                when (action) {
+                    LiveMediaAction.Toggle -> ReaderSpeechService.toggle(this, session.sessionKey)
+                    is LiveMediaAction.Seek -> if (session.durationMs > 0L) {
+                        ReaderSpeechService.seekTo(this, session.sessionKey, action.positionMs)
+                    } else Unit
+                }
+            }
+            LiveKind.VIDEO, LiveKind.MUSIC -> {
+                val info = currentWebMedia(event) ?: return
+                when (action) {
+                    LiveMediaAction.Toggle -> runWebMediaAction(info, "toggle")
+                    is LiveMediaAction.Seek -> if (info.seekable) runWebMediaAction(info, "seek", action.positionMs) else Unit
+                }
+            }
+            else -> Unit
+        }
+    }
+
     private fun setupOrbMenu() {
         orbController = OrbMenuController(
             blurTarget = blurTarget,
@@ -2297,16 +2357,14 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onBack = { goBackAnimated() },
             onForward = { goForwardAnimated() },
             onHome = { load(store.homeUrl) },
+            onLiveMediaAction = ::onLiveMediaAction,
             onOpenLive = { event ->
                 when (event.kind) {
                     LiveKind.DOWNLOAD -> menu.showLiveDownloads()
                     LiveKind.FOOTBALL -> menu.showLiveFootball()
                     LiveKind.READER -> openReader(null)
-                    LiveKind.READER_AUDIO -> Unit // The card handles playback controls in place.
-                    LiveKind.VIDEO, LiveKind.MUSIC -> {
-                        if (event.paused) WebMediaHub.jsRunner?.invoke(mediaJs("play()"))
-                        // Media is tab-scoped in LiveEventHub, so its page is already in the foreground.
-                    }
+                    LiveKind.READER_AUDIO -> openReaderAudio(event)
+                    LiveKind.VIDEO, LiveKind.MUSIC -> currentWebMedia(event)?.let { runWebMediaAction(it, "reveal") }
                 }
             }
         )

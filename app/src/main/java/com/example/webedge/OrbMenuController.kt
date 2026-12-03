@@ -11,6 +11,7 @@ import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.dynamicanimation.animation.DynamicAnimation
+import kotlin.math.roundToInt
 import eightbitlab.com.blurview.BlurTarget
 
 @SuppressLint("ClickableViewAccessibility")
@@ -23,6 +24,7 @@ class OrbMenuController internal constructor(
     private val onBack: () -> Unit,
     private val onForward: () -> Unit,
     private val onHome: () -> Unit,
+    private val onLiveMediaAction: (LiveEvent, LiveMediaAction) -> Unit,
     private val onOpenLive: (LiveEvent) -> Unit
 ) {
     private val iconColor = if (isNight) Color.WHITE else Color.rgb(28, 28, 32)
@@ -48,6 +50,7 @@ class OrbMenuController internal constructor(
     private var isExpanded = false
     private var liveCard: LiveActivityCard? = null
     private var liveCardClosing = false
+    private var liveHeightSpring: AnimationSystem.FloatSpringHandle? = null
     // Cùng kỹ thuật của PageMenu: ép BlurTarget và BlurView cập nhật mỗi frame
     // trong lúc vỏ kính morph, không chụp lại chính thẻ (tránh đệ quy blur).
     private var liveBlurSync: GlassSystem.BlurSync? = null
@@ -232,18 +235,14 @@ class OrbMenuController internal constructor(
         if (rootLayout.width <= 0 || rootLayout.height <= 0) return
         if (isExpanded) collapse()
 
-        val card = LiveActivityCard(rootLayout.context, blurTarget, d, isNight) { event ->
+        val card = LiveActivityCard(rootLayout.context, blurTarget, d, isNight, onLiveMediaAction) { event ->
             // Detach before opening a sheet/Reader so the old glass is never sampled by a new overlay.
             dismissLiveCard(immediate = true)
             onOpenLive(event)
         }
         if (!card.refresh(events)) return
         val width = minOf(dp(420), (rootLayout.width - dp(24)).coerceAtLeast(1))
-        val height = dp(if (events.any { it.kind == LiveKind.READER_AUDIO }) {
-            LiveActivityCard.CARD_WITH_READER_CONTROLS_HEIGHT_DP
-        } else {
-            LiveActivityCard.CARD_HEIGHT_DP
-        })
+        val height = card.preferredHeightPx
         val rootWindow = IntArray(2)
         val orbWindow = IntArray(2)
         rootLayout.getLocationInWindow(rootWindow)
@@ -254,23 +253,42 @@ class OrbMenuController internal constructor(
         // mép trái/đáy của Live Activity theo chính nút Orb.
         val margin = dp(12)
         val maxLeft = (rootLayout.width - width - margin).coerceAtLeast(margin)
-        val maxTop = (rootLayout.height - height - margin).coerceAtLeast(margin)
         val left = (orbWindow[0] - rootWindow[0] - dp(2)).coerceIn(margin, maxLeft)
-        val top = (orbWindow[1] - rootWindow[1] + mainBtn.height - height + dp(2))
-            .coerceIn(margin, maxTop)
+        val anchorBottom = orbWindow[1] - rootWindow[1] + mainBtn.height + dp(2)
+        fun topFor(heightPx: Int): Int {
+            val maxTop = (rootLayout.height - heightPx - margin).coerceAtLeast(margin)
+            return (anchorBottom - heightPx).coerceIn(margin, maxTop)
+        }
+        fun resize() {
+            val start = card.layoutParams.height
+            val target = card.preferredHeightPx
+            liveHeightSpring?.cancel()
+            if (start == target) return
+            fun applyHeight(heightPx: Int) {
+                val params = card.layoutParams as FrameLayout.LayoutParams
+                if (params.height == heightPx) return
+                params.height = heightPx
+                params.topMargin = topFor(heightPx)
+                card.layoutParams = params
+            }
+            liveBlurSync?.hold(450L)
+            liveHeightSpring = AnimationSystem.springFloat(start.toFloat(), target.toFloat(),
+                onUpdate = { applyHeight(it.roundToInt().coerceIn(minOf(start, target), maxOf(start, target))) },
+                onEnd = { canceled, _, _ -> if (!canceled) applyHeight(target) }
+            )
+        }
         card.elevation = dp(5).toFloat()
         // PageMenu giữ kính gần như vô hình đến khi BlurView có frame đầu tiên.
         card.alpha = 0.01f
         card.scaleX = 0.8f
         card.scaleY = 0.8f
-        card.isClickable = true
-        card.isFocusable = true
+        card.acceptsInput = false
         liveCard = card
         liveBlurSync = GlassSystem.BlurSync(blurTarget, card.glassView)
         rootLayout.addView(card, FrameLayout.LayoutParams(width, height).apply {
             gravity = Gravity.TOP or Gravity.START
             leftMargin = left
-            topMargin = top
+            topMargin = topFor(height)
         })
         showScrim()
         applyAvailability()
@@ -278,6 +296,12 @@ class OrbMenuController internal constructor(
         // Khớp PageMenu: đợi pre-draw của chính BlurView, thêm hai vsync để ảnh
         // mờ kịp xuất hiện rồi mới cho nút pop -> vỏ kính morph -> nội dung hiện.
         var animationStarted = false
+        fun finishOpening() {
+            if (liveCard !== card || liveCardClosing) return
+            card.acceptsInput = true
+            card.onHeightChanged = ::resize
+            resize()
+        }
         fun startCardMorph() {
             if (animationStarted || liveCard !== card || liveCardClosing) return
             if (!isAvailable()) {
@@ -289,7 +313,8 @@ class OrbMenuController internal constructor(
             val started = OriginTransitionController.open(
                 view = card,
                 origin = mainBtn,
-                endCornerRadiusPx = card.cornerRadiusPx,
+                endCornerRadiusPx = dp(LiveActivityCard.MAX_RADIUS_DP).toFloat(),
+                onEnd = ::finishOpening,
                 // Kính hiện như một bề mặt đặc, chữ/icon xuất hiện ngay khi vỏ bắt đầu bung.
                 fadeIn = false,
                 counterTransformView = card.glassView,
@@ -307,6 +332,7 @@ class OrbMenuController internal constructor(
                 card.pivotX = 0f
                 card.pivotY = card.height.toFloat()
                 AnimationSystem.enter(card, spec = AnimationSystem.MENU_MORPH)
+                finishOpening()
             }
             liveBlurSync?.hold(850L)
         }
@@ -340,7 +366,10 @@ class OrbMenuController internal constructor(
             return
         }
         liveCardClosing = true
-        card.isClickable = false
+        card.acceptsInput = false
+        card.cancelGesture()
+        liveHeightSpring?.cancel()
+        liveHeightSpring = null
         // PageMenu dùng cùng nhịp blur 600ms lúc thu về nút gốc.
         liveBlurSync?.hold(600L)
         OriginTransitionController.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
@@ -350,6 +379,10 @@ class OrbMenuController internal constructor(
 
     private fun detachLiveCard(card: LiveActivityCard) {
         if (liveCard !== card) return
+        card.acceptsInput = false
+        card.onHeightChanged = null
+        liveHeightSpring?.cancel()
+        liveHeightSpring = null
         liveBlurSync = null
         OriginTransitionController.cancel(card)
         AnimationSystem.cancel(card)
@@ -358,6 +391,10 @@ class OrbMenuController internal constructor(
         liveCardClosing = false
         hideScrim()
         applyAvailability()
+    }
+
+    internal fun cancelLiveCardGesture() {
+        liveCard?.cancelGesture()
     }
 
     /** Returns true if Back was consumed by the Live Activity overlay. */

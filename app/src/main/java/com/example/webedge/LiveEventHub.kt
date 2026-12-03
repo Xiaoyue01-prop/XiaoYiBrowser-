@@ -26,8 +26,24 @@ internal data class LiveEvent(
     /** Lúc sự kiện bắt đầu (hub tự gán ở lần đăng đầu tiên, các lần cập nhật sau giữ nguyên). */
     val startedAt: Long = 0L,
     val preparing: Boolean = false,
-    val playbackSpeed: Float? = null
+    val media: LiveMediaState? = null
+) {
+    fun sameActivity(other: LiveEvent): Boolean =
+        key == other.key && kind == other.kind && startedAt == other.startedAt &&
+            tabId == other.tabId && pageKey == other.pageKey && media?.sessionKey == other.media?.sessionKey
+}
+
+internal data class LiveMediaState(
+    val sessionKey: String?,
+    val positionMs: Long,
+    val durationMs: Long,
+    val canSeek: Boolean
 )
+
+internal sealed interface LiveMediaAction {
+    data object Toggle : LiveMediaAction
+    data class Seek(val positionMs: Long) : LiveMediaAction
+}
 
 /**
  * Bảng tin sự kiện chung của app: mọi nguồn (tải file, Reader, bóng đá...) chỉ việc [post] / [remove],
