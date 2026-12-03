@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.view.ActionMode
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
@@ -68,6 +69,9 @@ internal class ReaderModeController(
     private val askText: (title: String, message: String, current: String, onResult: (String?) -> Unit) -> Unit,
     private val onVisibilityChanged: (Boolean) -> Unit,
     private val speechAllowed: () -> Boolean = { false },
+    private val selectionAllowed: () -> Boolean = { false },
+    private val translateSelection: (String) -> Unit = {},
+    private val searchSelection: (String) -> Unit = {},
     /** Gọi khi thoát Reader (chỉ khi bài còn đang mở): tiến độ đã đọc lúc thoát, để orb hiện lại cho tới khi rời trang. */
     private val onExited: (snapshot: ReadingSnapshot, articleUrl: String) -> Unit = { _, _ -> }
 ) {
@@ -103,6 +107,10 @@ internal class ReaderModeController(
             speechBannerHandler.postDelayed(this, 200L)
         }
     }
+
+    // Reader uses the same Summit toolbar as web selection, but samples its own paper/text.
+    private var readerSelection: SelectionPillController? = null
+    fun closeSelection() { readerSelection?.close() }
 
     private var readerBlurTarget: BlurTarget? = null
     private var paperView: View? = null
@@ -229,6 +237,7 @@ internal class ReaderModeController(
     /** Back first closes the open Aa/menu surface; a second Back exits the Reader Module. */
     fun handleBack(): Boolean {
         if (!isActive) return false
+        if (readerSelection?.hasActiveSession == true) { closeSelection(); return true }
         if (surface != null) {
             closeSurface()
         } else {
@@ -274,6 +283,7 @@ internal class ReaderModeController(
     fun exit(immediate: Boolean = false) {
         val layer = overlay ?: return
         if (exiting) return
+        closeSelection()
         if (surface != null) closeSurface(immediate = true)
         val bar = toolbar
         if (immediate || bar == null || !layer.isLaidOut) {
@@ -297,6 +307,7 @@ internal class ReaderModeController(
     }
 
     fun destroy() {
+        closeSelection()
         removeSpeechBanner()
         val layer = overlay ?: return
         surface?.let { OriginTransitionController.cancel(it.card) }
@@ -322,6 +333,8 @@ internal class ReaderModeController(
     }
 
     private fun clearViews() {
+        closeSelection()
+        readerSelection = null
         removeSpeechBanner()
         translateJob?.cancel()
         translateJob = null
@@ -408,7 +421,18 @@ internal class ReaderModeController(
             content.addView(meta, metaLp)
         }
 
-        val body = TextView(activity).apply {
+        val body = object : TextView(activity) {
+            override fun startActionMode(callback: ActionMode.Callback): ActionMode? =
+                startActionMode(callback, ActionMode.TYPE_FLOATING)
+
+            override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
+                if (type != ActionMode.TYPE_FLOATING) return null
+                val wrapped = readerSelection?.wrap(this, callback) ?: return null
+                return super.startActionMode(wrapped, type)?.also { mode ->
+                    runCatching { mode.hide(2000L) }
+                }
+            }
+        }.apply {
             text = value.paragraphs.joinToString("\n\n")
             textSize = fontSizeSp
             setTextColor(primaryColor())
@@ -428,6 +452,14 @@ internal class ReaderModeController(
         // nếu không kính sẽ trong suốt và lộ thanh công cụ nằm dưới thẻ bung.
         val target = BlurTarget(activity)
         readerBlurTarget = target
+        readerSelection = SelectionPillController(
+            activity = activity, root = { layer }, blurTarget = { target }, density = density,
+            allowed = { candidate ->
+                candidate === articleBody && overlay === layer && candidate.isShown &&
+                    !exiting && surface == null && selectionAllowed()
+            },
+            translate = translateSelection, search = searchSelection, message = toast
+        )
         val paper = View(activity).apply { setBackgroundColor(backgroundColor()) }
         paperView = paper
         target.addView(paper, FrameLayout.LayoutParams(-1, -1))
@@ -649,6 +681,7 @@ internal class ReaderModeController(
         val layer = overlay ?: return
         val glassTarget = readerBlurTarget ?: return
         if (surface != null || exiting) return
+        closeSelection()
         val preset = GlassSystem.Preset.MENU_CARD
 
         // Lớp chắn chạm nằm trên thanh công cụ: chạm ra ngoài thì đóng, nút bên dưới không bấm xuyên được.
@@ -1090,6 +1123,7 @@ internal class ReaderModeController(
     /** Vẽ lại tiêu đề và thân bài: bản dịch nếu đang bật (đoạn nào chưa dịch thì giữ bản gốc), không thì bản gốc. */
     private fun renderArticleText() {
         val current = article ?: return
+        closeSelection()
         val t = translated
         if (!showTranslated || t == null) {
             articleTitle?.text = current.title

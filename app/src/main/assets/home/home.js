@@ -250,42 +250,42 @@
 
   var GREETINGS = {
     late: [
-      'Khuya rồi, nghỉ sớm nhé',
-      'Đêm đã sâu, đừng thức quá muộn nhé',
-      'Thế giới đang ngủ, bạn cũng nên nghỉ thôi',
-      'Mai còn dài, ngủ một chút đi nhé',
-      'Đêm yên tĩnh quá, vẫn còn thức à?'
+      'Đêm sâu, mọi âm thanh khẽ lại.',
+      'Một khoảng lặng giữa những ngày dài.',
+      'Phố ngủ rồi, đêm còn thật dịu.',
+      'Đêm giữ lại một chút bình yên.',
+      'Giữa màn đêm, thời gian như chậm lại.'
     ],
     morning: [
-      'Chào buổi sáng',
-      'Sáng nay thế nào, sẵn sàng chưa?',
-      'Một ngày mới, nhẹ nhàng bắt đầu thôi',
-      'Chào ngày mới, chúc bạn nhiều niềm vui',
-      'Nắng lên rồi, ra khơi thôi nào',
-      'Buổi sáng tốt lành nhé'
+      'Ngày mới khẽ mở cửa.',
+      'Sớm mai, một trang mới mở ra.',
+      'Chút trong trẻo của một ngày vừa thức.',
+      'Mong ngày hôm nay có nhiều điều dịu dàng.',
+      'Bình minh, mọi điều lại bắt đầu.',
+      'Một ngày mới, một nhịp thở mới.'
     ],
     noon: [
-      'Chào buổi trưa',
-      'Trưa rồi, nhớ ăn uống đầy đủ nhé',
-      'Nghỉ tay một chút, nạp lại năng lượng nào',
-      'Giữa ngày rồi, thong thả thôi nhé',
-      'Bạn đã ăn trưa chưa?'
+      'Giữa ngày, dành một chút thảnh thơi.',
+      'Một khoảng lặng giữa nhịp ngày hối hả.',
+      'Trưa ghé qua, thời gian chậm một nhịp.',
+      'Giữa những bộn bề, còn một khoảng trời.',
+      'Mong buổi trưa nhẹ như một làn gió.'
     ],
     afternoon: [
-      'Chào buổi chiều',
-      'Chiều rồi, uống ngụm nước nhé',
-      'Chiều nay nhẹ nhàng thôi nhé',
-      'Nắng đã dịu, cố thêm chút nữa nhé',
-      'Một buổi chiều dễ chịu nhé',
-      'Gần hết ngày rồi, bạn làm tốt lắm'
+      'Chiều về, một chút bình yên ghé qua.',
+      'Gửi chút dịu dàng vào buổi chiều.',
+      'Một buổi chiều, một khoảng trời riêng.',
+      'Ngày trôi chậm về phía hoàng hôn.',
+      'Mong chiều nay nhẹ như mây.',
+      'Giữa chiều, giữ lại đôi chút thảnh thơi.'
     ],
     evening: [
-      'Chào buổi tối',
-      'Tối rồi, thư giãn thôi nào',
-      'Một ngày dài rồi, nghỉ ngơi nhé',
-      'Tối nay bạn muốn khám phá gì nào?',
-      'Buổi tối êm đềm nhé',
-      'Hoàng hôn đã tắt, đèn đã lên'
+      'Ngày khép lại, đêm khẽ lên đèn.',
+      'Một buổi tối cho những điều bình dị.',
+      'Phố lên đèn, nhịp ngày chậm lại.',
+      'Mong đêm nay thật êm đềm.',
+      'Hoàng hôn qua, bình yên ở lại.',
+      'Đêm về, một khoảng trời tĩnh lặng.'
     ]
   };
   var greetSlot = null, greetText = '';

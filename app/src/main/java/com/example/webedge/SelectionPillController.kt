@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Rect
 import android.view.ActionMode
 import android.view.Gravity
@@ -18,13 +19,13 @@ import eightbitlab.com.blurview.BlurTarget
 import org.json.JSONTokener
 import kotlin.math.abs
 
-/** Retain Chromium's selection/action mode and replace only its floating toolbar on the main tab. */
+/** Retain native selection handles/actions; replace only the floating toolbar on WebView or Reader text. */
 internal class SelectionPillController(
     private val activity: Activity,
     private val root: () -> FrameLayout,
     private val blurTarget: () -> BlurTarget,
     private val density: Float,
-    private val allowed: (WebView) -> Boolean,
+    private val allowed: (View) -> Boolean,
     private val translate: (String) -> Unit,
     private val search: (String) -> Unit,
     private val message: (String) -> Unit
@@ -77,11 +78,13 @@ internal class SelectionPillController(
         } }.getOrNull()
     }
 
-    fun wrap(web: WebView, callback: ActionMode.Callback): ActionMode.Callback? {
+    fun wrap(source: View, callback: ActionMode.Callback): ActionMode.Callback? {
         // Strict Summit-only floating selection: refuse unsupported sessions, never return the OEM callback.
-        if (callback !is ActionMode.Callback2 || !allowed(web)) return null
-        return Session(web, callback)
+        if (callback !is ActionMode.Callback2 || !allowed(source)) return null
+        return Session(source, callback)
     }
+
+    val hasActiveSession: Boolean get() = active != null
 
     fun close() {
         active?.endSession()
@@ -113,7 +116,7 @@ internal class SelectionPillController(
         }
     }
 
-    private inner class Session(private val web: WebView, private val native: ActionMode.Callback2) : ActionMode.Callback2() {
+    private inner class Session(private val source: View, private val native: ActionMode.Callback2) : ActionMode.Callback2() {
         private var mode: ActionMode? = null
         private var anchorView: View? = null
         private val rect = Rect()
@@ -127,7 +130,7 @@ internal class SelectionPillController(
             override fun run() {
                 if (stopped || active !== this@Session) return
                 refresh()
-                if (!stopped) web.postDelayed(this, 600L)
+                if (!stopped) source.postDelayed(this, 600L)
             }
         }
         private val update = Runnable { if (!stopped && active === this) refresh() }
@@ -142,13 +145,13 @@ internal class SelectionPillController(
             // Hide before Android first lays out its floating toolbar, not after our view is built.
             // Keep the native toolbar hidden throughout the session, including startup.
             suppressNative(mode)
-            web.post(tick)
+            source.post(tick)
             return true
         }
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
             val result = native.onPrepareActionMode(mode, menu)
             suppressNative(mode)
-            web.removeCallbacks(update); web.post(update)
+            source.removeCallbacks(update); source.post(update)
             return result
         }
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean = native.onActionItemClicked(mode, item)
@@ -156,7 +159,7 @@ internal class SelectionPillController(
             native.onGetContentRect(mode, view, outRect)
             anchorView = view; rect.set(outRect)
             suppressNative(mode)
-            web.removeCallbacks(update); web.post(update)
+            source.removeCallbacks(update); source.post(update)
         }
         private fun suppressNative(mode: ActionMode) {
             if (stopped || active !== this) return
@@ -166,14 +169,14 @@ internal class SelectionPillController(
         }
         override fun onDestroyActionMode(mode: ActionMode) {
             generation++
-            val animate = active === this && web.isAttachedToWindow && web.hasWindowFocus() &&
-                runCatching { allowed(web) }.getOrDefault(false)
+            val animate = active === this && source.isAttachedToWindow && source.hasWindowFocus() &&
+                runCatching { allowed(source) }.getOrDefault(false)
             try { dispose(animate) } finally { native.onDestroyActionMode(mode) }
         }
 
         private fun dispose(animate: Boolean = false) {
             stopped = true
-            web.removeCallbacks(tick); web.removeCallbacks(update)
+            source.removeCallbacks(tick); source.removeCallbacks(update)
             val view = pill
             pill = null; items = emptyMap()
             if (active === this) active = null
@@ -198,7 +201,7 @@ internal class SelectionPillController(
         private fun refreshSurface() {
             val current = mode ?: return
             suppressNative(current) // Renew even while waiting for the initial content rect.
-            if (!web.isAttachedToWindow || !web.hasWindowFocus() || !allowed(web)) { endSession(); return }
+            if (!source.isAttachedToWindow || !source.hasWindowFocus() || !allowed(source)) { endSession(); return }
             val anchor = anchorView ?: run {
                 if (android.os.SystemClock.uptimeMillis() - startupAt >= 700L) endSession()
                 return
@@ -216,7 +219,8 @@ internal class SelectionPillController(
             }
             items = available
             val actions = Action.entries.filter { it in available ||
-                ((it == Action.TRANSLATE || it == Action.SEARCH) && Action.COPY in available && Action.PASTE !in available) }
+                ((it == Action.TRANSLATE || it == Action.SEARCH || (it == Action.SHARE && source is TextView)) &&
+                    Action.COPY in available && Action.PASTE !in available) }
             val host = root()
             val visible = Rect(); host.getWindowVisibleDisplayFrame(visible)
             val base = IntArray(2); host.getLocationOnScreen(base)
@@ -227,11 +231,19 @@ internal class SelectionPillController(
                 if (right <= left) right = left + 1 // insertion caret can be zero-width
                 offset(pos[0], pos[1])
             }
-            val webOrigin = IntArray(2); web.getLocationOnScreen(webOrigin)
-            val webBounds = Rect(webOrigin[0], webOrigin[1], webOrigin[0] + web.width, webOrigin[1] + web.height)
-            if (!webBounds.intersect(visible) || !Rect.intersects(selection, webBounds)) {
+            val sourceOrigin = IntArray(2); source.getLocationOnScreen(sourceOrigin)
+            // Reader's article TextView can be much taller than the clipped ScrollView viewport.
+            // Preserve the original WebView geometry (its own scroll offset is not a viewport origin).
+            val sourceBounds = if (source is TextView) {
+                Rect().also {
+                    if (!source.getLocalVisibleRect(it)) { endSession(); return }
+                    it.offset(sourceOrigin[0], sourceOrigin[1])
+                }
+            } else Rect(sourceOrigin[0], sourceOrigin[1], sourceOrigin[0] + source.width, sourceOrigin[1] + source.height)
+            if (!sourceBounds.intersect(visible) || !Rect.intersects(selection, sourceBounds)) {
                 endSession(); return
             }
+            if (source is TextView) selection.intersect(sourceBounds)
             if (host.width <= dp(32) || visible.width() <= dp(32)) { endSession(); return }
             val maxWidth = minOf(host.width, visible.width()) - dp(24)
             val changed = pill == null || keys != actions
@@ -251,6 +263,8 @@ internal class SelectionPillController(
             val top = when {
                 above >= visible.top + dp(8) -> above
                 below + h <= visible.bottom - dp(8) -> below
+                // Select All in a long Reader article can span the entire viewport.
+                source is TextView && visible.height() >= h + dp(16) -> visible.top + dp(8)
                 else -> { endSession(); return }
             }
             val lp = surface.layoutParams as FrameLayout.LayoutParams
@@ -309,16 +323,39 @@ internal class SelectionPillController(
 
         private fun choose(action: Action) {
             val current = mode ?: return
-            if (stopped || !allowed(web)) { endSession(); return }
+            if (stopped || !allowed(source)) { endSession(); return }
             items[action]?.let { item ->
                 if (!runCatching { native.onActionItemClicked(current, item) }.getOrDefault(false)) endSession()
                 return
             }
+            // Reader is a native, read-only TextView: use its actual selection, not the hidden WebView.
+            if (source is TextView) {
+                val start = minOf(source.selectionStart, source.selectionEnd)
+                val end = maxOf(source.selectionStart, source.selectionEnd)
+                val content = source.text
+                val selected = if (start >= 0 && end > start && end <= content.length)
+                    content.subSequence(start, minOf(end, start + (if (action == Action.SHARE) 100_000 else 5000))).toString().trim() else ""
+                if (selected.isBlank()) { message("Không lấy được văn bản đã chọn"); endSession(); return }
+                current.finish()
+                when (action) {
+                    Action.TRANSLATE -> translate(selected)
+                    Action.SEARCH -> search(selected)
+                    Action.SHARE -> runCatching {
+                        activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, selected)
+                        }, null))
+                    }.onFailure { message("Không thể chia sẻ văn bản") }
+                    else -> Unit
+                }
+                return
+            }
+            val web = source as? WebView ?: run { endSession(); return }
             // Only user-initiated actions read the DOM selection. No clipboard harvesting, logs, JS bridge or persistence.
             val ticket = ++generation
             val page = web.url
             web.evaluateJavascript("""(function(){var e=document.activeElement;if(e&&(e.isContentEditable||/^(INPUT|TEXTAREA|IFRAME)$/i.test(e.tagName)))return '';return String(window.getSelection()||'').slice(0,5000);})()""") { raw ->
-                if (stopped || generation != ticket || active !== this || !allowed(web) || web.url != page) return@evaluateJavascript
+                if (stopped || generation != ticket || active !== this || !allowed(source) || web.url != page) return@evaluateJavascript
                 val text = (runCatching { JSONTokener(raw).nextValue() }.getOrNull() as? String)?.trim().orEmpty()
                 if (text.isBlank()) { message("Không lấy được văn bản đã chọn"); endSession(); return@evaluateJavascript }
                 current.finish()

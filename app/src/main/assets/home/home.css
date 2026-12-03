@@ -102,6 +102,8 @@ button {
 
 #greeting {
   margin: 8px 0 0;
+  text-align: center;
+  text-wrap: balance;
   font-size: 18px;
   font-weight: 500;
   color: var(--sub);

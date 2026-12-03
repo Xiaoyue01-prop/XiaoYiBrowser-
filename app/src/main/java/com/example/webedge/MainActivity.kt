@@ -45,6 +45,34 @@ import kotlinx.coroutines.launch
 class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private lateinit var store: Store
+    // A single foreground decision per stop/start cycle; never a background timer.
+    private var homeAfterIdlePending = false
+    private var explicitStartupRequest = false
+    private val homeIdlePrefs by lazy { getSharedPreferences("home_idle", MODE_PRIVATE) }
+
+    private fun skipIdleHomeForIntent(request: Intent) {
+        if (request.action != Intent.ACTION_MAIN || isNotifyReleaseOpen(request)) {
+            explicitStartupRequest = true
+            homeAfterIdlePending = false
+        }
+    }
+
+    private fun maybeOpenHomeAfterIdle() {
+        if (!homeAfterIdlePending || !browserStarted || !::web.isInitialized || isLockUiActive()) return
+        homeAfterIdlePending = false
+        if (explicitStartupRequest || pendingLockedLink != null || isFinishing || isDestroyed ||
+            tabManager.isPrivateMode || !overlaysIdle() || ReaderSpeechService.status != null ||
+            WebMediaHub.player.isPlaying) return
+        val active = tabManager.getActive() ?: return
+        fun isHomeTab(tab: TabManager.Tab): Boolean {
+            val url = tab.webView?.url?.takeIf { it.isNotBlank() } ?: tab.url
+            return url.isBlank() || url == store.homeUrl || HomePage.isHome(url)
+        }
+        if (isHomeTab(active)) return
+        val existing = tabManager.getCurrentTabs().firstOrNull { isHomeTab(it) }
+        captureActiveTab()
+        if (existing != null) activateTab(existing) else createBrowserTab()
+    }
     private lateinit var firstRunPermissions: FirstRunPermissions
     private lateinit var pipController: PictureInPictureController
     private val webMedia = WebMediaController(this)
@@ -698,6 +726,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         if (!hasFocus) {
+            readerModeController?.closeSelection()
             screenTranslate?.stop()
             if (::menu.isInitialized) menu.dismissTranslationBanner()
         }
@@ -747,6 +776,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        skipIdleHomeForIntent(intent)
         // Match the app's own theme for notification launches without changing the
         // global starting-window theme or constructing Store before the lock gate.
         if ((isNotifyReleaseOpen(intent) || intent.action == NotifyMeLiveUpdateProbe.ACTION_OPEN) &&
@@ -1079,6 +1109,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onVisibilityChanged = ::onReaderVisibilityChanged,
             speechAllowed = { !isActiveTabPrivate() && !BrowserLockPolicy.enabled(this) && !isLockUiActive() &&
                 (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) == 0 },
+            selectionAllowed = { !isActivityDestroyed && !isLockUiActive() && !isFullscreenVideoShowing() },
+            translateSelection = { value -> if (::menu.isInitialized) menu.showSelectedTranslation(value) },
+            searchSelection = { value ->
+                readerModeController?.exit(immediate = true)
+                openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value))
+            },
             onExited = ::onReaderExited
         )
         menu = MenuController(
@@ -1721,6 +1757,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     // launchMode=singleTask: link mới tới khi app đang chạy sẽ vào đây thay vì mở thêm một cửa sổ.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        skipIdleHomeForIntent(intent)
         NotifyMeLiveUpdateProbe.handleOpen(this, intent)
         setIntent(intent)
         if (isNotifyReleaseOpen(intent)) {
@@ -1761,9 +1798,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val account = pendingLockedReleaseAccount
         pendingLockedLink = null
         pendingLockedReleaseAccount = null
+        if (link != null) homeAfterIdlePending = false
         if (browserStarted && (account == null || AuthManager.account(this) == account)) {
             link?.let(::openLinkInNewTab)
         }
+        maybeOpenHomeAfterIdle()
     }
 
     private var secureRecentsAppearanceApplied = false
@@ -1969,8 +2008,18 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     // thì surface đã mất: thoát toàn màn hình (vừa đóng PiP thì dừng luôn video) để lần mở lại không bị đen.
     override fun onStart() {
         super.onStart()
+        // Consume the persisted departure marker once, including after process death.
+        val stoppedAt = homeIdlePrefs.getLong("stopped_at", 0L)
+        homeIdlePrefs.edit().remove("stopped_at").apply()
+        homeAfterIdlePending = !explicitStartupRequest && HomeIdlePolicy.shouldOpen(stoppedAt, System.currentTimeMillis())
         // Quay lại app thì Live Update tiến độ đọc không còn cần nữa.
         ReaderLiveUpdate.cancel(this)
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        // The biometric gate may defer the decision until onBrowserUnlocked.
+        maybeOpenHomeAfterIdle()
     }
 
     /** Tab đang xem có phải tab riêng tư không; false khi Activity chưa khởi tạo đủ. */
@@ -1979,6 +2028,17 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             tabManager.getForWebView(web)?.isPrivate == true
 
     override fun onStop() {
+        homeAfterIdlePending = false
+        explicitStartupRequest = false
+        if (!isChangingConfigurations && browserStarted && ::web.isInitialized) {
+            val editor = homeIdlePrefs.edit()
+            if (isInPictureInPictureMode || (::pipController.isInitialized && pipController.isEntering)) {
+                editor.remove("stopped_at")
+            } else {
+                editor.putLong("stopped_at", System.currentTimeMillis())
+            }
+            editor.apply()
+        }
         if (::pipController.isInitialized) pipController.trace("onStop inPip=$isInPictureInPictureMode entering=${pipController.isEntering}")
         // Đang ở Reader mà vuốt ra màn hình chính: hiện % đã đọc dưới dạng Live Update (chỉ hiển thị, không có nút).
         if (!BrowserLockPolicy.enabled(this) && !isChangingConfigurations && !isActiveTabPrivate() && ReaderSpeechService.status == null) {
@@ -2010,6 +2070,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         pageTranslate?.stop()
         if (::menu.isInitialized) menu.dismissTranslationBanner()
         if (::web.isInitialized) selectionPill.close()
+        readerModeController?.closeSelection()
         contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)
         fullscreenTouchAt = 0L
@@ -2112,7 +2173,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     private fun onReaderVisibilityChanged(active: Boolean) {
-        if (active) readerSuggestion.onReaderOpened() else readerSuggestion.onReaderClosed()
+        if (active) {
+            if (::web.isInitialized) selectionPill.close()
+            readerSuggestion.onReaderOpened()
+        } else readerSuggestion.onReaderClosed()
         val controller = WindowCompat.getInsetsController(window, root)
         if (active) {
             readerBarWasHidden = barHidden
