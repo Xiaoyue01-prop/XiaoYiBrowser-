@@ -57,6 +57,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun maybeOpenHomeAfterIdle() {
         if (!homeAfterIdlePending || !browserStarted || !::web.isInitialized || isLockUiActive()) return
         homeAfterIdlePending = false
