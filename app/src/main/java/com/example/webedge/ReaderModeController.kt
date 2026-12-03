@@ -118,6 +118,22 @@ internal class ReaderModeController(
     private var scrollView: ScrollView? = null
     private var articleSource: TextView? = null
     private var articleTitle: TextView? = null
+    // Summit uses platform Material themes and its own native selection ActionMode.
+    // Keep the platform TextView; suppress only the AppCompat requirement for this class.
+    @android.annotation.SuppressLint("AppCompatCustomView")
+    private inner class ReaderBodyTextView : TextView(activity) {
+        override fun startActionMode(callback: ActionMode.Callback): ActionMode? =
+            startActionMode(callback, ActionMode.TYPE_FLOATING)
+
+        override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
+            if (type != ActionMode.TYPE_FLOATING) return null
+            val wrapped = readerSelection?.wrap(this, callback) ?: return null
+            return super.startActionMode(wrapped, type)?.also { mode ->
+                runCatching { mode.hide(2000L) }
+            }
+        }
+    }
+
     private var articleBody: TextView? = null
     private var articleMeta: TextView? = null
     private var article: ReaderArticle? = null
@@ -516,18 +532,7 @@ internal class ReaderModeController(
             content.addView(meta, metaLp)
         }
 
-        val body = object : TextView(activity) {
-            override fun startActionMode(callback: ActionMode.Callback): ActionMode? =
-                startActionMode(callback, ActionMode.TYPE_FLOATING)
-
-            override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
-                if (type != ActionMode.TYPE_FLOATING) return null
-                val wrapped = readerSelection?.wrap(this, callback) ?: return null
-                return super.startActionMode(wrapped, type)?.also { mode ->
-                    runCatching { mode.hide(2000L) }
-                }
-            }
-        }.apply {
+        val body = ReaderBodyTextView().apply {
             text = value.paragraphs.joinToString("\n\n")
             textSize = fontSizeSp
             setTextColor(primaryColor())
