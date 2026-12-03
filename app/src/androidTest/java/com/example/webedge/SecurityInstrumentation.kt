@@ -10,15 +10,21 @@ import java.util.UUID
 
 /** Run on a disposable test install. */
 class SecurityInstrumentation : Instrumentation() {
+    private var opticalProbe = false
     private var downloadArguments: Bundle? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        opticalProbe = arguments?.getString("optical_glass") == "1"
         downloadArguments = arguments?.takeIf { it.containsKey("download_probe") }
         start()
     }
 
     override fun onStart() {
+        if (opticalProbe) {
+            OpticalGlassProbe(this).run()
+            return
+        }
         downloadArguments?.let {
             DownloadRuntimeProbe(this).run(it)
             return

@@ -460,10 +460,10 @@ object GlassSystem {
     enum class Preset(val radiusDp: Int, internal val refractsBackdrop: Boolean = false) {
         ADDRESS_BAR(PILL_RADIUS_DP, refractsBackdrop = true),
         TOOLBAR_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true),
-        TOAST(22),
-        SUGGESTIONS(22),
+        TOAST(22, refractsBackdrop = true),
+        SUGGESTIONS(22, refractsBackdrop = true),
         FIND_BAR(PILL_RADIUS_DP, refractsBackdrop = true),
-        MENU_CARD(26),
+        MENU_CARD(26, refractsBackdrop = true),
         ORB_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true),
         ORB_SUB_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true),
         TABS_DIALOG(0),
@@ -482,7 +482,7 @@ object GlassSystem {
 
     /** Real blurred material for compact editable fields. */
     fun createInputBlurView(context: Context, target: BlurTarget, density: Float): BlurView {
-        val view = BlurView(context).apply {
+        val view = LiquidGlassBlurView(context, target, density, 12f * density).apply {
             background = roundedDrawable(12f * density, Color.TRANSPARENT)
             foreground = registerRimSurface(GlassRimDrawable(12f * density, density))
             outlineProvider = ViewOutlineProvider.BACKGROUND
@@ -898,7 +898,7 @@ half4 main(float2 coord) {
     ): BlurView {
         val shape = roundedDrawable(preset.radiusDp * density, Color.TRANSPARENT)
 
-        val backdrop = if (preset.refractsBackdrop) LiquidGlassBlurView(context, density) else BlurView(context)
+        val backdrop = if (preset.refractsBackdrop) LiquidGlassBlurView(context, target, density, preset.radiusDp * density) else BlurView(context)
         val view = backdrop.apply {
             background = shape
             if (rim && preset.radiusDp > 0) {

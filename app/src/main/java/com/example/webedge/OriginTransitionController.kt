@@ -559,6 +559,8 @@ object OriginTransitionController {
      */
     private fun syncCounterTransform(m: Morph) {
         val child = m.counterTransformView ?: return
+        // Optical glass maps the target into its own coordinates. Its silhouette must follow the card.
+        if (child is LiquidGlassBlurView) return
         val parent = m.view
         val sx = parent.scaleX.coerceAtLeast(0.02f)
         val sy = parent.scaleY.coerceAtLeast(0.02f)
