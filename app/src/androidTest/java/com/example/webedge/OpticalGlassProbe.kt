@@ -3,6 +3,12 @@ package com.example.webedge
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.graphics.Matrix
+import android.graphics.BitmapShader
+import android.graphics.Shader
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -13,8 +19,12 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.View
 import android.webkit.WebView
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebViewClient
+import android.view.ViewTreeObserver
+import androidx.dynamicanimation.animation.DynamicAnimation
 import android.widget.FrameLayout
+import eightbitlab.com.blurview.BlurView
 import eightbitlab.com.blurview.BlurTarget
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -29,12 +39,13 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
     private lateinit var glass: LiquidGlassBlurView
     private val origin = IntArray(2)
 
-    fun run() {
+    fun run(nativeOnly: Boolean = false) {
         val result = Bundle()
         val status = try {
             activity = test.startActivitySync(Intent().setClassName(test.targetContext, "android.app.Activity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             val loaded = CountDownLatch(1)
+            val rendererGone = CountDownLatch(1)
             test.runOnMainSync {
                 root = FrameLayout(activity)
                 val target = BlurTarget(activity)
@@ -51,7 +62,7 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
                 })
                 root.addView(target)
                 shell = FrameLayout(activity).apply { pivotX = 0f; pivotY = 0f }
-                glass = GlassSystem.createBlurView(activity, target, GlassSystem.Preset.MENU_CARD,
+                glass = GlassSystem.createBlurView(activity, target, GlassSystem.Preset.ADDRESS_BAR,
                     activity.resources.displayMetrics.density, false) as LiquidGlassBlurView
                 glass.setMaterialTint(0xAAF2F2F2.toInt())
                 shell.addView(glass)
@@ -66,35 +77,51 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
                 verifyRenderedEffect()
                 verifyClarity()
                 verifyFallback()
+                verifyEdgeTravel()
                 test.sendStatus(0, Bundle().apply { putString("stream", "PASS Android local shader pixels, foreground, V2.1/V3 core comparison and managed fallback\n") })
             }
+            val tile = coordinateGrid()
             test.runOnMainSync {
                 val target = root.getChildAt(0) as BlurTarget
                 target.removeAllViews()
-                web = WebView(activity).apply {
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView, url: String) = loaded.countDown()
+                target.addView(object : View(activity) {
+                    val ink = Paint().apply {
+                        shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
                     }
+                    override fun onDraw(canvas: Canvas) = canvas.drawPaint(ink)
+                })
+            }
+            verifyTransforms(false)
+            verifyLiveSpring()
+            test.sendStatus(0, Bundle().apply { putString("stream", "PASS native coordinate grid, both optical states\n") })
+            if (!nativeOnly) {
+                val png = ByteArrayOutputStream()
+                tile.compress(Bitmap.CompressFormat.PNG, 100, png)
+                val page = """<meta name="viewport" content="width=device-width"><style>
+                    body{margin:0;height:500vh;background:url(data:image/png;base64,${Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP)}) repeat}</style>"""
+                test.runOnMainSync {
+                    val target = root.getChildAt(0) as BlurTarget
+                    target.removeAllViews()
+                    web = WebView(activity).apply {
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView, url: String) = loaded.countDown()
+                            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                target.removeView(view)
+                                view.destroy()
+                                rendererGone.countDown()
+                                loaded.countDown()
+                                return true
+                            }
+                        }
+                    }
+                    target.addView(web)
+                    web.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
                 }
-                target.addView(web)
-                web.loadDataWithBaseURL(null, """<meta name="viewport" content="width=device-width">
-                  <style>*{margin:0}body{height:400vh;background:repeating-linear-gradient(28deg,
-                  #f2e6af 0 15px,#182343 16px 24px,#62bed4 25px 39px,#ca6289 40px 49px)}
-                  p{margin:32px;font:18px sans-serif}</style><p>Summit 0123456789</p><div style="height:48px;background:repeating-conic-gradient(#222 0 25%,white 0 50%) 0 0/16px 16px"></div>
-                  <svg width="160" height="80"><circle cx="80" cy="40" r="38" fill="coral"/></svg>""",
-                    "text/html", "utf-8", null)
+                check(loaded.await(60, TimeUnit.SECONDS)) { "WebView load timeout" }
+                check(rendererGone.count > 0) { "WebView renderer exited before sampling" }
+                verifyTransforms(true)
             }
-            check(loaded.await(60, TimeUnit.SECONDS)) { "WebView load timeout" }
-            // Sample both stationary and moving states; verify content outside the glass.
-            // PixelCopy samples committed frames, not every physical display refresh.
-            val samples = (0..7).map { frame -> sampleState(frame, false) }
-            for (frame in 0..7) {
-                val rendered = sampleState(frame, true)
-                check(rendered[11] == Color.MAGENTA) { "Foreground warped at state $frame" }
-                if (OpticalRenderConfig.ENABLED) verifyPosition(frame, samples[frame], rendered)
-            }
-            repeat(24) { frame -> sampleState((frame / 4) % 8, true) }
-            result.putString("stream", "PASS sampled WebView visibility and foreground; optical=${OpticalRenderConfig.ENABLED}")
+            result.putString("stream", "PASS transform alignment; WebView tested=${!nativeOnly}")
             Activity.RESULT_OK
         } catch (error: Throwable) {
             result.putString("stream", "FAIL optical glass: " + error.message)
@@ -110,9 +137,9 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
         val optical = capture { }
         val plain = capture { glass.setRenderEffect(null) }
         try {
-            val cx = origin[0] + (shell.width * shell.scaleX / 2).toInt()
+            val cx = pointInWindow(shell.width / 2f, shell.height / 2f)[0].roundToInt()
             val top = origin[1]
-            val cy = top + (shell.height * shell.scaleY / 2).toInt()
+            val cy = pointInWindow(shell.width / 2f, shell.height / 2f)[1].roundToInt()
             fun delta(x: Int, y: Int): Int {
                 val a = optical.getPixel(x, y)
                 val b = plain.getPixel(x, y)
@@ -217,63 +244,276 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
         return pixels
     }
 
-    private fun sampleState(frame: Int, visible: Boolean): IntArray {
-        val webFrame = CountDownLatch(1)
+    /** Observe actual spring traversals in addition to the deterministic PixelCopy states. */
+    private fun verifyLiveSpring() {
+        val target = root.getChildAt(0)
+        val sampler = glass.getChildAt(0)
+        var intermediate = 0
+        var worst = 0f
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            if (shell.scaleX > .59f && shell.scaleX < .99f) intermediate++
+            val actual = Matrix().also { glass.transformMatrixToGlobal(it) }
+            sampler.animationMatrix?.let { actual.preConcat(it) }
+            val expected = Matrix().also { target.transformMatrixToGlobal(it) }
+            val a = floatArrayOf(0f, 0f, 100f, 30f, 17f, 117f)
+            val b = a.copyOf()
+            actual.mapPoints(a)
+            expected.mapPoints(b)
+            for (i in a.indices) worst = maxOf(worst, abs(a[i]-b[i]))
+            true
+        }
+        test.runOnMainSync { root.viewTreeObserver.addOnPreDrawListener(listener) }
+        try {
+            for ((sx,sy) in listOf(.58f to .62f, 1f to 1f)) {
+                val ended = CountDownLatch(2)
+                test.runOnMainSync {
+                    AnimationSystem.spring(shell, DynamicAnimation.SCALE_X, sx, onEnd = { ended.countDown() })
+                    AnimationSystem.spring(shell, DynamicAnimation.SCALE_Y, sy, onEnd = { ended.countDown() })
+                }
+                check(ended.await(40, TimeUnit.SECONDS)) { "Spring timeout" }
+                capture { }.recycle()
+            }
+        } finally {
+            test.runOnMainSync { root.viewTreeObserver.removeOnPreDrawListener(listener) }
+        }
+        check(worst < .05f && intermediate > 0) { "Spring alignment: error=$worst intermediate=$intermediate" }
+        test.sendStatus(0, Bundle().apply { putString("stream", "Spring intermediate frames=$intermediate max matrix error=$worst px\n") })
+    }
+
+    private fun pointInWindow(x: Float, y: Float): FloatArray {
+        val matrix = Matrix()
+        glass.transformMatrixToGlobal(matrix)
+        activity.window.decorView.transformMatrixToLocal(matrix)
+        return floatArrayOf(x, y).also { matrix.mapPoints(it) }
+    }
+
+    /** (R-G)/(B-G) is invariant to the shader's white glint, shade and neutral tint.
+     * Match this chromatic coordinate against the unwarped profile in the same image.
+     */
+    private fun verifyEdgeTravel() {
+        val target = root.getChildAt(0) as BlurTarget
         test.runOnMainSync {
-            shell.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-            shell.translationX = 12f + frame * 9f
-            shell.translationY = 60f + frame * 5f
-            shell.scaleX = 0.75f + frame * 0.05f
-            shell.scaleY = 1.1f - frame * 0.04f
-            shell.layoutParams = FrameLayout.LayoutParams(240 + frame * 4, 120)
-            web.scrollTo(0, frame * 19)
-            web.postVisualStateCallback(frame.toLong(), object : WebView.VisualStateCallback() {
-                override fun onComplete(requestId: Long) = webFrame.countDown()
+            shell.scaleX = 1f
+            shell.scaleY = 1f
+            shell.translationX = 40f
+            shell.translationY = 46f
+            val field = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
+            val pixels = IntArray(field.width * field.height) { index ->
+                val x = index % field.width + .5f - 160f
+                val y = index / field.width + .5f - 106f
+                val depth = 60f - kotlin.math.hypot((abs(x)-60f).coerceAtLeast(0f), y)
+                Color.rgb((65f + 4f * depth).roundToInt().coerceIn(0,255), 32, 210)
+            }
+            field.setPixels(pixels, 0, field.width, 0, 0, field.width, field.height)
+            target.removeAllViews()
+            target.addView(object : View(activity) {
+                override fun onDraw(canvas: Canvas) = canvas.drawBitmap(field, null,
+                    android.graphics.Rect(0, 0, field.width, field.height), null)
             })
         }
-        check(webFrame.await(40, TimeUnit.SECONDS)) { "WebView compositor timeout" }
-        val bitmap = capture { shell.getLocationInWindow(origin) }
+        val on = capture { }
+        val off = capture { glass.setRenderEffect(null) }
         try {
-            // The shell occupies the upper portion of the test window. Probe the striped
-            // web page below it, where no glass or foreground should cover the content.
-            val webOrigin = IntArray(2)
-            var webWidth = 0
-            var webHeight = 0
-            test.runOnMainSync {
-                web.getLocationInWindow(webOrigin)
-                webWidth = web.width
-                webHeight = web.height
+            fun coordinate(b: Bitmap, x: Float, y: Float): Float {
+                val pixel = b.getPixel(x.roundToInt(), y.roundToInt())
+                return (Color.red(pixel) - Color.green(pixel)).toFloat() /
+                    (Color.blue(pixel) - Color.green(pixel)).coerceAtLeast(1)
             }
-            check(webWidth > 0 && webHeight > 0) { "WebView not laid out" }
-            val pageColors = HashSet<Int>()
-            for (row in 5..8) for (col in 1..9) {
-                val x = (webOrigin[0] + webWidth * col / 10).coerceIn(0, bitmap.width - 1)
-                val y = (webOrigin[1] + webHeight * row / 10).coerceIn(0, bitmap.height - 1)
-                pageColors.add(bitmap.getPixel(x, y) and 0x00f0f0f0)
+            val density = activity.resources.displayMetrics.density
+            // Measure both long edges and both rounded ends at their midpoints.
+            val rays = listOf(floatArrayOf(120f,0f,0f,1f), floatArrayOf(120f,119f,0f,-1f),
+                floatArrayOf(0f,60f,1f,0f), floatArrayOf(239f,60f,-1f,0f))
+            for (ray in rays) {
+                val profile = listOf(1f, 4f, 9f, 20f).map { dp ->
+                    val d = (dp*density).roundToInt()
+                    val p = pointInWindow(ray[0]+ray[2]*d, ray[1]+ray[3]*d)
+                    val observed = coordinate(on,p[0],p[1])
+                    (0..(15*density).roundToInt()).minBy { step ->
+                        abs(observed-coordinate(off,p[0]+step*ray[2],p[1]+step*ray[3]))
+                    } / density
+                }
+                test.sendStatus(0, Bundle().apply { putString("stream","edge travel dp=$profile\n") })
+                check(profile[0] < profile[1] && profile[1] >= 6f && profile[2] < profile[1] && profile[3] < 2f) {
+                    "Chromatic displacement profile $profile"
+                }
             }
-            check(pageColors.size >= 3) { "WebView content missing/flat outside glass at state $frame" }
-            val cx = origin[0] + (shell.width * shell.scaleX / 2).toInt()
-            val cy = origin[1] + (shell.height * shell.scaleY / 2).toInt()
-            return IntArray(23) { i -> bitmap.getPixel(cx + (i - 11) * 4, cy) }
         } finally {
-            bitmap.recycle()
+            on.recycle()
+            off.recycle()
+            test.runOnMainSync {
+                val params = glass.layoutParams
+                shell.removeView(glass)
+                shell.addView(glass, 0, params)
+            }
         }
     }
 
-    private fun verifyPosition(frame: Int, reference: IntArray, rendered: IntArray) {
-        check(rendered[11] == Color.MAGENTA) { "Foreground warped at state $frame" }
-        var matched = 0
-        for (i in rendered.indices) {
-            if (abs(i - 11) < 2) continue
-            val error = listOf(0, 8, 16).maxOf { shift ->
-                val channel = (reference[i] ushr shift) and 255
-                val expected = (channel * 207 + 242 * 48) / 255
-                abs(expected - ((rendered[i] ushr shift) and 255))
+    private fun coordinateGrid(): Bitmap {
+        val size = 384
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        fun ramp(i: Int) = 24 + abs((i % 384) - 192)
+        val colors = IntArray(size * size) { i ->
+            val x = i % size
+            val y = i / size
+            Color.rgb(ramp(3*x+y), ramp(x+3*y), ramp(2*x+2*y+95))
+        }
+        bitmap.setPixels(colors, 0, size, 0, 0, size, size)
+        val canvas = Canvas(bitmap)
+        val ink = Paint().apply { color = Color.DKGRAY; textSize = 9f }
+        for (n in 0 until size step 96) {
+            canvas.drawLine(n.toFloat(), 0f, n.toFloat(), size.toFloat(), ink)
+            canvas.drawLine(0f, n.toFloat(), size.toFloat(), n.toFloat(), ink)
+            canvas.drawText(n.toString(), n+2f, 12f, ink)
+        }
+        return bitmap
+    }
+
+    private fun verifyTransforms(useWeb: Boolean) {
+        val sx = floatArrayOf(1f, .81f, .58f, .58f, .76f, 1.02f, 1f)
+        val sy = floatArrayOf(1f, .92f, .62f, .62f, .87f, 1.01f, 1f)
+        val target = root.getChildAt(0) as BlurTarget
+        lateinit var control: BlurView
+        test.runOnMainSync {
+            control = BlurView(activity).apply {
+                visibility = View.INVISIBLE
+                setupWith(target).setBlurRadius(1.1f * resources.displayMetrics.density)
+                setOverlayColor(0x30F2F2F2)
             }
-            if (error <= 12) matched++
+            root.addView(control, 1)
         }
-        check(reference.toSet().size >= 2 && matched >= 15) {
-            "Backdrop misaligned at state $frame ($matched samples)"
+        try {
+            for (i in sx.indices) {
+                val ready = CountDownLatch(1)
+                test.runOnMainSync {
+                    shell.scaleX = sx[i]
+                    shell.scaleY = sy[i]
+                    shell.pivotX = if (i % 2 == 0) 120f else 33f
+                    shell.pivotY = if (i % 2 == 0) 60f else 85f
+                    shell.translationX = 20f + i * 4.25f
+                    shell.translationY = 48f + i * 1.75f
+                    val scroll = if (i <= 2) 0 else 17*i
+                    if (useWeb) {
+                        web.scrollTo(0, scroll)
+                        web.postVisualStateCallback(i.toLong(), object : WebView.VisualStateCallback() {
+                            override fun onComplete(requestId: Long) = ready.countDown()
+                        })
+                    } else {
+                        (root.getChildAt(0) as BlurTarget).getChildAt(0).scrollTo(0, scroll)
+                        ready.countDown()
+                    }
+                }
+                check(ready.await(45, TimeUnit.SECONDS))
+                val raw = capture { shell.visibility = View.INVISIBLE }
+                val calibrated = capture { control.visibility = View.VISIBLE }
+                val optical = capture { control.visibility = View.INVISIBLE; shell.visibility = View.VISIBLE }
+                val plain = capture { glass.setRenderEffect(null) }
+                try {
+                    val points = mutableListOf<Pair<Int,Int>>()
+                    val errors = List(3) { mutableListOf<Int>() }
+                    for (y in 38..82 step 11) for (x in 48..192 step 8) {
+                        if (abs(x-120) < 10 && abs(y-60) < 10) continue
+                        val p = pointInWindow(x.toFloat(), y.toFloat())
+                        val px = p[0].roundToInt()
+                        val py = p[1].roundToInt()
+                        val center = raw.getPixel(px, py)
+                        // Avoid thin grid strokes where blur changes brightness even at exact alignment.
+                        if (listOf(-4 to 0, 4 to 0, 0 to -4, 0 to 4).any { (dx,dy) ->
+                            channelError(center, raw.getPixel(px+dx, py+dy)) > 22 }) continue
+                        points.add(px to py)
+                        val expected = calibrated.getPixel(px, py)
+                        errors[2].add(channelError(referenceColor(raw, px, py), expected))
+                        errors[0].add(channelError(expected, plain.getPixel(px, py)))
+                        errors[1].add(channelError(expected, optical.getPixel(px, py)))
+                    }
+                    val p90 = errors.map { values ->
+                        check(values.size >= 24)
+                        values.sorted()[values.size * 9 / 10]
+                    }
+                    test.sendStatus(0, Bundle().apply {
+                        putString("stream", "state=$i core p90 off/on vs control, control vs page=$p90\n")
+                    })
+                    val shift = listOf(plain,optical).map { image ->
+                        val candidates = (-4..4).flatMap { dy -> (-4..4).map { dx -> dx to dy } }
+                        candidates.minBy { (dx,dy) -> points.sumOf { (x,y) ->
+                            channelError(image.getPixel(x,y), calibrated.getPixel(x+dx,y+dy)).coerceAtMost(24)
+                        } }
+                    }
+                    test.sendStatus(0, Bundle().apply { putString("stream", "registered offset off/on=$shift\n") })
+                    check(shift.all { (dx,dy) -> abs(dx)<=1 && abs(dy)<=1 } &&
+                        p90[0] <= 7 && p90[1] <= 18 && p90[2] <= 26) { "state=$i core mismatch $p90" }
+                    if (i == 2 && !useWeb) verifyUnalignedControl(calibrated, points)
+                    val c = pointInWindow(120f, 60f)
+                    check(optical.getPixel(c[0].roundToInt(), c[1].roundToInt()) == Color.MAGENTA)
+                    val page = mutableSetOf<Int>()
+                    for (y in 5..8) for (x in 2..8) {
+                        val px = raw.width*x/10
+                        val py = raw.height*y/10
+                        val color = raw.getPixel(px, py)
+                        page.add(color)
+                        check(channelError(color, optical.getPixel(px, py)) <= 3)
+                    }
+                    check(page.size >= 5) { "Blank page at state $i" }
+                } finally {
+                    raw.recycle(); calibrated.recycle(); plain.recycle(); optical.recycle()
+                    test.runOnMainSync {
+                        val params = glass.layoutParams
+                        shell.removeView(glass)
+                        shell.addView(glass, 0, params)
+                    }
+                }
+            }
+        } finally {
+            test.runOnMainSync { root.removeView(control) }
         }
+    }
+
+    /** Reproduce the original controller geometry with the same local shader and material. */
+    private fun verifyUnalignedControl(reference: Bitmap, points: List<Pair<Int,Int>>) {
+        val target = root.getChildAt(0) as BlurTarget
+        lateinit var original: LiquidGlassBlurView
+        val on = capture {
+            val density = activity.resources.displayMetrics.density
+            original = LiquidGlassBlurView(activity, density, 60f).apply {
+                setupWith(target).setBlurRadius(2f * density)
+                setMaterialTint(0xAAF2F2F2.toInt())
+            }
+            shell.removeView(glass)
+            shell.addView(original, 0, FrameLayout.LayoutParams(-1,-1))
+        }
+        val off = capture { original.setRenderEffect(null) }
+        try {
+            val errors = listOf(off,on).map { image ->
+                val samples = points.map { (x,y) -> channelError(image.getPixel(x,y), reference.getPixel(x,y)) }
+                samples.sorted()[samples.size * 9/10]
+            }
+            test.sendStatus(0, Bundle().apply { putString("stream", "Stock controller compact error off/on=$errors\n") })
+            check(errors.all { it > 25 }) { "Grid did not distinguish the uncorrected sampling path" }
+        } finally {
+            off.recycle()
+            on.recycle()
+            test.runOnMainSync {
+                shell.removeView(original)
+                shell.addView(glass, 0, FrameLayout.LayoutParams(-1,-1))
+            }
+        }
+    }
+
+    // Average a small neighbourhood on the uncovered page to account for managed blur.
+    private fun referenceColor(raw: Bitmap, x: Int, y: Int): Int {
+        val radius = (3 * activity.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+        return (16 downTo 0 step 8).fold(0) { rgb, shift ->
+            var sum = 0
+            var count = 0
+            for (dy in -2..2) for (dx in -2..2) {
+                val weight = (3-abs(dx)) * (3-abs(dy))
+                sum += (raw.getPixel(x+dx*radius, y+dy*radius) ushr shift and 255) * weight
+                count += weight
+            }
+            (rgb shl 8) or ((sum/count * 207 + 242*48) / 255)
+        }
+    }
+
+    private fun channelError(a: Int, b: Int) = (0..16 step 8).maxOf {
+        abs((a ushr it and 255) - (b ushr it and 255))
     }
 }

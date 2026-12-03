@@ -13,11 +13,12 @@ import eightbitlab.com.blurview.BlurView
  * pass affects only this glass view, never the source BlurTarget or WebView.
  * Glass foreground controls must remain siblings, as in GlassSystem's factories.
  */
-internal class LiquidGlassBlurView(
+internal open class LiquidGlassBlurView(
     context: Context,
     private val density: Float,
     private val presetRadius: Float
 ) : BlurView(context) {
+    private var program: RuntimeShader? = null
     private var tint = Color.TRANSPARENT
     private var opticalActive = false
     private var opticalFailed = false
@@ -69,7 +70,7 @@ internal class LiquidGlassBlurView(
         }
         if (opticalActive && effectWidth == width && effectHeight == height) return
         try {
-            val program = RuntimeShader(REFRACTION_AGSL)
+            val program = program ?: RuntimeShader(REFRACTION_AGSL).also { this.program = it }
             program.setFloatUniform("density", density)
             program.setFloatUniform("viewSize", width.toFloat(), height.toFloat())
             program.setFloatUniform("corner", presetRadius.coerceIn(0f, minOf(width, height) * 0.5f))
@@ -112,9 +113,22 @@ half4 main(float2 p) {
     n *= sign(v);
     float t = 1.0 - smoothstep(0.0, band, depth);
     float3 normal = normalize(float3(n * (1.45 * t), 1.0));
-    float bend = min(10.0 * density, band * 0.62);
+    // Physical displacement, in local pixels. The surface transform scales this
+    // band with the visible pill, preserving the same flat-core fraction.
+    float u = depth / band;
+    float rise = smoothstep(0.0, 0.20, u);
+    float vfall = clamp((u - 0.20) / 0.80, 0.0, 1.0);
+    // Integral of a trapezoidal velocity: zero slope at both ends, with a
+    // bounded slope through the middle to avoid folding the sampled image.
+    float shoulder = 0.13;
+    float lead = min(vfall, shoulder);
+    float tail = max(vfall - (1.0 - shoulder), 0.0);
+    float fall = (lead * lead / (2.0 * shoulder) + max(vfall - shoulder, 0.0)
+                 - tail * tail / (2.0 * shoulder)) / (1.0 - shoulder);
+    float peakSlope = 1.45 / sqrt(1.0 + 1.45 * 1.45);
+    float bend = min(12.0 * density, band * 0.70) * peakSlope * rise * (1.0 - fall);
     float curvature = 1.0 + 0.18 * abs(2.0 * n.x * n.y);
-    half4 c = backdrop.eval(p - normal.xy * bend * curvature);
+    half4 c = backdrop.eval(p - n * bend * curvature);
     float grazing = 1.0 - normal.z;
     float light = dot(n, float2(-0.48,-0.877));
     float rim = exp(-depth / max(0.85 * density, 0.01));

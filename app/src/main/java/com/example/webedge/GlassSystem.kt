@@ -898,7 +898,12 @@ half4 main(float2 coord) {
     ): BlurView {
         val shape = roundedDrawable(preset.radiusDp * density, Color.TRANSPARENT)
 
-        val backdrop = if (preset.refractsBackdrop) LiquidGlassBlurView(context, density, preset.radiusDp * density) else BlurView(context)
+        val radius = preset.radiusDp * density
+        val backdrop = when {
+            preset == Preset.ADDRESS_BAR -> AddressGlassView(context, density, radius, target)
+            preset.refractsBackdrop -> LiquidGlassBlurView(context, density, radius)
+            else -> BlurView(context)
+        }
         val view = backdrop.apply {
             background = shape
             if (rim && preset.radiusDp > 0) {
