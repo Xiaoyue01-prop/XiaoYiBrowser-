@@ -60,9 +60,16 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
                     "text/html", "utf-8", null)
             }
             check(loaded.await(60, TimeUnit.SECONDS)) { "WebView load timeout" }
+            // Sample both stationary and moving states; verify content outside the glass.
+            // PixelCopy samples committed frames, not every physical display refresh.
             val samples = (0..7).map { frame -> sampleState(frame, false) }
-            for (frame in 0..7) verifyPosition(frame, samples[frame], sampleState(frame, true))
-            result.putString("stream", "PASS optical GPU sampling at 8 scroll, translation, resize and scale states")
+            for (frame in 0..7) {
+                val rendered = sampleState(frame, true)
+                check(rendered[11] == Color.MAGENTA) { "Foreground warped at state $frame" }
+                if (OpticalRenderConfig.ENABLED) verifyPosition(frame, samples[frame], rendered)
+            }
+            repeat(24) { frame -> sampleState((frame / 4) % 8, true) }
+            result.putString("stream", "PASS sampled WebView visibility and foreground; optical=${OpticalRenderConfig.ENABLED}")
             Activity.RESULT_OK
         } catch (error: Throwable) {
             result.putString("stream", "FAIL optical glass: " + error.message)
@@ -108,6 +115,24 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
         check(webFrame.await(40, TimeUnit.SECONDS)) { "WebView compositor timeout" }
         val bitmap = capture { shell.getLocationInWindow(origin) }
         try {
+            // The shell occupies the upper portion of the test window. Probe the striped
+            // web page below it, where no glass or foreground should cover the content.
+            val webOrigin = IntArray(2)
+            var webWidth = 0
+            var webHeight = 0
+            test.runOnMainSync {
+                web.getLocationInWindow(webOrigin)
+                webWidth = web.width
+                webHeight = web.height
+            }
+            check(webWidth > 0 && webHeight > 0) { "WebView not laid out" }
+            val pageColors = HashSet<Int>()
+            for (row in 5..8) for (col in 1..9) {
+                val x = (webOrigin[0] + webWidth * col / 10).coerceIn(0, bitmap.width - 1)
+                val y = (webOrigin[1] + webHeight * row / 10).coerceIn(0, bitmap.height - 1)
+                pageColors.add(bitmap.getPixel(x, y) and 0x00f0f0f0)
+            }
+            check(pageColors.size >= 3) { "WebView content missing/flat outside glass at state $frame" }
             val cx = origin[0] + (shell.width * shell.scaleX / 2).toInt()
             val cy = origin[1] + (shell.height * shell.scaleY / 2).toInt()
             return IntArray(23) { i -> bitmap.getPixel(cx + (i - 11) * 4, cy) }

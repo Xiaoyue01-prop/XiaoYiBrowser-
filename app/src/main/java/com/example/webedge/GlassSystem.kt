@@ -482,7 +482,7 @@ object GlassSystem {
 
     /** Real blurred material for compact editable fields. */
     fun createInputBlurView(context: Context, target: BlurTarget, density: Float): BlurView {
-        val view = LiquidGlassBlurView(context, target, density, 12f * density).apply {
+        val view = LiquidGlassBlurView(context, density, 12f * density).apply {
             background = roundedDrawable(12f * density, Color.TRANSPARENT)
             foreground = registerRimSurface(GlassRimDrawable(12f * density, density))
             outlineProvider = ViewOutlineProvider.BACKGROUND
@@ -898,7 +898,7 @@ half4 main(float2 coord) {
     ): BlurView {
         val shape = roundedDrawable(preset.radiusDp * density, Color.TRANSPARENT)
 
-        val backdrop = if (preset.refractsBackdrop) LiquidGlassBlurView(context, target, density, preset.radiusDp * density) else BlurView(context)
+        val backdrop = if (preset.refractsBackdrop) LiquidGlassBlurView(context, density, preset.radiusDp * density) else BlurView(context)
         val view = backdrop.apply {
             background = shape
             if (rim && preset.radiusDp > 0) {
