@@ -43,6 +43,7 @@ class TabManager {
     private val privateTabs = mutableListOf<Tab>()
     private var privateMode = false
     private var listener: (() -> Unit)? = null
+    internal var onManualGroupMove: ((List<Tab>, Long) -> Unit)? = null
     private val groups = mutableListOf(Group(MAIN_GROUP_ID, MAIN_GROUP_NAME))
 
     /** Nhóm đang xem: lưới tab, vuốt giữa các tab, số tab và tab mới đều theo nhóm này (chế độ thường). */
@@ -149,14 +150,12 @@ class TabManager {
 
     fun moveTabsToGroup(ids: Set<Long>, groupId: Long) {
         if (groups.none { it.id == groupId }) return
-        var changed = false
-        normalTabs.forEach {
-            if (it.id in ids && it.groupId != groupId) {
-                it.groupId = groupId
-                changed = true
-            }
+        val moved = normalTabs.filter { it.id in ids && it.groupId != groupId }
+        moved.forEach { it.groupId = groupId }
+        if (moved.isNotEmpty()) {
+            listener?.invoke()
+            if (!privateMode) onManualGroupMove?.invoke(moved, groupId)
         }
-        if (changed) listener?.invoke()
     }
 
     internal data class OrganizerMove(val name: String, val ids: Set<Long>)

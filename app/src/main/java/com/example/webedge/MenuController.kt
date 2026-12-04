@@ -165,6 +165,11 @@ class MenuController(
             toast = host::toast, webView = { host.web }, openInNewTab = host::openInNewTab)
     }
 
+    private val organizerDelegate = lazy(LazyThreadSafetyMode.NONE) {
+        SmartOrganizerController(activity, tabManager, accent, host::toast)
+    }
+    private val organizer by organizerDelegate
+
     private val footballSheet by lazy(LazyThreadSafetyMode.NONE) {
         FootballSheetController(
             activity = activity,
@@ -579,7 +584,11 @@ class MenuController(
         compactFallback = null
     }
 
+    fun resumeOrganizer() { organizer.resume() }
+    fun pauseOrganizer() { if (organizerDelegate.isInitialized()) organizer.pause() }
+
     fun destroy() {
+        if (organizerDelegate.isInitialized()) organizer.destroy()
         dismissTranslationBanner()
         val layer = menuLayer
         val card = menuCard
@@ -1152,7 +1161,7 @@ class MenuController(
             topMargin = dp(2)
             bottomMargin = dp(10)
         })
-        fun entry(title: String, description: String, path: String, action: () -> Unit) {
+        fun entry(title: String, description: String, path: String, status: String? = null, action: () -> Unit) {
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1163,6 +1172,9 @@ class MenuController(
             val labels = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(TextView(activity).apply { text = title; textSize = 16f; stylePrimary(this) })
+                if (status != null) addView(TextView(activity).apply {
+                    text = status; textSize = 12f; styleSecondary(this)
+                })
             }
             row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(ImageView(activity).apply {
@@ -1175,6 +1187,11 @@ class MenuController(
         }
         entry("LiveSense", "Tỷ số bóng đá trực tiếp", Icons.FOOTBALL) { footballSheet.show() }
         entry("LinguaSense", "Dịch văn bản trên thiết bị", Icons.TRANSLATE) { linguaSheet.show() }
+        if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
+            entry("Smart Organizer", "Đề xuất nhóm tab bằng AI", Icons.TABS, organizer.menuStatus()) {
+                organizer.show { tabManager.syncGroupToActive() }
+            }
+        }
         showPanel(panel)
     }
 

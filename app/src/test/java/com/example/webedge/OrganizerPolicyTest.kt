@@ -1,0 +1,50 @@
+package com.example.webedge
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class OrganizerPolicyTest {
+    @Test fun intervalAnchorsToSuccessfulAnalysis() {
+        val start = 1000L
+        val h = OrganizerPolicy.INTERVAL
+        assertFalse(OrganizerPolicy.due(start+h-1, start, 0, 0, true))
+        assertTrue(OrganizerPolicy.due(start+h, start, 0, 0, true))
+        assertFalse(OrganizerPolicy.due(start+h, start, 0, 0, false))
+        assertFalse(OrganizerPolicy.due(start+2*h-1, start, start+h, 0, true))
+        assertTrue(OrganizerPolicy.due(start+2*h, start, start+h, 0, true))
+    }
+    @Test fun retriesAndClockRollback() {
+        val start = 1000L; val due = start + OrganizerPolicy.INTERVAL
+        assertFalse(OrganizerPolicy.due(due+1, start, 0, due, true))
+        assertTrue(OrganizerPolicy.due(due+OrganizerPolicy.RETRY, start, 0, due, true))
+        assertFalse(OrganizerPolicy.due(start-1, start, 0, 0, true))
+    }
+    @Test fun learnsExactAndOnlyGeneralizesConsistentCorrections() {
+        val groups = setOf(1L, 2L, 3L)
+        var rules = OrganizerPolicy.remember(emptyList(), OrganizerPolicy.Rule("host", "a", 2L))
+        assertEquals(2L, OrganizerPolicy.target(rules, "host", "a", groups))
+        assertNull(OrganizerPolicy.target(rules, "host", "b", groups))
+        rules = OrganizerPolicy.remember(rules, OrganizerPolicy.Rule("host", "b", 2L))
+        assertEquals(2L, OrganizerPolicy.target(rules, "host", "c", groups))
+        rules = OrganizerPolicy.remember(rules, OrganizerPolicy.Rule("host", "b", 3L))
+        assertEquals(3L, OrganizerPolicy.target(rules, "host", "b", groups))
+        assertNull(OrganizerPolicy.target(rules, "host", "c", groups))
+        assertNull(OrganizerPolicy.target(rules, "host", "a", setOf(1L, 3L)))
+        assertNull(OrganizerPolicy.target(rules, "other", "d", groups))
+    }
+    @Test fun observesOnlyExplicitManualMoves() {
+        val manager = TabManager(); val a = manager.getActive()!!; val b = manager.addNew()
+        val group = manager.addGroup("Work")!!
+        val events = mutableListOf<Pair<List<Long>, Long>>()
+        manager.onManualGroupMove = { tabs, id -> events.add(tabs.map { it.id } to id) }
+        val undo = manager.applyOrganizer(listOf(TabManager.OrganizerMove("Work", setOf(a.id, b.id))))!!
+        assertTrue(events.isEmpty()); assertTrue(manager.undoOrganizer(undo)); assertTrue(events.isEmpty())
+        manager.moveTabsToGroup(setOf(a.id), group.id)
+        assertEquals(listOf(listOf(a.id) to group.id), events)
+        manager.moveTabsToGroup(setOf(a.id), group.id)
+        assertEquals(1, events.size)
+        manager.switchMode(true)
+        manager.moveTabsToGroup(setOf(b.id), group.id)
+        assertEquals(1, events.size)
+    }
+}

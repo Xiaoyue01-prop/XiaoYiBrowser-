@@ -7,6 +7,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.widget.Switch
+import kotlinx.coroutines.Job
 import android.text.Editable
 import android.text.InputFilter
 import android.text.TextWatcher
@@ -29,7 +33,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Locale
 
-/** V1: explicitly requested grouping, never background scanning or automatic mutation. */
+/** V1.1: opt-in foreground scheduling and local corrections; never automatic group mutation. */
 internal class SmartOrganizerController(
     private val activity: Activity,
     private val tabs: TabManager,
@@ -39,7 +43,8 @@ internal class SmartOrganizerController(
     private data class Item(val id: Long, val fingerprint: String, val title: String, val host: String)
     private data class Suggested(var name: String, val ids: MutableList<Long>, var selected: Boolean = true)
     private data class Preview(val owner: String, val fingerprints: Map<Long, String>, val groups: MutableList<Suggested>,
-                               val excluded: MutableSet<Long> = mutableSetOf())
+                               val excluded: MutableSet<Long> = mutableSetOf(),
+                               val original: Map<Long, String> = groups.flatMap { g -> g.ids.map { it to g.name } }.toMap())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val sheet = BrowserBottomSheet(activity, activity.resources.displayMetrics.density,
         { GlassSystem.isDarkPage() }, GlassSystem.pagePrimaryText(), accent, secureContent = true)
@@ -52,17 +57,54 @@ internal class SmartOrganizerController(
     private var undo: TabManager.OrganizerUndo? = null
     private var undoOwner: String? = null
     private var error: String? = null
+    private var policyLoaded = false
+    private var auto = false
+    private var learning = false
+    private var first = 0L
+    private var success = 0L
+    private var attempt = 0L
+    private var seen = emptySet<String>()
+    private var rules = emptyList<OrganizerPolicy.Rule>()
+    private var undoRules: Pair<List<OrganizerPolicy.Rule>, List<OrganizerPolicy.Rule>>? = null
+    private var analysisJob: Job? = null
+    private var automaticRequest = false
+    private var previewMode = false
+    private var foreground = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!foreground || destroyed) return
+            runCatching { checkAutomatic() }
+            handler.postDelayed(this, 60_000L)
+        }
+    }
     private var observedOwner = AuthManager.account(activity)
     private val stopObserve = AuthManager.observeAccount(activity) {
         val owner = AuthManager.account(activity)
         if (owner == observedOwner) return@observeAccount
         observedOwner = owner
-        if (loaded && pending?.owner != AuthManager.account(activity)) {
+        analysisJob?.cancel()
+        policyLoaded = false; auto = false; learning = false; first = 0L; success = 0L; attempt = 0L
+        seen = emptySet(); rules = emptyList(); undoRules = null
+        runCatching { OrganizerStore.clear(activity, settings = true) }
+        if (pending?.owner != AuthManager.account(activity)) {
             pending = null
             runCatching { OrganizerStore.clear(activity) }
         }
         if (undoOwner != AuthManager.account(activity)) { undo = null; undoOwner = null }
         if (sheet.isShowing) sheet.dismiss(immediate = true)
+        error = null
+    }
+    init {
+        tabs.onManualGroupMove = { moved, group ->
+            if (allowed()) {
+                loadPolicy()
+                if (learning && AuthManager.account(activity) != null) {
+                    moved.mapNotNull { item(it, mainOnly = false) }.forEach { remember(it, group) }
+                    savePolicy()
+                }
+            }
+        }
     }
     private fun dp(n: Int) = (n * activity.resources.displayMetrics.density + .5f).toInt()
     private fun allowed() = !destroyed && !activity.isFinishing && !activity.isDestroyed &&
@@ -75,8 +117,8 @@ internal class SmartOrganizerController(
         .put("group", tab.groupId.toString()).toString())
 
     /** Do not send full URLs, credentials, path/query, private or local pages. Titles are shown for consent. */
-    private fun item(tab: TabManager.Tab): Item? {
-        if (tab.isPrivate || tab.groupId != TabManager.MAIN_GROUP_ID) return null
+    private fun item(tab: TabManager.Tab, mainOnly: Boolean = true): Item? {
+        if (tab.isPrivate || (mainOnly && tab.groupId != TabManager.MAIN_GROUP_ID)) return null
         val uri = runCatching { Uri.parse(tab.webView?.url ?: tab.url) }.getOrNull() ?: return null
         if (uri.scheme !in setOf("https", "http") || uri.userInfo != null || HomePage.isHome(uri.toString())) return null
         val host = uri.host?.lowercase(Locale.ROOT) ?: return null
@@ -100,6 +142,7 @@ internal class SmartOrganizerController(
         .put("groups", JSONArray().apply { p.groups.forEach { g -> put(JSONObject().put("name", g.name)
             .put("selected", g.selected).put("ids", JSONArray(g.ids.map { it.toString() }))) } })
         .put("excluded", JSONArray(p.excluded.map { it.toString() }))
+        .put("original", JSONObject().apply { p.original.forEach { (id, name) -> put(id.toString(), name) } })
     private fun decode(o: JSONObject): Preview? {
         val owner = o.optString("owner")
         if (owner.isBlank() || owner != AuthManager.account(activity)) return null
@@ -111,7 +154,9 @@ internal class SmartOrganizerController(
             Suggested(g.getString("name"), MutableList(ids.length()) { j -> ids.getString(j).toLong() }, g.optBoolean("selected", true))
         } }
         val ex = o.optJSONArray("excluded") ?: JSONArray()
-        return Preview(owner, hashes, groups, MutableList(ex.length()) { ex.getString(it).toLong() }.toMutableSet())
+        val original = o.optJSONObject("original")?.let { m -> m.keys().asSequence().associate { it.toLong() to m.getString(it) } }
+            ?: groups.flatMap { g -> g.ids.map { it to g.name } }.toMap()
+        return Preview(owner, hashes, groups, MutableList(ex.length()) { ex.getString(it).toLong() }.toMutableSet(), original)
     }
     private fun load() {
         if (loaded) return
@@ -124,15 +169,97 @@ internal class SmartOrganizerController(
         if (p == null) OrganizerStore.clear(activity) else OrganizerStore.write(activity, encode(p))
         true
     } catch (_: Exception) { toast("Không lưu được đề xuất trên thiết bị"); false }
-    fun menuLabel(): String { if (!tabs.isPrivateMode) load(); return when { busy -> "AI đang sắp xếp…"; pending != null -> "Xem đề xuất AI"; else -> "Sắp xếp thông minh" } }
+    private fun loadPolicy() {
+        if (policyLoaded) return
+        val owner = AuthManager.account(activity) ?: return
+        policyLoaded = true
+        try {
+            val o = OrganizerStore.read(activity, settings = true)
+            if (o.optString("owner") == owner) {
+                auto = o.optBoolean("auto"); learning = o.optBoolean("learning")
+                first = o.optLong("first"); success = o.optLong("success"); attempt = o.optLong("attempt")
+                val ss = o.optJSONArray("seen") ?: JSONArray()
+                seen = (0 until ss.length()).map { ss.getString(it) }.toSet()
+                val rr = o.optJSONArray("rules") ?: JSONArray()
+                rules = (0 until rr.length()).map { i -> rr.getJSONObject(i).let {
+                    OrganizerPolicy.Rule(it.getString("host"), it.getString("page"), it.getLong("group"))
+                } }.takeLast(256)
+            }
+            if (first <= 0L) { first = System.currentTimeMillis(); savePolicy() }
+        } catch (_: Exception) {
+            auto = false; learning = false; rules = emptyList(); seen = emptySet()
+            first = System.currentTimeMillis(); success = 0L; attempt = 0L
+            error = "Không đọc được cài đặt Organizer. Hãy bật lại nếu muốn sử dụng."
+        }
+    }
+    private fun savePolicy(): Boolean {
+        val owner = AuthManager.account(activity) ?: return false
+        return try {
+            OrganizerStore.write(activity, JSONObject().put("owner", owner).put("auto", auto).put("learning", learning)
+                .put("first", first).put("success", success).put("attempt", attempt).put("seen", JSONArray(seen.toList()))
+                .put("rules", JSONArray().apply { rules.forEach { put(JSONObject().put("host", it.host).put("page", it.page).put("group", it.group)) } }), settings = true)
+            true
+        } catch (_: Exception) { auto = false; learning = false; rules = emptyList(); toast("Không lưu được cài đặt Organizer"); false }
+    }
+    private fun pageKey(i: Item) = digest(i.host + "\n" + i.title.lowercase(Locale.ROOT))
+    private fun remember(i: Item, target: Long) {
+        rules = OrganizerPolicy.remember(rules, OrganizerPolicy.Rule(digest(i.host), pageKey(i), target))
+    }
+    private fun personalized(p: Preview, items: List<Item>): Preview {
+        if (!learning || rules.isEmpty()) return p
+        val groups = tabs.getGroups().associateBy { it.id }
+        val local = items.mapNotNull { i -> OrganizerPolicy.target(rules, digest(i.host), pageKey(i), groups.keys)?.let { i to it } }.toMap()
+        if (local.isEmpty()) return p
+        val corrected = local.keys.map { it.id }.toSet()
+        val suggestions = p.groups.map { Suggested(it.name, it.ids.filterNot(corrected::contains).toMutableList()) }.filter { it.ids.isNotEmpty() }.toMutableList()
+        local.forEach { (i, id) ->
+            if (id == TabManager.MAIN_GROUP_ID) return@forEach
+            val name = groups[id]?.name ?: return@forEach
+            val target = suggestions.firstOrNull { it.name.equals(name, true) } ?: Suggested(name, mutableListOf()).also { suggestions.add(it) }
+            target.ids.add(i.id)
+        }
+        val ids = suggestions.flatMap { it.ids }.toSet()
+        return Preview(p.owner, items.filter { it.id in ids }.associate { it.id to it.fingerprint }, suggestions)
+    }
+    fun resume() {
+        if (destroyed || foreground) return
+        foreground = true
+        handler.postDelayed(tick, 1_500L)
+    }
+    fun pause() { foreground = false; handler.removeCallbacks(tick) }
+    private fun checkAutomatic() {
+        if (!foreground || !allowed() || busy || sheet.isShowing) return
+        val owner = AuthManager.account(activity) ?: return
+        loadPolicy(); load()
+        if (!auto || pending != null) return
+        val items = tabs.getAll().mapNotNull { item(it) }
+        if (items.size !in 2..100) return
+        val now = System.currentTimeMillis()
+        val changed = items.any { "${it.id}:${it.fingerprint}" !in seen }
+        if (!OrganizerPolicy.due(now, first, success, attempt, changed)) return
+        attempt = now
+        if (savePolicy()) analyze(items, payload(items), owner, automatic = true)
+    }
+    fun menuStatus(): String? {
+        if (!allowed()) return null
+        load()
+        return when {
+            busy -> "Đang phân tích…"
+            pending != null -> "Có đề xuất AI"
+            else -> null
+        }
+    }
     fun hasUndo(): Boolean = undo != null && undoOwner == AuthManager.account(activity) && !tabs.isPrivateMode
     fun undoLast(onChanged: () -> Unit) {
         if (!allowed() || !hasUndo()) return
         val u = undo ?: return
-        if (tabs.undoOrganizer(u)) { undo = null; undoOwner = null; onChanged(); toast("Đã hoàn tác sắp xếp") }
-        else { undo = null; undoOwner = null; toast("Các nhóm đã thay đổi; không thể hoàn tác an toàn") }
+        if (tabs.undoOrganizer(u)) {
+            undoRules?.let { (before, after) -> if (learning && rules == after) { rules = before; savePolicy() } }
+            undoRules = null; undo = null; undoOwner = null; onChanged(); toast("Đã hoàn tác sắp xếp")
+        }
+        else { undoRules = null; undo = null; undoOwner = null; toast("Các nhóm đã thay đổi; không thể hoàn tác an toàn") }
     }
-    fun destroy() { destroyed = true; sheet.dismiss(immediate = true); stopObserve(); scope.cancel(); redraw = null; changed = null }
+    fun destroy() { destroyed = true; pause(); tabs.onManualGroupMove = null; sheet.dismiss(immediate = true); stopObserve(); scope.cancel(); redraw = null; changed = null }
 
     private fun parse(result: JSONObject, items: List<Item>, owner: String): Preview {
         val groups = result.getJSONArray("groups")
@@ -147,32 +274,37 @@ internal class SmartOrganizerController(
         }
         return Preview(owner, items.filterIndexed { i, _ -> i in used }.associate { it.id to it.fingerprint }, parsed)
     }
-    private fun analyze(items: List<Item>, payload: JSONObject, owner: String) {
+    private fun analyze(items: List<Item>, payload: JSONObject, owner: String, automatic: Boolean = false) {
         if (!allowed() || busy || AuthManager.account(activity) != owner) return
-        busy = true; error = null; redraw?.invoke()
-        scope.launch {
+        busy = true; automaticRequest = automatic; error = null; redraw?.invoke()
+        analysisJob = scope.launch {
             try {
-                val result = AuthManager.request(activity, owner, "/v1/organizer/analyze", payload)
-                if (destroyed || AuthManager.account(activity) != owner) return@launch
-                val p = parse(result, items, owner)
+                val result = AuthManager.request(activity, owner, "/v1/organizer/analyze", payload, interactive = !automatic)
+                if (destroyed || AuthManager.account(activity) != owner || (automatic && !auto)) return@launch
+                val p = personalized(parse(result, items, owner), items)
                 pending = p.takeIf { it.groups.isNotEmpty() }; save()
+                success = System.currentTimeMillis(); attempt = success
+                seen = items.map { "${it.id}:${it.fingerprint}" }.toSet(); savePolicy()
+                if (!automatic && pending != null && foreground && allowed() && sheet.isShowing) previewMode = true
                 if (pending == null) error = "Chưa tìm thấy nhóm phù hợp. Không có tab nào bị thay đổi."
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 error = if ((e as? SummitCloud.Failure)?.code == "not_found") "Worker chưa hỗ trợ Smart Organizer. Cần cập nhật Worker." else SummitCloud.message(e)
-            } finally { busy = false; if (allowed() && sheet.isShowing) redraw?.invoke() }
+            } finally { busy = false; automaticRequest = false; if (allowed() && sheet.isShowing) redraw?.invoke() }
         }
     }
+    private fun payload(items: List<Item>): JSONObject = JSONObject().put("tabs", JSONArray().apply { items.forEachIndexed { i, it ->
+        put(JSONObject().put("id", i).put("title", it.title).put("host", it.host))
+    } })
     private fun requestConsent() {
         if (!allowed() || busy) return
         val owner = AuthManager.account(activity) ?: return toast("Đăng nhập Google trong Menu Summit trước")
-        val items = tabs.getAll().mapNotNull(::item)
+        val items = tabs.getAll().mapNotNull { item(it) }
         if (items.size < 2) return toast("Cần ít nhất 2 tab web phù hợp trong nhóm Chính")
         if (items.size > 100) return toast("Một lần phân tích hỗ trợ tối đa 100 tab; hãy sắp xếp bớt tab trước")
-        val payload = JSONObject().put("tabs", JSONArray().apply { items.forEachIndexed { i, it ->
-            put(JSONObject().put("id", i).put("title", it.title).put("host", it.host))
-        } })
-        sheet.styledDialog("Phân tích bằng AI", "Gửi tiêu đề đã lọc và tên miền của ${items.size} tab đến Cloudflare AI. Tiêu đề có thể vẫn chứa thông tin cá nhân. Kiểm tra dữ liệu trước khi cho phép. Không gửi URL đầy đủ, cookie hay tab riêng tư.",
+        val payload = payload(items)
+        val replaceNotice = if (pending != null) " Đề xuất cũ sẽ được thay thế nếu phân tích thành công." else ""
+        sheet.styledDialog("Phân tích bằng AI", "Gửi tiêu đề đã lọc và tên miền của ${items.size} tab đến Cloudflare AI. Tiêu đề có thể vẫn chứa thông tin cá nhân. Kiểm tra dữ liệu trước khi cho phép. Không gửi URL đầy đủ, cookie hay tab riêng tư.$replaceNotice",
             "Cho phép", detail = payload.toString(2), secure = true) {
             if (!allowed() || !sheet.isShowing || AuthManager.account(activity) != owner) return@styledDialog
             val current = tabs.getAll().filterNot { it.isPrivate }.associateBy { it.id }
@@ -188,19 +320,27 @@ internal class SmartOrganizerController(
         }.filter { it.ids.isNotEmpty() }
         if (plan.isEmpty()) return toast("Chọn ít nhất một tab để sắp xếp")
         if (plan.flatMap { it.ids }.any { id -> current[id]?.let(::fingerprint) != p.fingerprints[id] }) return toast("Các tab đã thay đổi. Hãy phân tích lại")
+        val corrections = if (learning) plan.flatMap { move -> move.ids.mapNotNull { id ->
+            if (p.original[id]?.equals(move.name, true) != false) null else current[id]?.let { item(it) }
+        } } else emptyList()
         val u = tabs.applyOrganizer(plan) ?: return toast("Tên nhóm trống, trùng hoặc tab đã thay đổi")
-        undo = u; undoOwner = p.owner; pending = null; save(); changed?.invoke()
+        val before = rules
+        corrections.forEach { i -> u.moved[i.id]?.let { remember(i, it) } }
+        undoRules = if (corrections.isNotEmpty() && savePolicy()) before to rules else null
+        undo = u; undoOwner = p.owner; pending = null; previewMode = false; save(); changed?.invoke()
         toast("Đã sắp xếp ${u.moved.size} tab · Có thể hoàn tác")
         redraw?.invoke()
     }
 
     fun show(onChanged: () -> Unit) {
         if (!allowed()) return
-        load(); changed = onChanged
+        load(); loadPolicy(); previewMode = false; changed = onChanged
         val page = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; isFocusableInTouchMode = true }
         val scroll = ScrollView(activity).apply { isFillViewport = false; isVerticalScrollBarEnabled = false }
         val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(24)) }
         scroll.addView(body); page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val footer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), dp(14)) }
+        page.addView(footer, LinearLayout.LayoutParams(-1, -2))
         fun text(s: String, size: Float = 15f, secondary: Boolean = false) = TextView(activity).apply {
             text = s; textSize = size; setTextColor(if (secondary) GlassSystem.pageSecondaryText() else GlassSystem.pagePrimaryText())
             setPadding(dp(4), dp(6), dp(4), dp(6))
@@ -214,7 +354,7 @@ internal class SmartOrganizerController(
         }
         fun render() {
             if (!allowed()) return
-            body.removeAllViews()
+            body.removeAllViews(); footer.removeAllViews()
             val icon = ImageView(activity).apply {
                 setImageResource(if (busy) R.drawable.ic_visual_sense_nebula_active else R.drawable.ic_visual_sense_nebula_idle)
                 imageTintList = ColorStateList.valueOf(if (GlassSystem.isDarkPage()) Color.rgb(190,166,250) else Color.rgb(130,96,197))
@@ -225,11 +365,39 @@ internal class SmartOrganizerController(
             }
             body.addView(icon, LinearLayout.LayoutParams(dp(70), dp(70)).apply { gravity = Gravity.CENTER_HORIZONTAL })
             val p = pending
-            if (busy) { body.addView(text("Nebula đang phân tích…", 18f).apply { gravity = Gravity.CENTER }); body.addView(text("Bạn có thể đóng cửa sổ. Kết quả sẽ được lưu nếu ứng dụng còn chạy.", secondary = true)); return }
-            if (p == null) {
-                body.addView(text(error ?: "Tìm những tab cùng chủ đề trong nhóm Chính và đề xuất cách sắp xếp.", secondary = true))
-                action(body, "Phân tích bằng AI", true) { requestConsent() }
-                if (hasUndo()) action(body, "Hoàn tác lần sắp xếp trước") { undoLast(onChanged); render() }
+            if (!previewMode || p == null) {
+                previewMode = false
+                fun toggle(label: String, checked: Boolean, set: (Boolean) -> Unit) {
+                    body.addView(Switch(activity).apply {
+                        text = label; textSize = 16f; setTextColor(GlassSystem.pagePrimaryText())
+                        isChecked = checked; minHeight = dp(58); setPadding(dp(10), dp(6), dp(10), dp(6))
+                        thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, GlassSystem.pageSecondaryText()))
+                        setOnCheckedChangeListener { _, value -> set(value) }
+                    }, LinearLayout.LayoutParams(-1, -2))
+                }
+                toggle("Tự động phân loại", auto) { value ->
+                    if (value) {
+                        val consentOwner = AuthManager.account(activity)
+                        if (consentOwner == null) { toast("Đăng nhập Google trước"); redraw?.invoke() }
+                        else {
+                            redraw?.invoke()
+                            sheet.styledDialog("Tự động phân loại", "Sau mỗi 8 giờ, khi Summit đang mở và có tab mới hoặc nội dung thay đổi, cho phép gửi tiêu đề đã lọc và tên miền tab thường đến Cloudflare AI mà không hỏi lại. Tiêu đề vẫn có thể chứa thông tin cá nhân. Chỉ tạo đề xuất, không tự di chuyển tab.", "Bật", secure = true) {
+                                if (allowed() && sheet.isShowing && AuthManager.account(activity) == consentOwner) { auto = true; savePolicy(); redraw?.invoke() }
+                            }
+                        }
+                    } else { auto = false; if (automaticRequest) analysisJob?.cancel(); savePolicy(); redraw?.invoke() }
+                }
+                toggle("Thông minh hơn sau mỗi lần sửa", learning) { value ->
+                    if (AuthManager.account(activity) == null) { toast("Đăng nhập Google trước"); redraw?.invoke() }
+                    else { learning = value; if (!value) { rules = emptyList(); undoRules = null }; savePolicy(); redraw?.invoke() }
+                }
+                if (busy) body.addView(text("Nebula đang phân tích…", secondary = true))
+                else if (p != null) action(body, "Xem đề xuất · ${p.groups.size} nhóm") { previewMode = true; render() }
+                else if (hasUndo()) action(body, "Hoàn tác lần sắp xếp trước") { undoLast(onChanged); render() }
+                error?.let { body.addView(text(it, secondary = true)) }
+                action(footer, "Phân loại ngay", true) {
+                    if (!busy) requestConsent()
+                }
                 return
             }
             body.addView(text("${p.groups.size} nhóm đề xuất · ${p.fingerprints.size} tab", 18f).apply { typeface = Typeface.DEFAULT_BOLD })
@@ -296,15 +464,17 @@ internal class SmartOrganizerController(
                 card.addView(members); body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             }
             body.addView(count); updateCount()
-            action(body, "Áp dụng sắp xếp", true) { apply(p) }
+            action(footer, "Áp dụng sắp xếp", true) { apply(p) }
             action(body, "Để sau") { save(); sheet.dismiss() }
+            action(body, "Cài đặt Organizer") { save(); previewMode = false; render() }
             action(body, "Bỏ đề xuất / phân tích lại") {
-                sheet.confirm("Bỏ đề xuất?", "Các tab hiện tại không bị thay đổi.", "Bỏ đề xuất") { pending = null; save(); error = null; render() }
+                sheet.confirm("Bỏ đề xuất?", "Các tab hiện tại không bị thay đổi.", "Bỏ đề xuất") { pending = null; previewMode = false; save(); error = null; render() }
             }
         }
         redraw = { render() }
         render()
         page.requestFocus()
-        sheet.show("Sắp xếp thông minh", page, onDismiss = { if (pending != null) save(); redraw = null; changed = null })
+        sheet.show("Smart Organizer", page, onDismiss = { if (pending != null) save(); redraw = null; changed = null; previewMode = false },
+            onCloseRequest = { if (previewMode) { save(); previewMode = false; render(); true } else false })
     }
 }

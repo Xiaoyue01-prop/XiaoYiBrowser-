@@ -127,14 +127,14 @@ internal object AuthManager {
     }
 
     // Return only to the initiating account. Never renew on an ambiguous service/network failure.
-    suspend fun request(activity: Activity, expected: String?, path: String, body: JSONObject? = null): JSONObject {
+    suspend fun request(activity: Activity, expected: String?, path: String, body: JSONObject? = null, interactive: Boolean = true): JSONObject {
         require(!path.startsWith("/v1/auth/"))
-        val access = access(activity, expected)
+        val access = access(activity, expected, interactive = interactive)
         checkAccount(activity, expected)
         val result = try { SummitCloud.request(path, access, body) }
         catch (e: SummitCloud.Failure) {
             if (e.code !in setOf("session_expired", "session_ended", "unauthorized")) throw e
-            val renewed = access(activity, expected, rejected = access)
+            val renewed = access(activity, expected, rejected = access, interactive = interactive)
             checkAccount(activity, expected)
             SummitCloud.request(path, renewed, body)
         }

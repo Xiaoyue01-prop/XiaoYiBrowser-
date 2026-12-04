@@ -15,7 +15,8 @@ import org.json.JSONObject
 /** Encrypted local organizer preview, never synced. Access only from main thread. */
 internal object OrganizerStore {
     private const val ALIAS = "summit.organizer.v1"
-    private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "summit_organizer_v1.enc"))
+    private fun file(context: Context, settings: Boolean) = AtomicFile(File(context.noBackupFilesDir, if (settings) "summit_organizer_policy.enc" else "summit_organizer_v1.enc"))
+    private fun aad(settings: Boolean) = (ALIAS + if (settings) ".policy" else "").toByteArray(Charsets.UTF_8)
     private fun key(create: Boolean): SecretKey? {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
@@ -27,30 +28,30 @@ internal object OrganizerStore {
             generateKey()
         }
     }
-    fun clear(context: Context) { file(context).delete() }
+    fun clear(context: Context, settings: Boolean = false) { file(context, settings).delete() }
 
-    fun read(context: Context): JSONObject {
+    fun read(context: Context, settings: Boolean = false): JSONObject {
         try {
-            val file = file(context)
+            val file = file(context, settings)
             val bytes = try { file.readFully() } catch (e: java.io.FileNotFoundException) {
                 if (file.baseFile.exists()) throw e
                 return JSONObject()
             }
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, checkNotNull(key(false)), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-            cipher.updateAAD(ALIAS.toByteArray(Charsets.UTF_8))
+            cipher.updateAAD(aad(settings))
             return JSONObject(String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8))
         } catch (_: Exception) { throw SummitCloud.Failure("session_storage_failed") }
     }
 
-    fun write(context: Context, state: JSONObject) {
+    fun write(context: Context, state: JSONObject, settings: Boolean = false) {
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, checkNotNull(key(true)))
-            cipher.updateAAD(ALIAS.toByteArray(Charsets.UTF_8))
+            cipher.updateAAD(aad(settings))
             check(cipher.iv.size == 12)
             val bytes = cipher.iv + cipher.doFinal(state.toString().toByteArray(Charsets.UTF_8))
-            val file = file(context)
+            val file = file(context, settings)
             val stream = file.startWrite()
             try {
                 stream.write(bytes)

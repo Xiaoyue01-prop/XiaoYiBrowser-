@@ -725,6 +725,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onResume() {
         super.onResume()
+        if (::menu.isInitialized) menu.resumeOrganizer()
         try { NotifyBackground.schedule(this) }
         catch (e: Exception) { android.util.Log.e("SummitNotifyBackground", "resume scheduling failed", e) }
         catch (e: LinkageError) { android.util.Log.e("SummitNotifyBackground", "resume scheduling failed", e) }
@@ -1808,6 +1809,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onBrowserUnlocked() {
+        if (::menu.isInitialized) root.post {
+            if (::menu.isInitialized && !isLockUiActive() && !isDestroyed &&
+                lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) menu.resumeOrganizer()
+        }
         setLockedAutoplayGuard(false)
         if (::firstRunPermissions.isInitialized) root.post {
             if (!isLockUiActive() && !isFinishing && !isDestroyed) firstRunPermissions.requestIfFirstRun()
@@ -2084,6 +2089,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onPause() {
+        if (::menu.isInitialized) menu.pauseOrganizer()
         screenTranslate?.stop()
         pageTranslate?.stop()
         if (::menu.isInitialized) menu.dismissTranslationBanner()
