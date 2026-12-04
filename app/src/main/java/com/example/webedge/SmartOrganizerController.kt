@@ -280,12 +280,20 @@ internal class SmartOrganizerController(
         busy = true; automaticRequest = automatic; error = null; redraw?.invoke()
         analysisJob = scope.launch {
             try {
-                val result = AuthManager.request(activity, owner, "/v1/organizer/analyze", payload, interactive = !automatic)
+                var invalidAi = false
+                val ai = try {
+                    val result = AuthManager.request(activity, owner, "/v1/organizer/analyze", payload, interactive = !automatic)
+                    try { parse(result, items, owner) }
+                    catch (_: IllegalArgumentException) { invalidAi = true; null }
+                    catch (_: org.json.JSONException) { invalidAi = true; null }
+                } catch (e: SummitCloud.Failure) {
+                    if (e.code != "organizer_invalid_result") throw e
+                    invalidAi = true; null
+                }
                 if (destroyed || AuthManager.account(activity) != owner || (automatic && !auto)) return@launch
-                val ai = parse(result, items, owner)
-                // Only after a successful empty AI response: propose conservative local topic and exact-host groups.
-                // Never mask authentication, transport or malformed-response errors.
-                val base = if (ai.groups.isEmpty()) {
+                // A malformed AI proposal is never applied; independently generate a local preview.
+                // Authentication, transport and other server errors are still reported normally.
+                val base = if (ai == null || ai.groups.isEmpty()) {
                     val groups = OrganizerPolicy.topicGroups(items.map { OrganizerPolicy.TopicTab(it.id, it.host, it.title) }).map { (name, ids) ->
                         Suggested(name, ids.toMutableList())
                     }.toMutableList()
@@ -293,9 +301,16 @@ internal class SmartOrganizerController(
                     Preview(owner, items.filter { it.id in ids }.associate { it.id to it.fingerprint }, groups, localFallback = groups.isNotEmpty())
                 } else ai
                 val p = personalized(base, items)
+                if (invalidAi && p.groups.isEmpty()) {
+                    error = "AI trả kết quả không hợp lệ và chưa có nhóm cục bộ phù hợp · ${items.size} tab. Không có tab nào bị thay đổi."
+                    if (!automatic && foreground) toast(error.orEmpty())
+                    return@launch
+                }
                 pending = p.takeIf { it.groups.isNotEmpty() }; save()
-                success = System.currentTimeMillis(); attempt = success
-                seen = items.map { "${it.id}:${it.fingerprint}" }.toSet(); savePolicy()
+                if (!invalidAi || pending != null) {
+                    success = System.currentTimeMillis(); attempt = success
+                    seen = items.map { "${it.id}:${it.fingerprint}" }.toSet(); savePolicy()
+                }
                 if (!automatic && pending != null && foreground && allowed() && sheet.isShowing) previewMode = true
                 if (pending == null) error = "AI đã nhận ${items.size} tab hợp lệ nhưng chưa tìm thấy nhóm phù hợp. Không có tab nào bị thay đổi."
             } catch (e: CancellationException) { throw e }
@@ -430,7 +445,7 @@ internal class SmartOrganizerController(
                 return
             }
             body.addView(text("${p.groups.size} nhóm đề xuất · ${p.fingerprints.size} tab", 18f).apply { typeface = Typeface.DEFAULT_BOLD })
-            if (p.localFallback) body.addView(text("AI chưa tìm thấy nhóm. Đây là đề xuất cục bộ theo chủ đề và tên miền.", secondary = true))
+            if (p.localFallback) body.addView(text("AI chưa cung cấp đề xuất dùng được. Đây là đề xuất cục bộ theo chủ đề và tên miền.", secondary = true))
             body.addView(text("Chưa thay đổi nhóm nào. Chọn các tab, sửa tên hoặc chạm tab để chuyển sang nhóm đề xuất khác. Tên trùng nhóm hiện có sẽ đưa tab vào nhóm đó.", secondary = true))
             val current = tabs.getAll().filterNot { it.isPrivate }.associateBy { it.id }
             val count = text("", secondary = true).apply { gravity = Gravity.CENTER }
