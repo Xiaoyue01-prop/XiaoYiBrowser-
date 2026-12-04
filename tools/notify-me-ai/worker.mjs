@@ -315,6 +315,7 @@ async function syncRelease(env, accountId, payload) {
    .bind(accountId, payload.id).first();
  if (!watch) fail(404, 'watch_not_found');
  const url = allowedURL(payload.url, env, watch.url);
+ if (new URL(url).origin !== new URL(watch.url).origin) fail(400, 'url_not_allowed');
  const found = latest([{label:payload.label, url}], watch.kind, watch.url, env);
  if (!found) fail(422, 'no_numbered_release');
  const now = Date.now();
@@ -358,7 +359,7 @@ export async function organize(env, b) {
 }
 async function handler(req,env){
  const path=new URL(req.url).pathname,method=req.method;
- if(path==='/'&&method==='GET')return json({service:'summit-notify',version:'0.4.2-organizer-open'});
+ if(path==='/'&&method==='GET')return json({service:'summit-notify',version:'0.4.3-organizer-open'});
  if (method === 'POST' && path.startsWith('/v1/auth/')) {
   configured(env);
   if (typeof env.AUTH_LIMIT?.limit !== 'function') fail(503,'auth_limit_config');

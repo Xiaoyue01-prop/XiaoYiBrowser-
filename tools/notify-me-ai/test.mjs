@@ -50,4 +50,19 @@ await test('open mode rejects unsafe URLs and all-invalid groups before AI or fe
  assert.equal((await req('/v1/analyze','POST',{...payload,url:'https://newsite.org/book2',groups:[{selector:'.chapters a',links:[{label:'Chương 7',url:'https://other.org/c7'}]}]})).status,400);
  assert.deepEqual([calls,fetchCount],start);
 });
-console.log('20 test groups passed (SQLite + mock AI/HTML, not live Cloudflare).');
+await test('sync-release rejects cross-origin URL with 400; valid local sync still works',async()=>{
+ const w=(await (await req('/v1/watches')).json()).watches.find(x=>x.url==='https://newsite.org/book');
+ assert.ok(w);const start=[calls,fetchCount];
+ const before=await (await req('/v1/events')).json();
+ for(const url of ['https://other.org/c129','https://sub.newsite.org/c129','https://newsite.org:444/c129','https://newsite.org/c129?token=x']){
+  const r=await req('/v1/sync-release','POST',{id:w.id,label:'Chương 129',url});
+  assert.equal(r.status,400,url);assert.equal((await r.json()).error,'url_not_allowed');
+ }
+ assert.deepEqual(await (await req('/v1/events')).json(),before);
+ assert.equal((await req('/v1/sync-release','POST',{id:w.id,label:'Tập 129',url:'/c129'})).status,422);
+ assert.equal((await req('/v1/sync-release','POST',{id:w.id,label:'Chương 129',url:'/c129'},tokenB)).status,404);
+ const r=await req('/v1/sync-release','POST',{id:w.id,label:'Chương 129',url:'/c129'});assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true});
+ assert.equal((await (await req('/v1/watches')).json()).watches.find(x=>x.id===w.id).latest,129);
+ assert.deepEqual([calls,fetchCount],start);
+});
+console.log('21 test groups passed (SQLite + mock AI/HTML, not live Cloudflare).');
