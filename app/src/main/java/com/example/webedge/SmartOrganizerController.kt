@@ -9,7 +9,6 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.widget.Switch
 import kotlinx.coroutines.Job
 import android.text.Editable
 import android.text.InputFilter
@@ -44,7 +43,8 @@ internal class SmartOrganizerController(
     private data class Suggested(var name: String, val ids: MutableList<Long>, var selected: Boolean = true)
     private data class Preview(val owner: String, val fingerprints: Map<Long, String>, val groups: MutableList<Suggested>,
                                val excluded: MutableSet<Long> = mutableSetOf(),
-                               val original: Map<Long, String> = groups.flatMap { g -> g.ids.map { it to g.name } }.toMap())
+                               val original: Map<Long, String> = groups.flatMap { g -> g.ids.map { it to g.name } }.toMap(),
+                               val localFallback: Boolean = false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val sheet = BrowserBottomSheet(activity, activity.resources.displayMetrics.density,
         { GlassSystem.isDarkPage() }, GlassSystem.pagePrimaryText(), accent, secureContent = true)
@@ -126,8 +126,8 @@ internal class SmartOrganizerController(
             host.substringAfterLast('.') in setOf("local", "internal", "localhost", "lan", "test", "invalid", "onion")) return null
         val sensitive = Regex("(?i)(?:^|[./_-])(login|signin|sign-in|account|accounts|auth|oauth|password|checkout|payment|banking|webmail|mail|inbox|health|medical|private|admin)(?:$|[./_-])")
         if (sensitive.containsMatchIn(host) || sensitive.containsMatchIn(uri.path.orEmpty())) return null
-        val raw = tab.webView?.title ?: tab.title
-        if (raw.isBlank() || raw == (tab.webView?.url ?: tab.url)) return null
+        val url = tab.webView?.url ?: tab.url
+        val raw = listOfNotNull(tab.webView?.title, tab.title).firstOrNull { it.isNotBlank() && it != url && it != "Tab mới" } ?: host
         val title = raw.replace(Regex("https?://\\S+", RegexOption.IGNORE_CASE), "[liên kết]")
             .replace(Regex("[\\w.+-]+@[\\w.-]+\\.[A-Za-z]{2,}"), "[email]")
             .replace(Regex("(?:\\d[ .()-]?){7,}"), "[số]")
@@ -142,6 +142,7 @@ internal class SmartOrganizerController(
         .put("groups", JSONArray().apply { p.groups.forEach { g -> put(JSONObject().put("name", g.name)
             .put("selected", g.selected).put("ids", JSONArray(g.ids.map { it.toString() }))) } })
         .put("excluded", JSONArray(p.excluded.map { it.toString() }))
+        .put("localFallback", p.localFallback)
         .put("original", JSONObject().apply { p.original.forEach { (id, name) -> put(id.toString(), name) } })
     private fun decode(o: JSONObject): Preview? {
         val owner = o.optString("owner")
@@ -156,7 +157,7 @@ internal class SmartOrganizerController(
         val ex = o.optJSONArray("excluded") ?: JSONArray()
         val original = o.optJSONObject("original")?.let { m -> m.keys().asSequence().associate { it.toLong() to m.getString(it) } }
             ?: groups.flatMap { g -> g.ids.map { it to g.name } }.toMap()
-        return Preview(owner, hashes, groups, MutableList(ex.length()) { ex.getString(it).toLong() }.toMutableSet(), original)
+        return Preview(owner, hashes, groups, MutableList(ex.length()) { ex.getString(it).toLong() }.toMutableSet(), original, o.optBoolean("localFallback"))
     }
     private fun load() {
         if (loaded) return
@@ -219,7 +220,7 @@ internal class SmartOrganizerController(
             target.ids.add(i.id)
         }
         val ids = suggestions.flatMap { it.ids }.toSet()
-        return Preview(p.owner, items.filter { it.id in ids }.associate { it.id to it.fingerprint }, suggestions)
+        return Preview(p.owner, items.filter { it.id in ids }.associate { it.id to it.fingerprint }, suggestions, localFallback = p.localFallback)
     }
     fun resume() {
         if (destroyed || foreground) return
@@ -281,15 +282,33 @@ internal class SmartOrganizerController(
             try {
                 val result = AuthManager.request(activity, owner, "/v1/organizer/analyze", payload, interactive = !automatic)
                 if (destroyed || AuthManager.account(activity) != owner || (automatic && !auto)) return@launch
-                val p = personalized(parse(result, items, owner), items)
+                val ai = parse(result, items, owner)
+                // Only after a successful empty AI response: propose conservative exact-host groups.
+                // Never mask authentication, transport or malformed-response errors.
+                val base = if (ai.groups.isEmpty()) {
+                    val groups = OrganizerPolicy.sameHostGroups(items.map { it.id to it.host }).map { (name, ids) ->
+                        Suggested(name, ids.toMutableList())
+                    }.toMutableList()
+                    val ids = groups.flatMap { it.ids }.toSet()
+                    Preview(owner, items.filter { it.id in ids }.associate { it.id to it.fingerprint }, groups, localFallback = groups.isNotEmpty())
+                } else ai
+                val p = personalized(base, items)
                 pending = p.takeIf { it.groups.isNotEmpty() }; save()
                 success = System.currentTimeMillis(); attempt = success
                 seen = items.map { "${it.id}:${it.fingerprint}" }.toSet(); savePolicy()
                 if (!automatic && pending != null && foreground && allowed() && sheet.isShowing) previewMode = true
-                if (pending == null) error = "Chưa tìm thấy nhóm phù hợp. Không có tab nào bị thay đổi."
+                if (pending == null) error = "AI đã nhận ${items.size} tab hợp lệ nhưng chưa tìm thấy nhóm phù hợp. Không có tab nào bị thay đổi."
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                error = if ((e as? SummitCloud.Failure)?.code == "not_found") "Worker chưa hỗ trợ Smart Organizer. Cần cập nhật Worker." else SummitCloud.message(e)
+                val code = (e as? SummitCloud.Failure)?.code
+                error = when (code) {
+                    "not_found", "http_404" -> "Worker chưa hỗ trợ Smart Organizer. Cần cập nhật Worker (404)."
+                    "ai_unavailable" -> "Cloudflare AI chưa trả được kết quả (ai_unavailable)."
+                    "organizer_invalid_result" -> "AI trả kết quả không hợp lệ (organizer_invalid_result). Hãy thử lại."
+                    "organizer_invalid_input" -> "Worker từ chối dữ liệu tab (organizer_invalid_input)."
+                    else -> if (e is IllegalArgumentException || e is org.json.JSONException) "Kết quả phân loại không đúng định dạng." else SummitCloud.message(e)
+                } + " · ${items.size} tab đủ điều kiện"
+                if (!automatic && foreground) toast(error.orEmpty())
             } finally { busy = false; automaticRequest = false; if (allowed() && sheet.isShowing) redraw?.invoke() }
         }
     }
@@ -300,7 +319,11 @@ internal class SmartOrganizerController(
         if (!allowed() || busy) return
         val owner = AuthManager.account(activity) ?: return toast("Đăng nhập Google trong Menu Summit trước")
         val items = tabs.getAll().mapNotNull { item(it) }
-        if (items.size < 2) return toast("Cần ít nhất 2 tab web phù hợp trong nhóm Chính")
+        if (items.size < 2) {
+            val total = tabs.getAll().count { !it.isPrivate && it.groupId == TabManager.MAIN_GROUP_ID }
+            error = "Chỉ có ${items.size}/$total tab trong nhóm Chính đủ điều kiện. Cần ít nhất 2 tab web công khai."
+            toast(error.orEmpty()); redraw?.invoke(); return
+        }
         if (items.size > 100) return toast("Một lần phân tích hỗ trợ tối đa 100 tab; hãy sắp xếp bớt tab trước")
         val payload = payload(items)
         val replaceNotice = if (pending != null) " Đề xuất cũ sẽ được thay thế nếu phân tích thành công." else ""
@@ -368,12 +391,18 @@ internal class SmartOrganizerController(
             if (!previewMode || p == null) {
                 previewMode = false
                 fun toggle(label: String, checked: Boolean, set: (Boolean) -> Unit) {
-                    body.addView(Switch(activity).apply {
-                        text = label; textSize = 16f; setTextColor(GlassSystem.pagePrimaryText())
-                        isChecked = checked; minHeight = dp(58); setPadding(dp(10), dp(6), dp(10), dp(6))
-                        thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, GlassSystem.pageSecondaryText()))
-                        setOnCheckedChangeListener { _, value -> set(value) }
-                    }, LinearLayout.LayoutParams(-1, -2))
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        minimumHeight = dp(58); setPadding(dp(10), dp(6), dp(10), dp(10))
+                        clipChildren = false; clipToPadding = false
+                    }
+                    row.addView(text(label, 16f), LinearLayout.LayoutParams(0, -2, 1f))
+                    val sw = GlassSystem.GlassSwitch(activity, activity.resources.displayMetrics.density,
+                        GlassSystem.isDarkPage(), accent, checked, set).apply { contentDescription = label }
+                    row.addView(sw, LinearLayout.LayoutParams(-2, -2))
+                    row.setOnClickListener { sw.performClick() }
+                    AnimationSystem.press(row, Constants.PRESS_SCALE_ROW)
+                    body.addView(row, LinearLayout.LayoutParams(-1, -2))
                 }
                 toggle("Tự động phân loại", auto) { value ->
                     if (value) {
@@ -385,11 +414,11 @@ internal class SmartOrganizerController(
                                 if (allowed() && sheet.isShowing && AuthManager.account(activity) == consentOwner) { auto = true; savePolicy(); redraw?.invoke() }
                             }
                         }
-                    } else { auto = false; if (automaticRequest) analysisJob?.cancel(); savePolicy(); redraw?.invoke() }
+                    } else { auto = false; if (automaticRequest) analysisJob?.cancel(); if (!savePolicy()) redraw?.invoke() }
                 }
                 toggle("Thông minh hơn sau mỗi lần sửa", learning) { value ->
                     if (AuthManager.account(activity) == null) { toast("Đăng nhập Google trước"); redraw?.invoke() }
-                    else { learning = value; if (!value) { rules = emptyList(); undoRules = null }; savePolicy(); redraw?.invoke() }
+                    else { learning = value; if (!value) { rules = emptyList(); undoRules = null }; if (!savePolicy()) redraw?.invoke() }
                 }
                 if (busy) body.addView(text("Nebula đang phân tích…", secondary = true))
                 else if (p != null) action(body, "Xem đề xuất · ${p.groups.size} nhóm") { previewMode = true; render() }
@@ -401,6 +430,7 @@ internal class SmartOrganizerController(
                 return
             }
             body.addView(text("${p.groups.size} nhóm đề xuất · ${p.fingerprints.size} tab", 18f).apply { typeface = Typeface.DEFAULT_BOLD })
+            if (p.localFallback) body.addView(text("AI chưa tìm thấy nhóm. Đây là đề xuất cục bộ theo tên miền.", secondary = true))
             body.addView(text("Chưa thay đổi nhóm nào. Chọn các tab, sửa tên hoặc chạm tab để chuyển sang nhóm đề xuất khác. Tên trùng nhóm hiện có sẽ đưa tab vào nhóm đó.", secondary = true))
             val current = tabs.getAll().filterNot { it.isPrivate }.associateBy { it.id }
             val count = text("", secondary = true).apply { gravity = Gravity.CENTER }

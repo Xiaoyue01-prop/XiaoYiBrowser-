@@ -10,6 +10,12 @@ internal object OrganizerPolicy {
             (attempt <= 0 || (now >= attempt && now - attempt >= RETRY))
     }
 
+    // Conservative fallback: group only exact hosts and never combine unrelated domains.
+    fun sameHostGroups(items: List<Pair<Long, String>>): List<Pair<String, List<Long>>> =
+        items.groupBy({ it.second.lowercase(java.util.Locale.ROOT) }, { it.first })
+            .filter { (host, ids) -> host.isNotBlank() && host.length <= 24 && ids.distinct().size >= 2 }
+            .map { (host, ids) -> host to ids.distinct() }
+
     // A correction is tied to the local group ID, not its mutable display name.
     data class Rule(val host: String, val page: String, val group: Long)
     fun remember(rules: List<Rule>, rule: Rule): List<Rule> =

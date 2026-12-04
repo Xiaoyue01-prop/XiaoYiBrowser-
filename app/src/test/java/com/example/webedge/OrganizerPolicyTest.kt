@@ -4,6 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OrganizerPolicyTest {
+    @Test fun fallbackOnlyGroupsExactHosts() {
+        val items = listOf(1L to "github.com", 2L to "github.com", 3L to "dash.cloudflare.com", 4L to "news.example.com", 5L to "news.example.com", 6L to "other.example.com")
+        assertEquals(listOf("github.com" to listOf(1L, 2L), "news.example.com" to listOf(4L, 5L)), OrganizerPolicy.sameHostGroups(items))
+        assertTrue(OrganizerPolicy.sameHostGroups(listOf(1L to "a.com", 2L to "b.com")).isEmpty())
+    }
     @Test fun intervalAnchorsToSuccessfulAnalysis() {
         val start = 1000L
         val h = OrganizerPolicy.INTERVAL
