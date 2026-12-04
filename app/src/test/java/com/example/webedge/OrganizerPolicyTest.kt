@@ -9,6 +9,16 @@ class OrganizerPolicyTest {
         assertEquals(listOf("github.com" to listOf(1L, 2L), "news.example.com" to listOf(4L, 5L)), OrganizerPolicy.sameHostGroups(items))
         assertTrue(OrganizerPolicy.sameHostGroups(listOf(1L to "a.com", 2L to "b.com")).isEmpty())
     }
+    @Test fun fallbackRecognizesCrossDomainTopics() {
+        fun t(id: Long, host: String, title: String = host) = OrganizerPolicy.TopicTab(id, host, title)
+        val groups = OrganizerPolicy.topicGroups(listOf(t(1,"vnexpress.net"), t(2,"tuoitre.vn"),
+            t(3,"dantri.com.vn"), t(4,"google.com","Search"), t(5,"github.com"),
+            t(6,"www.github.com"), t(7,"dash.cloudflare.com")))
+        assertEquals(listOf("Tin tức" to listOf(1L,2L,3L), "Lập trình" to listOf(5L,6L,7L)), groups)
+        assertTrue(OrganizerPolicy.topicGroups(listOf(t(1,"github.com.evil.example"),t(2,"cloudflare.com"))).isEmpty())
+        assertEquals(listOf("example.com" to listOf(1L,2L)), OrganizerPolicy.topicGroups(listOf(t(1,"example.com"),t(2,"example.com"),t(3,"other.net"))))
+        assertTrue(OrganizerPolicy.topicGroups(listOf(t(1,"github.com"),t(2,"vnexpress.net"))).isEmpty())
+    }
     @Test fun intervalAnchorsToSuccessfulAnalysis() {
         val start = 1000L
         val h = OrganizerPolicy.INTERVAL

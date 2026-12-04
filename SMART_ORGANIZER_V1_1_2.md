@@ -1,0 +1,5 @@
+# Smart Organizer V1.1.2 / Worker 0.4.4
+- Organizer-only Worker prompt now explicitly groups broad topics across domains, uses hostname for generic titles, includes a news/development example, and reserves empty output for genuinely unrelated tabs. Existing schema, validation, authentication, Notify Me, quota policy and model unchanged.
+- Android local fallback after successful empty AI result now recognizes a small explicit news/development taxonomy before exact-host grouping. The preview is labeled local; it never automatically moves tabs. No change to privacy filters or settings.
+- A seven-tab representative sample (three known Vietnamese news hosts, Google search, two GitHub host variants, Cloudflare) and four local policy checks passed via Kotlin/JVM. Worker syntax, 12 auth groups, 21 Notify Me groups, Organizer mock and extractor tests passed on Node 22.16.0. Live Cloudflare AI, Workerd/Miniflare and Android build/device not verified. Exact real AI output and actual news hosts not observed.
+- Deploy Worker 0.4.4 and update Android for the improved fallback. Worker remains compatible with older Android Organizer clients.

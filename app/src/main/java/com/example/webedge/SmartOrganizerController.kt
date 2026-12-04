@@ -283,10 +283,10 @@ internal class SmartOrganizerController(
                 val result = AuthManager.request(activity, owner, "/v1/organizer/analyze", payload, interactive = !automatic)
                 if (destroyed || AuthManager.account(activity) != owner || (automatic && !auto)) return@launch
                 val ai = parse(result, items, owner)
-                // Only after a successful empty AI response: propose conservative exact-host groups.
+                // Only after a successful empty AI response: propose conservative local topic and exact-host groups.
                 // Never mask authentication, transport or malformed-response errors.
                 val base = if (ai.groups.isEmpty()) {
-                    val groups = OrganizerPolicy.sameHostGroups(items.map { it.id to it.host }).map { (name, ids) ->
+                    val groups = OrganizerPolicy.topicGroups(items.map { OrganizerPolicy.TopicTab(it.id, it.host, it.title) }).map { (name, ids) ->
                         Suggested(name, ids.toMutableList())
                     }.toMutableList()
                     val ids = groups.flatMap { it.ids }.toSet()
@@ -430,7 +430,7 @@ internal class SmartOrganizerController(
                 return
             }
             body.addView(text("${p.groups.size} nhóm đề xuất · ${p.fingerprints.size} tab", 18f).apply { typeface = Typeface.DEFAULT_BOLD })
-            if (p.localFallback) body.addView(text("AI chưa tìm thấy nhóm. Đây là đề xuất cục bộ theo tên miền.", secondary = true))
+            if (p.localFallback) body.addView(text("AI chưa tìm thấy nhóm. Đây là đề xuất cục bộ theo chủ đề và tên miền.", secondary = true))
             body.addView(text("Chưa thay đổi nhóm nào. Chọn các tab, sửa tên hoặc chạm tab để chuyển sang nhóm đề xuất khác. Tên trùng nhóm hiện có sẽ đưa tab vào nhóm đó.", secondary = true))
             val current = tabs.getAll().filterNot { it.isPrivate }.associateBy { it.id }
             val count = text("", secondary = true).apply { gravity = Gravity.CENTER }
