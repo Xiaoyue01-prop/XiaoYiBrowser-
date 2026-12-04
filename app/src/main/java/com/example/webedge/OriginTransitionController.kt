@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.graphics.Outline
+import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
 import android.view.ViewGroup
@@ -20,9 +21,22 @@ import java.util.WeakHashMap
 object OriginTransitionController {
 
     private class MorphOutline(var radius: Float) : ViewOutlineProvider() {
+        var capsule = false
+        private val path = Path()
         override fun getOutline(view: View, outline: Outline) {
-            val maxRadius = minOf(view.width, view.height) / 2f
-            outline.setRoundRect(0, 0, view.width, view.height, radius.coerceIn(0f, maxRadius))
+            if (capsule && view.width > 0 && view.height > 0) {
+                // Inverse the anisotropic parent scale: the visible contour is a true capsule.
+                val sx = view.scaleX.coerceAtLeast(0.02f)
+                val sy = view.scaleY.coerceAtLeast(0.02f)
+                val r = minOf(view.width * sx, view.height * sy) / 2f
+                path.rewind()
+                path.addRoundRect(0f, 0f, view.width.toFloat(), view.height.toFloat(),
+                    r / sx, r / sy, Path.Direction.CW)
+                outline.setPath(path)
+            } else {
+                val maxRadius = minOf(view.width, view.height) / 2f
+                outline.setRoundRect(0, 0, view.width, view.height, radius.coerceIn(0f, maxRadius))
+            }
         }
     }
 
@@ -38,8 +52,10 @@ object OriginTransitionController {
         val contentViews: (() -> List<View>)?,
         val onProgress: ((Float) -> Unit)?,
         val contentStart: Float,
-        val contentSpan: Float
+        val contentSpan: Float,
+        val stableCapsule: Boolean = false
     ) {
+        val contentTransforms = mutableMapOf<View, FloatArray>()
         var opening = true
         // Neo bằng khung toạ độ (không có nút thật): vẫn bắt đầu bo tròn như nút.
         var roundStart = false
@@ -125,7 +141,9 @@ object OriginTransitionController {
         // Giới hạn quãng nảy (px): bề mặt lớn như bảng tab có tâm rất xa nút nên cần chặn lại.
         popMaxDistancePx: Float = Float.MAX_VALUE,
         // Khung neo theo toạ độ màn hình khi không có nút gốc (vd. điểm ngón tay giữ lâu). Chỉ dùng khi [origin] = null.
-        originRect: RectF? = null
+        originRect: RectF? = null,
+        // Opt-in for Orb only: round in screen space, preserve content aspect and hand off on the morph spring.
+        stableCapsule: Boolean = false
     ): Boolean {
         val target = boundsOnScreen(view) ?: return false
         val old = morphs[view]
@@ -147,7 +165,8 @@ object OriginTransitionController {
             contentViews = contentViews,
             onProgress = onProgress,
             contentStart = contentStart,
-            contentSpan = contentSpan
+            contentSpan = contentSpan,
+            stableCapsule = stableCapsule
         )
         m.roundStart = origin == null && originRect != null
                 morphs[view] = m
@@ -475,6 +494,7 @@ object OriginTransitionController {
         // Bắt đầu tròn như nút rồi bo dần về góc của thẻ.
         m.startRadius = if (m.source != null || m.roundStart) maxOf(m.endRadius, minOf(v.width, v.height) / 2f) else m.endRadius
         val outline = m.outline ?: MorphOutline(m.startRadius).also { m.outline = it }
+        outline.capsule = m.stableCapsule
         v.outlineProvider = outline
         v.clipToOutline = true
         render(m)
@@ -496,11 +516,36 @@ object OriginTransitionController {
             val t = (p / 0.55f).coerceIn(0f, 1f)
             t * t * (3f - 2f * t)
         }
+        // Source and target share the same handoff progress (no second alpha spring).
+        if (m.stableCapsule && m.opening && !m.popWait && m.sourceHidden) {
+            val handoff = (p / 0.18f).coerceIn(0f, 1f)
+            val a = handoff * handoff * (3f - 2f * handoff)
+            m.source?.get()?.let { src ->
+                val original = savedSourceAlpha[src] ?: 1f
+                if (hideCount[src] == 1) src.alpha = original * (1f - a)
+            }
+            v.alpha = a
+        }
         m.onProgress?.invoke(p)
         m.contentViews?.let { provider ->
             val t = ((p - m.contentStart) / m.contentSpan).coerceIn(0f, 1f)
             val a = t * t * (3f - 2f * t)
-            provider().forEach { it.alpha = a }
+            provider().forEach { child ->
+                if (m.stableCapsule && child.parent === v) {
+                    // Keep glyphs/text proportional, not squeezed horizontally with the shell.
+                    m.contentTransforms.getOrPut(child) {
+                        floatArrayOf(child.scaleX, child.scaleY, child.pivotX, child.pivotY,
+                            if (child.isPivotSet) 1f else 0f)
+                    }.let { base ->
+                        val uniform = minOf(v.scaleX, v.scaleY)
+                        child.pivotX = v.pivotX - child.left
+                        child.pivotY = v.pivotY - child.top
+                        child.scaleX = base[0] * uniform / v.scaleX
+                        child.scaleY = base[1] * uniform / v.scaleY
+                    }
+                }
+                child.alpha = a
+            }
         }
         // Keep the visible Liquid Glass rim on the exact same corner-radius curve as the
         // morph clip. The card's foreground drawable otherwise keeps the preset's final
@@ -511,8 +556,13 @@ object OriginTransitionController {
             it.radius = morphRadius
             v.invalidateOutline()
         }
-        (v.foreground as? GlassSystem.MorphCornerRadiusTarget)
-            ?.setMorphCornerRadiusPx(morphRadius)
+        val rim = v.foreground as? GlassSystem.MorphCornerRadiusTarget
+        if (m.stableCapsule) {
+            val r = minOf(v.width * v.scaleX, v.height * v.scaleY) / 2f
+            rim?.setMorphCornerRadiiPx(r / v.scaleX, r / v.scaleY)
+        } else {
+            rim?.setMorphCornerRadiusPx(morphRadius)
+        }
     }
 
     private fun animateTo(m: Morph, to: Float, spec: AnimationSystem.SpringSpec, onEnd: () -> Unit) {
@@ -588,8 +638,28 @@ object OriginTransitionController {
         v.translationY = 0f
         v.alpha = 1f
         m.contentViews?.invoke()?.forEach { it.alpha = 1f }
+        resetCapsuleContent(m)
+        // Finish the source handoff even if the spring settles before its last update.
+        if (m.stableCapsule && m.sourceHidden) m.source?.get()?.let { it.alpha = 0f }
         resetCounterTransform(m)
         restoreOutline(m)
+    }
+
+    private fun resetCapsuleContent(m: Morph) {
+        if (!m.stableCapsule) return
+        m.contentTransforms.forEach { (child, base) ->
+            child.scaleX = base[0]
+            child.scaleY = base[1]
+            if (base[4] == 1f) {
+                child.pivotX = base[2]
+                child.pivotY = base[3]
+            } else {
+                child.resetPivot()
+            }
+        }
+        m.contentTransforms.clear()
+        (m.view.foreground as? GlassSystem.MorphCornerRadiusTarget)
+            ?.setMorphCornerRadiusPx(m.endRadius)
     }
 
     private fun finish(m: Morph) {
@@ -600,6 +670,7 @@ object OriginTransitionController {
         v.translationX = 0f
         v.translationY = 0f
         v.alpha = 1f
+        resetCapsuleContent(m)
         resetCounterTransform(m)
         restoreOutline(m)
         showSource(m)
@@ -619,7 +690,11 @@ object OriginTransitionController {
         val count = hideCount[src] ?: 0
         if (count == 0) savedSourceAlpha[src] = src.alpha
         hideCount[src] = count + 1
-        AnimationSystem.fade(src, 0f, AnimationSystem.SOURCE_FADE)
+        if (m.stableCapsule && count == 0) {
+            AnimationSystem.cancel(src, androidx.dynamicanimation.animation.DynamicAnimation.ALPHA)
+        } else {
+            AnimationSystem.fade(src, 0f, AnimationSystem.SOURCE_FADE)
+        }
     }
 
     private fun showSource(m: Morph) {

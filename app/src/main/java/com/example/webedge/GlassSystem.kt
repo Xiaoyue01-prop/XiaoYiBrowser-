@@ -54,6 +54,8 @@ object GlassSystem {
     /** Allows an in-flight origin morph to keep a glass rim aligned with its animated clip radius. */
     interface MorphCornerRadiusTarget {
         fun setMorphCornerRadiusPx(radiusPx: Float)
+        fun setMorphCornerRadiiPx(radiusX: Float, radiusY: Float) =
+            setMorphCornerRadiusPx(minOf(radiusX, radiusY))
     }
 
     internal const val GLASS_BLUR_RADIUS_DP = 2f
@@ -540,6 +542,8 @@ object GlassSystem {
     /** Viền kính trung tính đi theo góc bo của bề mặt trong lúc chuyển động. */
     private class GlassRimDrawable(radiusPx: Float, density: Float) : Drawable(), MorphCornerRadiusTarget {
         private var radiusPx: Float = radiusPx
+        private var morphRadiusX: Float? = null
+        private var morphRadiusY: Float? = null
         private var drawableAlpha = 255
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -548,8 +552,17 @@ object GlassSystem {
         private val rect = RectF()
 
         override fun setMorphCornerRadiusPx(radiusPx: Float) {
-            if (this.radiusPx == radiusPx) return
+            if (this.radiusPx == radiusPx && morphRadiusX == null) return
             this.radiusPx = radiusPx.coerceAtLeast(0f)
+            morphRadiusX = null
+            morphRadiusY = null
+            invalidateSelf()
+        }
+
+        override fun setMorphCornerRadiiPx(radiusX: Float, radiusY: Float) {
+            if (morphRadiusX == radiusX && morphRadiusY == radiusY) return
+            morphRadiusX = radiusX
+            morphRadiusY = radiusY
             invalidateSelf()
         }
 
@@ -561,8 +574,9 @@ object GlassSystem {
             paint.alpha = (drawableAlpha * Color.alpha(rim) + 127) / 255
             val inset = paint.strokeWidth / 2f
             rect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset)
-            val radius = (effectiveRadius() - inset).coerceAtLeast(0f)
-            canvas.drawRoundRect(rect, radius, radius, paint)
+            val rx = ((morphRadiusX ?: effectiveRadius()).coerceIn(0f, b.width() / 2f) - inset).coerceAtLeast(0f)
+            val ry = ((morphRadiusY ?: effectiveRadius()).coerceIn(0f, b.height() / 2f) - inset).coerceAtLeast(0f)
+            canvas.drawRoundRect(rect, rx, ry, paint)
         }
 
         /** Bán kính không vượt quá nửa cạnh ngắn: [PILL_RADIUS_DP] cho ra viên thuốc đúng hình. */

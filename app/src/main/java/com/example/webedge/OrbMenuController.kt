@@ -278,10 +278,10 @@ class OrbMenuController internal constructor(
             )
         }
         card.elevation = dp(5).toFloat()
-        // PageMenu giữ kính gần như vô hình đến khi BlurView có frame đầu tiên.
-        card.alpha = 0.01f
-        card.scaleX = 0.8f
-        card.scaleY = 0.8f
+        // Warm the blur at final layout size; only the origin morph owns visible geometry.
+        card.alpha = 0.001f
+        card.scaleX = 1f
+        card.scaleY = 1f
         card.acceptsInput = false
         liveCard = card
         liveBlurSync = GlassSystem.BlurSync(blurTarget, card.glassView)
@@ -315,12 +315,13 @@ class OrbMenuController internal constructor(
                 origin = mainBtn,
                 endCornerRadiusPx = dp(LiveActivityCard.MAX_RADIUS_DP).toFloat(),
                 onEnd = ::finishOpening,
-                // Kính hiện như một bề mặt đặc, chữ/icon xuất hiện ngay khi vỏ bắt đầu bung.
+                // Reveal proportional content only after the capsule has opened far enough.
                 fadeIn = false,
                 counterTransformView = card.glassView,
                 contentViews = { card.contentViews },
-                contentStart = 0f,
-                contentSpan = 0.25f,
+                contentStart = 0.38f,
+                contentSpan = 0.42f,
+                stableCapsule = true,
                 springSpec = AnimationSystem.MENU_MORPH,
                 // Dùng đúng preset nảy của menu ba chấm: nút pop trước, thẻ morph sau.
                 popScale = Constants.MENU_POP_SCALE,
