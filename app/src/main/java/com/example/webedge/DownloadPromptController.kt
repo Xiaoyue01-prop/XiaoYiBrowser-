@@ -194,7 +194,7 @@ class DownloadPromptController(
             cancelButton.invalidate()
         }
 
-        AnimationSystem.enter(card, offsetY = -dp(150).toFloat(), fromScale = 1f)
+        DropletMotion.enter(card, offsetDp = -64f)
     }
 
     private fun finish(confirmed: Boolean) {
@@ -228,7 +228,7 @@ class DownloadPromptController(
         if (view == null) {
             complete()
         } else {
-            AnimationSystem.exit(view, offsetY = -dp(130).toFloat(), toScale = 1f, onEnd = complete)
+            DropletMotion.exit(view, onEnd = complete)
         }
     }
 }

@@ -95,7 +95,7 @@ internal class ReaderSuggestionController(
         val parent = c.parent as? ViewGroup
         if (animate && c.isAttachedToWindow) {
             c.translationZ = 0f
-            AnimationSystem.exit(c, offsetY = dp(16).toFloat(), toScale = 1f) { parent?.removeView(c) }
+            DropletMotion.exit(c) { parent?.removeView(c) }
         } else {
             AnimationSystem.cancel(c)
             parent?.removeView(c)
@@ -158,7 +158,7 @@ internal class ReaderSuggestionController(
         }
         parent.addView(c, lp)
         card = c
-        AnimationSystem.enter(c, offsetY = dp(24).toFloat(), fromScale = 1f)
+        DropletMotion.enter(c, offsetDp = 44f)
         val hide = Runnable { if (card === c && !opening) dismiss(animate = true) }
         hideRunnable = hide
         c.postDelayed(hide, AUTO_HIDE_MS)
@@ -169,6 +169,7 @@ internal class ReaderSuggestionController(
         opening = true
         hideRunnable?.let(c::removeCallbacks)
         hideRunnable = null
+        DropletMotion.finish(c) // Transfer a settled source to the Reader origin morph.
         onOpen(c)
     }
 

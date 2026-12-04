@@ -52,7 +52,8 @@ class GlassDialogController(
         val choices: List<String>? = null,
         val selectedIndex: Int = -1,
         val onChoice: ((Int) -> Unit)? = null,
-        val secure: Boolean = false
+        val secure: Boolean = false,
+        val permissionPrompt: Boolean = false
     )
 
     private val queue = ArrayDeque<Request>()
@@ -79,9 +80,10 @@ class GlassDialogController(
         defaultInput: String? = null,
         neutral: String? = null,
         onNeutral: (() -> Unit)? = null,
+        permissionPrompt: Boolean = false,
         onResult: (confirmed: Boolean, input: String?) -> Unit
     ) {
-        queue.addLast(Request(title, message, positive, negative, defaultInput, neutral, onNeutral, onResult))
+        queue.addLast(Request(title, message, positive, negative, defaultInput, neutral, onNeutral, onResult, permissionPrompt = permissionPrompt))
         if (active == null) showNext()
     }
 
@@ -387,7 +389,9 @@ class GlassDialogController(
 
         AnimationSystem.fade(scrim, 1f, AnimationSystem.SETTLE)
         card.alpha = 0f
-        card.post { AnimationSystem.enter(card) }
+        if (req.permissionPrompt) {
+            DropletMotion.enter(card, offsetDp = -56f, radiusDp = GlassSystem.Preset.MENU_CARD.radiusDp)
+        } else card.post { AnimationSystem.enter(card) }
 
         activeInput?.let { input ->
             input.post {
@@ -447,7 +451,9 @@ class GlassDialogController(
         val card = activeCard
         val scrim = layer.getChildAt(0)
         AnimationSystem.fade(scrim, 0f)
-        if (card == null) complete() else AnimationSystem.exit(card) { complete() }
+        if (card == null) complete()
+        else if (req.permissionPrompt) DropletMotion.exit(card) { complete() }
+        else AnimationSystem.exit(card) { complete() }
         // Phòng hờ: nếu animation không báo kết thúc thì vẫn dọn để hàng đợi không bị kẹt.
         layer.postDelayed({ complete() }, 1000L)
     }

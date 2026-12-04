@@ -72,6 +72,7 @@ class WebPermissionController(
 
         dialog().show(
             title = "Quyền trang web",
+            permissionPrompt = true,
             message = "$origin muốn sử dụng $requestedLabels. Chỉ cho phép nếu bạn tin tưởng trang này.",
             positive = "Cho phép", negative = "Từ chối",
             // Chỉ lần này: cấp cho yêu cầu hiện tại, không ghi vào Store nên trang vẫn ở trạng thái "Hỏi" trong Privacy Dashboard.
@@ -135,6 +136,7 @@ class WebPermissionController(
             PermissionState.ASK -> {
                 dialog().show(
                     title = "Vị trí của bạn",
+                    permissionPrompt = true,
                     message = "$origin muốn truy cập vị trí của bạn.",
                     positive = "Cho phép", negative = "Từ chối",
                     neutral = "Chỉ lần này",

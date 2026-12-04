@@ -1001,7 +1001,7 @@ class MenuController(
             icon.setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(color)))
             cancel.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(color)))
         }
-        AnimationSystem.enter(card, offsetY = -dp(130).toFloat(), fromScale = 1f)
+        DropletMotion.enter(card, offsetDp = -64f)
     }
 
     private fun relayoutTranslationBanner() {

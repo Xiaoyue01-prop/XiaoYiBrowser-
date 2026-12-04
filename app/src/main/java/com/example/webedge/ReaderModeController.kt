@@ -1379,7 +1379,7 @@ internal class ReaderModeController(
                 leftMargin = dp(14) + leftInset(); rightMargin = dp(14) + rightInset(); topMargin = topInset() + dp(12)
             })
             speechBanner = card; speechBannerLabel = label; speechBannerProgress = bar
-            AnimationSystem.enter(card, offsetY = -dp(100).toFloat(), fromScale = 1f)
+            DropletMotion.enter(card, offsetDp = -52f)
         }
         speechBannerLabel?.text = "$progress%"
         speechBannerProgress?.progress = progress

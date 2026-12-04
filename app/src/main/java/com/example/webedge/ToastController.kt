@@ -36,7 +36,7 @@ class ToastController(
      */
     fun show(msg: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
         val host = root()
-        toastView?.let { host.removeView(it) }
+        toastView?.let { DropletMotion.cancel(it); host.removeView(it) }
         val label = TextView(context).apply {
             text = msg
             textSize = 14f
@@ -50,7 +50,7 @@ class ToastController(
         fun dismiss() {
             if (dismissed) return
             dismissed = true
-            AnimationSystem.exit(t, offsetY = -dp(100).toFloat(), toScale = 1f) {
+            DropletMotion.exit(t) {
                 host.removeView(t)
                 if (toastView === t) toastView = null
             }
@@ -100,7 +100,7 @@ class ToastController(
         }
         host.addView(t, lp)
         toastView = t
-        AnimationSystem.enter(t, offsetY = -dp(110).toFloat(), fromScale = 1f)
+        DropletMotion.enter(t, offsetDp = 36f)
         t.postDelayed({ dismiss() },
             if (actionLabel != null) Constants.TOAST_ACTION_DURATION_MS else Constants.TOAST_DURATION_MS)
     }
