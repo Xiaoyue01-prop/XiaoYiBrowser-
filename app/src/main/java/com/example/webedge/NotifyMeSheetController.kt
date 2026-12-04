@@ -274,8 +274,12 @@ internal class NotifyMeSheetController(
             val d = current ?: return
             if (!d.url.startsWith("https://") || java.net.URI(d.url).rawQuery != null) { toast("Chỉ hỗ trợ trang HTTPS công khai không có query"); return }
             network {
-                val config = AuthManager.request(activity, sheetAccount, "/v1/config").getJSONArray("hosts")
-                if (!(0 until config.length()).any { config.optString(it) == d.domain }) throw SummitCloud.Failure("url_not_allowed")
+                val config = AuthManager.request(activity, sheetAccount, "/v1/config")
+                // New Worker accepts public HTTPS domains; retain old Worker compatibility.
+                if (!config.optBoolean("openPublicHttps", false)) {
+                    val hosts = config.getJSONArray("hosts")
+                    if (!(0 until hosts.length()).any { hosts.optString(it) == d.domain }) throw SummitCloud.Failure("url_not_allowed")
+                }
                 if (!sourceOK()) return@network
                 val script = activity.assets.open("notify_me_extract.js").bufferedReader().use { it.readText() }
                 val raw = withTimeout(10000L) {

@@ -49,7 +49,7 @@ internal object NotifyMeCloud {
         "google_cancelled" -> "Đã hủy kết nối Google."
         "google_invalid", "google_login_failed", "google_client_missing" -> "Không xác minh được tài khoản Google. Kiểm tra cấu hình đăng nhập."
         "session_storage_failed" -> "Không thể lưu phiên mã hóa trên máy."
-        "url_not_allowed" -> "Tên miền chưa được cho phép trong ALLOWED_HOSTS."
+        "url_not_allowed" -> "URL không đáp ứng chính sách Notify Me hoặc tên miền chưa được hỗ trợ."
         "ai_uncertain", "no_numbered_release" -> "AI chưa xác định được tập/chương."
         "selector_mismatch", "cloud_source_unavailable" -> "Server chưa xác minh được danh sách tập/chương công khai."
         "daily_ai_limit" -> "Máy chủ đã đạt hạn mức AI thử nghiệm hôm nay."

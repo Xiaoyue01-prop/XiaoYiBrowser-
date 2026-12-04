@@ -9,7 +9,7 @@ import kotlinx.coroutines.withContext
 /** Summit service session obtained from the server after verified Google sign-in. */
 internal object SummitCloud {
     private const val BASE = "https://summit-notify.cestmalune.workers.dev"
-    private val routes = setOf("/v1/auth/google", "/v1/auth/refresh", "/v1/auth/logout", "/v1/account", "/v1/config", "/v1/analyze", "/v1/watches", "/v1/watches/delete", "/v1/sync-release")
+    private val routes = setOf("/v1/auth/google", "/v1/auth/refresh", "/v1/auth/logout", "/v1/account", "/v1/config", "/v1/analyze", "/v1/watches", "/v1/watches/delete", "/v1/sync-release", "/v1/organizer/analyze")
     class Failure(val code: String) : Exception(code)
     fun validSession(token: String) = token.matches(Regex("nm3\\.[A-Za-z0-9_-]{43}\\.[0-9]{1,12}\\.[A-Za-z0-9_-]{43}"))
     suspend fun request(path: String, token: String?, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
@@ -24,7 +24,7 @@ internal object SummitCloud {
             c.setRequestProperty("Accept", "application/json")
             if (body != null) {
                 val bytes = body.toString().toByteArray(Charsets.UTF_8)
-                if (bytes.size > 16000) throw Failure("body_too_large")
+                if (bytes.size > (if (path == "/v1/organizer/analyze") 65536 else 16000)) throw Failure("body_too_large")
                 c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/json")
                 c.setFixedLengthStreamingMode(bytes.size)
@@ -61,7 +61,7 @@ internal object SummitCloud {
         "auth_rate_limit" -> "Quá nhiều yêu cầu xác thực. Hãy thử lại sau một phút."
         "network_error" -> "Không kết nối được Summit Cloud. Kiểm tra mạng và thử lại."
         "session_storage_failed" -> "Không đọc hoặc lưu được phiên mã hóa trên thiết bị."
-        "url_not_allowed" -> "Tên miền chưa được cho phép trong ALLOWED_HOSTS."
+        "url_not_allowed" -> "URL không đáp ứng chính sách Notify Me hoặc tên miền chưa được hỗ trợ."
         "ai_uncertain", "no_numbered_release" -> "AI chưa xác định được tập/chương."
         "selector_mismatch", "cloud_source_unavailable" -> "Server chưa xác minh được danh sách tập/chương công khai."
         "daily_ai_limit" -> "Máy chủ đã đạt hạn mức AI thử nghiệm hôm nay."

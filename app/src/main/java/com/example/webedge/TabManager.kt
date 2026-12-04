@@ -159,6 +159,43 @@ class TabManager {
         if (changed) listener?.invoke()
     }
 
+    internal data class OrganizerMove(val name: String, val ids: Set<Long>)
+    internal data class OrganizerUndo(val moved: Map<Long, Long>, val created: Map<Long, String>)
+
+    /** Validate entire plan before changing metadata; keep WebViews, active tab and order intact. */
+    internal fun applyOrganizer(plan: List<OrganizerMove>): OrganizerUndo? {
+        if (privateMode || plan.isEmpty()) return null
+        val names = plan.map { cleanGroupName(it.name) }
+        val ids = plan.flatMap { it.ids }
+        if (names.any { it.isBlank() || it.any { c -> c.isISOControl() || Character.getType(c) == Character.FORMAT.toInt() } } || names.map { it.lowercase(java.util.Locale.ROOT) }.distinct().size != names.size ||
+            ids.isEmpty() || ids.distinct().size != ids.size || plan.any { it.ids.isEmpty() } ||
+            ids.any { id -> normalTabs.none { it.id == id && it.groupId == MAIN_GROUP_ID } } ||
+            names.any { it.equals(groups.first().name, true) }) return null
+        val created = linkedMapOf<Long, String>()
+        val moved = linkedMapOf<Long, Long>()
+        plan.forEachIndexed { index, move ->
+            val name = names[index]
+            val group = groups.firstOrNull { it.name.equals(name, true) } ?: Group(newId(), name).also {
+                groups.add(it); created[it.id] = it.name
+            }
+            normalTabs.filter { it.id in move.ids }.forEach { it.groupId = group.id; moved[it.id] = group.id }
+        }
+        listener?.invoke()
+        return OrganizerUndo(moved, created)
+    }
+
+    /** All-or-nothing undo if the affected tabs/groups were manually changed in the meantime. */
+    internal fun undoOrganizer(undo: OrganizerUndo): Boolean {
+        if (privateMode || undo.moved.any { (id, gid) -> normalTabs.none { it.id == id && it.groupId == gid } } ||
+            undo.created.any { (id, name) -> groups.none { it.id == id && it.name == name } ||
+                normalTabs.any { it.groupId == id && undo.moved[it.id] != id } }) return false
+        normalTabs.filter { it.id in undo.moved }.forEach { it.groupId = MAIN_GROUP_ID }
+        groups.removeAll { it.id in undo.created }
+        if (currentGroupId in undo.created) currentGroupId = MAIN_GROUP_ID
+        listener?.invoke()
+        return true
+    }
+
     /** Bản sao nhóm để ghi xuống đĩa (gọi trên luồng chính cùng lúc với [exportTabs]). */
     fun exportGroups(): List<Group> = groups.map { it.copy() }
 

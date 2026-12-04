@@ -59,9 +59,13 @@ class TabSwitcherController(
     private var previousLightStatusBars: Boolean? = null
     private var modeControl: GlassSystem.SegmentedControl? = null
 
+    private val organizerDelegate = lazy { SmartOrganizerController(activity, tabManager, accentColor, toast) }
+    private val organizer by organizerDelegate
+
     val isShowing: Boolean get() = activeContainer?.isAttachedToWindow == true
 
         fun destroy() {
+        if (organizerDelegate.isInitialized()) organizer.destroy()
         closedTabsSheet.dismiss(immediate = true)
         activeClose = null
         modeControl = null
@@ -1024,6 +1028,17 @@ class TabSwitcherController(
                 target.addView(row, LinearLayout.LayoutParams(-1, -2))
             }
 
+            addRow(
+                target = groupList,
+                label = organizer.menuLabel(),
+                trailing = null,
+                icon = activity.getDrawable(R.drawable.ic_visual_sense_nebula_orbits),
+                onClick = { organizer.show { afterGroupChanged() } }
+            )
+            if (organizer.hasUndo()) addRow(
+                target = groupList, label = "Hoàn tác sắp xếp", trailing = null, icon = null,
+                onClick = { organizer.undoLast { afterGroupChanged() } }
+            )
             val groups = tabManager.getGroups()
             groups.forEach { g ->
                 val checked = g.id == tabManager.currentGroupId
