@@ -49,12 +49,17 @@ class NativeSelectionLabActivity : Activity() {
         )
     }
 
-    private enum class Viewport(val label: String) {
+    private enum class Viewport(val label: String, val virtualDp: Int = 0, val smooth: Boolean = false) {
         FIT("Chừa thanh hệ thống"),
         EDGE("Sát mép, giữ insets"),
         EDGE_ZERO("Sát mép, xóa insets dọc"),
         RESERVE("Thêm khoảng trống đáy"),
-        VIRTUAL_BOTTOM("Inset đáy ảo · 72dp")
+        VIRTUAL_BOTTOM("Inset đáy ảo · 72dp", 72),
+        VIRTUAL_16("Inset ảo · 16dp", 16),
+        VIRTUAL_32("Inset ảo · 32dp", 32),
+        VIRTUAL_48("Inset ảo · 48dp", 48),
+        VIRTUAL_96("Inset ảo · 96dp", 96),
+        VIRTUAL_SMOOTH("Inset ảo 72dp + CSS smooth", 72, true)
     }
 
     private lateinit var root: FrameLayout
@@ -108,11 +113,11 @@ class NativeSelectionLabActivity : Activity() {
         })
         metricsLabel = TextView(this).apply {
             textSize = 11f
-            maxLines = 2
+            maxLines = 3
             setPadding(dp(8), 0, dp(8), 0)
         }
         // Fixed height: metrics updates must not resize the WebView during a drag.
-        controls.addView(metricsLabel, LinearLayout.LayoutParams(-1, dp(36)))
+        controls.addView(metricsLabel, LinearLayout.LayoutParams(-1, dp(50)))
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             if (controls.paddingTop != bars.top) controls.setPadding(0, bars.top, 0, 0)
@@ -142,7 +147,7 @@ class NativeSelectionLabActivity : Activity() {
         val bottom = when (viewport) {
             Viewport.FIT -> bars.bottom
             Viewport.RESERVE -> bars.bottom + dp(72)
-            Viewport.EDGE, Viewport.EDGE_ZERO, Viewport.VIRTUAL_BOTTOM -> 0
+            else -> 0
         }
         val lp = host.layoutParams as FrameLayout.LayoutParams
         if (lp.topMargin != controls.height || lp.bottomMargin != bottom ||
@@ -153,15 +158,16 @@ class NativeSelectionLabActivity : Activity() {
     }
 
     private fun browserInsets(insets: WindowInsets): WindowInsets {
-        if (viewport == Viewport.VIRTUAL_BOTTOM) {
+        if (viewport.virtualDp > 0) {
             // Debug-only synthetic IME inset. No real keyboard, window resize, padding,
             // clipping or touch interception. M139+ may shrink only the visual viewport.
             // Preserve real IME insets when the clipboard input opens the keyboard.
             val imeType = WindowInsets.Type.ime()
             if (insets.isVisible(imeType) || insets.getInsets(imeType).bottom > 0) return insets
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            val bottom = bars.bottom + dp(72)
-            log("virtual IME bottom=$bottom px (bars=${bars.bottom}, reserve=${dp(72)})")
+            val reserve = dp(viewport.virtualDp)
+            val bottom = bars.bottom + reserve
+            log("virtual IME bottom=$bottom px (bars=${bars.bottom}, reserve=$reserve)")
             return WindowInsets.Builder(insets)
                 .setInsets(imeType, Insets.of(0, 0, 0, bottom))
                 .setVisible(imeType, true)
@@ -208,7 +214,7 @@ class NativeSelectionLabActivity : Activity() {
             )
             view.selectionPill = selection
         }
-        // Identical in both engines. The local script records metrics; it never sets scroll or selection.
+        // Identical in both engines. The local script records metrics; optional smooth CSS is fixture-only. It never commands scroll or selection.
         view.settings.javaScriptEnabled = true
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -240,7 +246,8 @@ class NativeSelectionLabActivity : Activity() {
         // Dispatch after attaching the new WebView, not just before constructing it.
         root.requestApplyInsets()
         view.requestApplyInsets()
-        view.loadUrl("https://appassets.androidplatform.net/assets/selection-lab/$page.html")
+        val query = if (viewport.smooth) "?smooth=1" else ""
+        view.loadUrl("https://appassets.androidplatform.net/assets/selection-lab/$page.html$query")
     }
 
     private fun updateMetricsLabel() {
@@ -252,8 +259,11 @@ class NativeSelectionLabActivity : Activity() {
         val doc = m?.optDouble("documentY")?.takeIf { it.isFinite() }?.roundToInt()?.toString() ?: "—"
         val box = if (m == null || m.isNull("containerY")) "—" else
             m.optDouble("containerY").takeIf { it.isFinite() }?.roundToInt()?.toString() ?: "—"
+        val current = m?.optDouble("speedCss")?.takeIf { it.isFinite() }?.roundToInt()?.toString() ?: "—"
+        val peak = m?.optDouble("peakCss")?.takeIf { it.isFinite() }?.roundToInt()?.toString() ?: "—"
         metricsLabel.text = "WebView: ${nativeH}dp · L: ${layoutH?.roundToInt() ?: "—"} / V: ${visualH?.roundToInt() ?: "—"} CSS\n" +
-            "Δ L−V: $delta CSS · Cuộn: $doc / $box"
+            "Δ L−V: $delta CSS · Cuộn: $doc / $box\n" +
+            "Tốc độ: $current · đỉnh: $peak CSS/s"
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
