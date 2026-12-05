@@ -3,6 +3,7 @@ package com.example.webedge
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.Insets
 import android.graphics.Rect
 import android.os.Bundle
 import android.util.Log
@@ -24,6 +25,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.webkit.WebViewAssetLoader
 import eightbitlab.com.blurview.BlurTarget
+import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /** Local, debug-only fixture. Each run creates a new WebView with the same document and provider. */
 class NativeSelectionLabActivity : Activity() {
@@ -50,7 +53,8 @@ class NativeSelectionLabActivity : Activity() {
         FIT("Chừa thanh hệ thống"),
         EDGE("Sát mép, giữ insets"),
         EDGE_ZERO("Sát mép, xóa insets dọc"),
-        RESERVE("Thêm khoảng trống đáy")
+        RESERVE("Thêm khoảng trống đáy"),
+        VIRTUAL_BOTTOM("Inset đáy ảo · 72dp")
     }
 
     private lateinit var root: FrameLayout
@@ -61,6 +65,8 @@ class NativeSelectionLabActivity : Activity() {
     private lateinit var viewportPicker: Spinner
     private lateinit var clipPicker: CheckBox
     private lateinit var touchPicker: CheckBox
+    private lateinit var metricsLabel: TextView
+    private var lastMetrics: JSONObject? = null
     private var web: WebView? = null
     private var selection: SelectionPillController? = null
     private var viewport = Viewport.FIT
@@ -100,6 +106,13 @@ class NativeSelectionLabActivity : Activity() {
                 setOnClickListener { openRun() }
             })
         })
+        metricsLabel = TextView(this).apply {
+            textSize = 11f
+            maxLines = 2
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        // Fixed height: metrics updates must not resize the WebView during a drag.
+        controls.addView(metricsLabel, LinearLayout.LayoutParams(-1, dp(36)))
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             if (controls.paddingTop != bars.top) controls.setPadding(0, bars.top, 0, 0)
@@ -129,7 +142,7 @@ class NativeSelectionLabActivity : Activity() {
         val bottom = when (viewport) {
             Viewport.FIT -> bars.bottom
             Viewport.RESERVE -> bars.bottom + dp(72)
-            Viewport.EDGE, Viewport.EDGE_ZERO -> 0
+            Viewport.EDGE, Viewport.EDGE_ZERO, Viewport.VIRTUAL_BOTTOM -> 0
         }
         val lp = host.layoutParams as FrameLayout.LayoutParams
         if (lp.topMargin != controls.height || lp.bottomMargin != bottom ||
@@ -140,6 +153,20 @@ class NativeSelectionLabActivity : Activity() {
     }
 
     private fun browserInsets(insets: WindowInsets): WindowInsets {
+        if (viewport == Viewport.VIRTUAL_BOTTOM) {
+            // Debug-only synthetic IME inset. No real keyboard, window resize, padding,
+            // clipping or touch interception. M139+ may shrink only the visual viewport.
+            // Preserve real IME insets when the clipboard input opens the keyboard.
+            val imeType = WindowInsets.Type.ime()
+            if (insets.isVisible(imeType) || insets.getInsets(imeType).bottom > 0) return insets
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val bottom = bars.bottom + dp(72)
+            log("virtual IME bottom=$bottom px (bars=${bars.bottom}, reserve=${dp(72)})")
+            return WindowInsets.Builder(insets)
+                .setInsets(imeType, Insets.of(0, 0, 0, bottom))
+                .setVisible(imeType, true)
+                .build()
+        }
         if (viewport != Viewport.EDGE_ZERO) return insets
         val builder = WindowInsets.Builder(insets)
         for (type in listOf(WindowInsets.Type.systemBars(), WindowInsets.Type.displayCutout())) {
@@ -156,6 +183,7 @@ class NativeSelectionLabActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun openRun() {
         destroyRun()
+        lastMetrics = null
         val mode = Mode.entries[modePicker.selectedItemPosition]
         val page = if (pagePicker.selectedItemPosition == 0) "document" else "container"
         viewport = Viewport.entries[viewportPicker.selectedItemPosition]
@@ -168,6 +196,7 @@ class NativeSelectionLabActivity : Activity() {
             "sdk=${android.os.Build.VERSION.SDK_INT} provider=${WebView.getCurrentWebViewPackage()?.versionName}")
         val view = if (mode == Mode.PLAIN) WebView(this) else SummitWebView(this)
         web = view
+        updateMetricsLabel()
         if (view is SummitWebView && mode != Mode.SUMMIT_BARE) {
             selection = SelectionPillController(
                 activity = this, root = { root }, blurTarget = { host }, density = density,
@@ -191,7 +220,12 @@ class NativeSelectionLabActivity : Activity() {
         view.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                 if (!message.message().startsWith("SelectionLab ")) return false
-                log(message.message().removePrefix("SelectionLab "))
+                val payload = message.message().removePrefix("SelectionLab ")
+                log(payload)
+                if (view === web) {
+                    lastMetrics = runCatching { JSONObject(payload) }.getOrNull()
+                    updateMetricsLabel()
+                }
                 return true
             }
         }
@@ -199,10 +233,27 @@ class NativeSelectionLabActivity : Activity() {
             val p = IntArray(2)
             view.getLocationOnScreen(p)
             log("view x=${p[0]} y=${p[1]} w=${right - left} h=${bottom - top} clip=${host.clipBounds}")
+            if (view === web) updateMetricsLabel()
         }
         view.setOnScrollChangeListener { _, _, y, _, oldY -> log("WebView scrollY $oldY -> $y") }
         host.addView(view, FrameLayout.LayoutParams(-1, -1))
+        // Dispatch after attaching the new WebView, not just before constructing it.
+        root.requestApplyInsets()
+        view.requestApplyInsets()
         view.loadUrl("https://appassets.androidplatform.net/assets/selection-lab/$page.html")
+    }
+
+    private fun updateMetricsLabel() {
+        val nativeH = web?.height?.let { (it / density).roundToInt() } ?: 0
+        val m = lastMetrics
+        val layoutH = m?.optDouble("layoutH")?.takeIf { it.isFinite() }
+        val visualH = m?.optDouble("viewportH")?.takeIf { it.isFinite() }
+        val delta = if (layoutH != null && visualH != null) (layoutH - visualH).roundToInt().toString() else "—"
+        val doc = m?.optDouble("documentY")?.takeIf { it.isFinite() }?.roundToInt()?.toString() ?: "—"
+        val box = if (m == null || m.isNull("containerY")) "—" else
+            m.optDouble("containerY").takeIf { it.isFinite() }?.roundToInt()?.toString() ?: "—"
+        metricsLabel.text = "WebView: ${nativeH}dp · L: ${layoutH?.roundToInt() ?: "—"} / V: ${visualH?.roundToInt() ?: "—"} CSS\n" +
+            "Δ L−V: $delta CSS · Cuộn: $doc / $box"
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {

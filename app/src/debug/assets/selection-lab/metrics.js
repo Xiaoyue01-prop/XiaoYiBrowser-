@@ -5,6 +5,7 @@
     'SelectionLab ' + JSON.stringify({
       event, timeMs: Math.round(performance.now()),
       documentY: window.scrollY, containerY: box?.scrollTop ?? null,
+      layoutH: document.documentElement.clientHeight,
       viewportH: window.visualViewport?.height ?? window.innerHeight,
       collapsed: window.getSelection()?.isCollapsed ?? true
     })
@@ -20,6 +21,7 @@
   }
   window.addEventListener('scroll', reportScroll, {passive: true});
   box?.addEventListener('scroll', reportScroll, {passive: true});
+  window.addEventListener('resize', () => report('layout'));
   window.visualViewport?.addEventListener('resize', () => report('viewport'));
   document.addEventListener('selectionchange', () => report('selection'));
   report('ready');
