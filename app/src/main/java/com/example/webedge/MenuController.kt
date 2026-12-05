@@ -1895,6 +1895,10 @@ class MenuController(
 
         addRow("Công cụ tìm kiếm", engines[store.searchEngine], fg) { chooseEngine() }
         addRow("Test Live Update", "DEMO", fg) { showNotifyMeProbe() }
+        // Selection Lab is declared and compiled only in the debug source set.
+        if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            addRow("Selection Lab", "DEBUG", fg) { openSelectionLab() }
+        }
 
 
         val autofillLabel = autofillServiceLabel()
@@ -1918,6 +1922,20 @@ class MenuController(
         showPanel(p)
     }
 
+
+    private fun openSelectionLab() {
+        if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
+        // Use an explicit component name: the Activity class does not exist in release builds.
+        val intent = Intent().setClassName(activity, "com.example.webedge.NativeSelectionLabActivity")
+        try {
+            activity.startActivity(intent)
+            close()
+        } catch (_: android.content.ActivityNotFoundException) {
+            host.toast("Selection Lab không có trong bản cài này")
+        } catch (_: SecurityException) {
+            host.toast("Không thể mở Selection Lab")
+        }
+    }
 
     private fun showNotifyMeProbe() {
         dialogs().showStyled("Notify Me – Live Update test",

@@ -3,8 +3,27 @@ package com.example.webedge
 /** Monotonic-clock policy, independent of Android views, for selection toolbar settling. */
 internal class SelectionStability(private val settleMs: Long = 240L) {
     private var stableAfter = 0L
-    fun changed(now: Long) { stableAfter = now + settleMs }
-    fun canShow(now: Long, pointerDown: Boolean): Boolean = !pointerDown && now >= stableAfter
+    private var providerHoldingToolbar = false
+
+    fun changed(now: Long) { stableAfter = maxOf(stableAfter, now + settleMs) }
+
+    /** Chromium renews a full hide during a drag/scroll. It uses 300 ms to reveal an existing mode. */
+    fun providerHide(duration: Long, defaultHide: Long, now: Long): Boolean {
+        when (duration) {
+            -1L, defaultHide -> providerHoldingToolbar = true
+            300L -> {
+                if (!providerHoldingToolbar) return false
+                providerHoldingToolbar = false
+            }
+            else -> return false
+        }
+        if (providerHoldingToolbar) changed(now) else stableAfter = maxOf(stableAfter, now + maxOf(settleMs, duration))
+        return true
+    }
+
+    fun canShow(now: Long, pointerDown: Boolean): Boolean =
+        !pointerDown && !providerHoldingToolbar && now >= stableAfter
+
     fun remaining(now: Long): Long = (stableAfter - now).coerceAtLeast(0L)
 }
 

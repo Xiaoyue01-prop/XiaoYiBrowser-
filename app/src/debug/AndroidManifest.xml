@@ -3,5 +3,7 @@
         <!-- Empty, private window for the optical WebView / PixelCopy instrumentation fixture. -->
         <activity android:name="android.app.Activity" android:exported="false"
             android:theme="@android:style/Theme.Material.Light.NoActionBar"/>
+        <activity android:name=".NativeSelectionLabActivity" android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"/>
     </application>
 </manifest>

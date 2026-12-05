@@ -20,6 +20,23 @@ fun main() {
     test("popup movement settles without Activity touch events", s.canShow(1940, false))
     s.changed(2200)
     test("scroll resets settle window", !s.canShow(2439, false) && s.canShow(2440, false))
+    val popup = SelectionStability()
+    test("default provider hide is recognized", popup.providerHide(2000, 2000, 0))
+    test("stationary PopupWindow drag stays hidden past hide duration", !popup.canShow(4500, false))
+    popup.changed(4600)
+    test("geometry movement cannot release provider hold", !popup.canShow(5000, false))
+    test("unrecognized duration cannot release provider hold",
+        !popup.providerHide(500, 2000, 5000) && !popup.canShow(6000, false))
+    test("short provider hide releases the provider hold", popup.providerHide(300, 2000, 6000))
+    popup.changed(6010)
+    test("geometry change preserves provider release delay",
+        !popup.canShow(6299, false) && popup.canShow(6300, false))
+    test("Activity pointer still blocks after provider release", !popup.canShow(6300, true))
+    test("lone short hide does not invent a release", !popup.providerHide(300, 2000, 6400))
+    test("platform default sentinel can start the next drag",
+        popup.providerHide(-1, 2000, 6400) && !popup.canShow(9000, false))
+    test("new ActionMode starts without a stale provider hold",
+        SelectionStability().apply { changed(9000) }.canShow(9240, false))
     fun top(a:Int,b:Int,v1:Int=0,v2:Int=800) = SelectionPlacement.top(a,b,v1,v2,46,8,12,20)
     test("normal selection places above", top(300,400)==242)
     test("near top places below", top(20,90)==110)

@@ -19,6 +19,15 @@ import eightbitlab.com.blurview.BlurTarget
 import org.json.JSONTokener
 import kotlin.math.abs
 
+/** Defaults preserve the V1.2 native-toolbar suppression. Debug probes can isolate each part. */
+internal data class SelectionToolbarOptions(
+    val suppressWithHide: Boolean = true,
+    val parkContentRect: Boolean = true,
+    val parkedCoordinate: Int = SelectionNativeToolbarPolicy.parkedCoordinate,
+    val observeProviderHide: Boolean = true,
+    val trace: ((String) -> Unit)? = null
+)
+
 /** Retain native selection handles/actions; replace only the floating toolbar on WebView or Reader text. */
 internal class SelectionPillController(
     private val activity: Activity,
@@ -28,15 +37,16 @@ internal class SelectionPillController(
     private val allowed: (View) -> Boolean,
     private val translate: (String) -> Unit,
     private val search: (String) -> Unit,
-    private val message: (String) -> Unit
+    private val message: (String) -> Unit,
+    private val toolbarOptions: SelectionToolbarOptions = SelectionToolbarOptions()
 ) {
     private fun dp(v: Int) = (v * density + .5f).toInt()
     private var active: Session? = null
     private var pointerDown = false
     private var pillGesture = false
 
-    // Activity sees ordinary touches. Chromium handle PopupWindows may own their own stream;
-    // content-rect/scroll changes below independently cover those drags.
+    // The Activity sees ordinary touches. Chromium can hold the toolbar via ActionMode while a
+    // handle PopupWindow owns the stream, even with no content-rect or scroll changes.
     fun observeTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -97,10 +107,22 @@ internal class SelectionPillController(
         } }.getOrNull()
     }
 
-    fun wrap(source: View, callback: ActionMode.Callback): ActionMode.Callback? {
+    private fun session(source: View, callback: ActionMode.Callback): Session? {
         // Strict Summit-only floating selection: refuse unsupported sessions, never return the OEM callback.
         if (callback !is ActionMode.Callback2 || !allowed(source)) return null
         return Session(source, callback)
+    }
+
+    fun wrap(source: View, callback: ActionMode.Callback): ActionMode.Callback? = session(source, callback)
+
+    fun startWebActionMode(
+        source: View,
+        callback: ActionMode.Callback,
+        start: (ActionMode.Callback) -> ActionMode?
+    ): ActionMode? {
+        val session = session(source, callback) ?: return null
+        val platformMode = start(session) ?: return null
+        return session.webMode(platformMode)
     }
 
     val hasActiveSession: Boolean get() = active != null
@@ -166,6 +188,10 @@ internal class SelectionPillController(
         fun movement() {
             if (stopped) return
             stability.changed(now())
+            settleSurface()
+        }
+
+        private fun settleSurface() {
             hideSurface()
             source.removeCallbacks(settle)
             source.postDelayed(settle, stability.remaining(now()))
@@ -174,6 +200,7 @@ internal class SelectionPillController(
         private fun hideSurface() {
             val v = pill ?: return
             if (v.visibility != View.VISIBLE) return
+            toolbarOptions.trace?.invoke("pill hidden")
             AnimationSystem.cancel(v)
             v.visibility = View.INVISIBLE
             v.alpha = 1f; v.scaleX = 1f; v.scaleY = 1f
@@ -187,12 +214,28 @@ internal class SelectionPillController(
         }
         private val update = Runnable { if (!stopped && active === this) refresh() }
 
+        fun webMode(platformMode: ActionMode): ActionMode {
+            suppressNative(platformMode)
+            if (!toolbarOptions.observeProviderHide) return platformMode
+            return WebSelectionActionMode(platformMode) { duration ->
+                if (!stopped && active === this) {
+                    toolbarOptions.trace?.invoke("provider hide($duration)")
+                    if (stability.providerHide(
+                            duration, ViewConfiguration.getDefaultActionModeHideDuration(), now()
+                        )) settleSurface()
+                }
+                // Keep Chromium's own temporary toolbar requests in every comparison mode.
+                platformMode.hide(duration)
+            }
+        }
+
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             if (!native.onCreateActionMode(mode, menu)) return false
             active?.endSession()
             clearRetiring()
             active = this
             this.mode = mode
+            toolbarOptions.trace?.invoke("action mode created")
             stability.changed(now())
             // Hide before Android first lays out its floating toolbar, not after our view is built.
             // Keep the native toolbar hidden throughout the session, including startup.
@@ -215,14 +258,19 @@ internal class SelectionPillController(
             // gets a valid but offscreen rectangle, so it stays out-of-bounds even when
             // Chromium shortens its hide timer after dragging/scrolling. Handles and
             // native menu items remain untouched.
-            val parked = SelectionNativeToolbarPolicy.parkedCoordinate
-            outRect.set(parked, parked, parked + 1, parked + 1)
-            if (changed) movement()
+            if (toolbarOptions.parkContentRect) {
+                val parked = toolbarOptions.parkedCoordinate
+                outRect.set(parked, parked, parked + 1, parked + 1)
+            }
+            if (changed) {
+                toolbarOptions.trace?.invoke("selection rect changed")
+                movement()
+            }
             suppressNative(mode)
             source.removeCallbacks(update); source.post(update)
         }
         private fun suppressNative(mode: ActionMode, force: Boolean = true) {
-            if (stopped || active !== this) return
+            if (!toolbarOptions.suppressWithHide || stopped || active !== this) return
             // Some OEMs do not initialize the toolbar until after onCreateActionMode.
             // Retry at prepare/content-rect callbacks; never suppress it for a stopped session.
             if (!force && now() < nextNativeHide) return
@@ -230,6 +278,7 @@ internal class SelectionPillController(
             runCatching { mode.hide(2000L) }
         }
         override fun onDestroyActionMode(mode: ActionMode) {
+            toolbarOptions.trace?.invoke("action mode destroyed")
             generation++
             val animate = active === this && source.isAttachedToWindow && source.hasWindowFocus() &&
                 runCatching { allowed(source) }.getOrDefault(false)
@@ -337,6 +386,7 @@ internal class SelectionPillController(
             }
             val reappearing = surface.visibility != View.VISIBLE
             if (changed || reappearing) {
+                toolbarOptions.trace?.invoke("pill shown")
                 surface.visibility = View.VISIBLE
                 surface.scaleX = .88f; surface.scaleY = .88f; surface.alpha = 0f
                 AnimationSystem.scaleTo(surface, 1f, 1f, AnimationSystem.PRESS_RELEASE)
