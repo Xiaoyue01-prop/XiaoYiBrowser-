@@ -427,6 +427,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun updateNav() = this@MainActivity.updateNav()
         override fun injectInsets() = pageEdge.injectInsets()
         override fun adaptiveStart(view: WebView, url: String) {
+            selectionSmooth.end(view)
             adaptiveViewport.start(view, url)
             if (this@MainActivity::ambientBottom.isInitialized && this@MainActivity::web.isInitialized && view === web) {
                 applyAdaptiveLayout()
@@ -503,6 +504,20 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun press(v: View, scale: Float) = AnimationSystem.press(v, scale)
 
     private lateinit var menu: MenuController
+    private val selectionSmoothProviderMajor by lazy {
+        WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0
+    }
+    private val selectionSmooth by lazy(LazyThreadSafetyMode.NONE) {
+        SelectionSmoothViewport(
+            allow = { view ->
+                ::web.isInitialized && view === web && view.isShown && !isActivityDestroyed &&
+                    toolbar.isCreated && !isLockUiActive() && !isFullscreenVideoShowing() &&
+                    !isInPictureInPictureMode && !addressIme.addressSession && addressIme.pageBottom == 0 &&
+                    readerModeController?.isActive != true && !(::menu.isInitialized && menu.isOpen)
+            },
+            insetsChanged = { if (::blurTarget.isInitialized) ViewCompat.requestApplyInsets(blurTarget) }
+        )
+    }
     private val selectionPill by lazy(LazyThreadSafetyMode.NONE) {
         SelectionPillController(
             activity = this, root = { root }, blurTarget = { blurTarget }, density = d,
@@ -514,7 +529,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             },
             translate = { value -> if (::menu.isInitialized) menu.showSelectedTranslation(value) },
             search = { value -> openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value)) },
-            message = ::toast
+            message = ::toast,
+            onWebSelection = { owner, started ->
+                if (started) selectionSmooth.start(owner) else selectionSmooth.end(owner)
+            }
         )
     }
     private var contextMenuController: ContextMenuController? = null
@@ -941,7 +959,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         // báo cho WebView inset trên/dưới bằng 0, nếu không trang tự thêm đệm safe-area (dock dày hơn).
         ViewCompat.setOnApplyWindowInsetsListener(blurTarget) { _, insets ->
             val adaptive = adaptiveBottomReserve() > 0
-            if (!adaptive && !addressIme.addressSession) insets else {
+            if (!adaptive && !addressIme.addressSession) {
+                selectionSmooth.apply(web, insets, insetBottom, dp(SelectionSmoothPolicy.RESERVE_DP),
+                    adaptive, addressIme.addressSession, selectionSmoothProviderMajor)
+            } else {
                 val builder = WindowInsetsCompat.Builder(insets)
                 if (adaptive) {
                     val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -1591,6 +1612,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         contextMenuController?.dismiss(false)
         if (::pageTransition.isInitialized) pageTransition.cancelNow()
         val previous = if (::web.isInitialized) web else null
+        if (previous != null && tab.webView !== previous) selectionPill.close()
         val target = tabWebViewLifecycle.attach(tab, blurTarget, previous)
         if (previous !== target) {
             orbController?.cancelLiveCardGesture()

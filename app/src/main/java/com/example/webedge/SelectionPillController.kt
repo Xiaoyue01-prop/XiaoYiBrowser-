@@ -38,7 +38,8 @@ internal class SelectionPillController(
     private val translate: (String) -> Unit,
     private val search: (String) -> Unit,
     private val message: (String) -> Unit,
-    private val toolbarOptions: SelectionToolbarOptions = SelectionToolbarOptions()
+    private val toolbarOptions: SelectionToolbarOptions = SelectionToolbarOptions(),
+    private val onWebSelection: (WebView, Boolean) -> Unit = { _, _ -> }
 ) {
     private fun dp(v: Int) = (v * density + .5f).toInt()
     private var active: Session? = null
@@ -235,6 +236,7 @@ internal class SelectionPillController(
             clearRetiring()
             active = this
             this.mode = mode
+            if (source is WebView) onWebSelection(source, true)
             toolbarOptions.trace?.invoke("action mode created")
             stability.changed(now())
             // Hide before Android first lays out its floating toolbar, not after our view is built.
@@ -290,7 +292,10 @@ internal class SelectionPillController(
             source.removeCallbacks(tick); source.removeCallbacks(update); source.removeCallbacks(settle)
             val view = pill
             pill = null; items = emptyMap()
-            if (active === this) active = null
+            if (active === this) {
+                active = null
+                if (source is WebView) onWebSelection(source, false)
+            }
             if (view != null) {
                 if (animate && view.visibility == View.VISIBLE) retire(view) else removeSurface(view)
             }

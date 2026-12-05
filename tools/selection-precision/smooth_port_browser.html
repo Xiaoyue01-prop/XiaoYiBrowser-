@@ -1,0 +1,55 @@
+<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Summit V1.5 Smooth port tests</title>
+<style>#results{position:fixed;top:0;right:0;background:white;z-index:8}.box{height:60px;overflow:auto}.box p{min-height:240px;margin:0}</style>
+<pre id="results">Running…</pre>
+<main><p id="page">Ordinary webpage selectable text</p>
+ <div id="box" class="box" style="scroll-behavior:auto!important"><p id="a">Nested selection A</p></div>
+ <div id="alternate" class="box"><p id="b">Nested selection B</p></div>
+ <input value="editable input"><p id="editor" contenteditable="true">Editable text</p>
+ <div style="height:150vh"></div>
+</main>
+<script>
+(async()=>{
+ const results=document.getElementById('results'), log=[];
+ try {
+  const source=await (await fetch('selection_smooth.js')).text();
+  const start=new Function('return ('+source+')')();
+  const $=id=>document.getElementById(id), root=document.documentElement, sel=window.getSelection();
+  const must=(condition,label)=>{
+    if(!condition) throw Error(label);
+    log.push('PASS '+label);results.textContent=log.join('\n');
+  };
+  const next=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  const choose=id=>{const node=$(id).firstChild;sel.setBaseAndExtent(node,0,node,5);};
+  const computed=el=>getComputedStyle(el).scrollBehavior;
+  const height=()=>[innerHeight,document.documentElement.clientHeight,document.documentElement.scrollHeight].join('/');
+  const initial=height();
+  must(start(1)===0 && computed(root)==='auto','No inert-page style override');
+  choose('page');must(start(1)===1 && computed(root)==='smooth','Non-editable selection enables smooth on root');
+  must(height()===initial && sel.toString()==='Ordin','Style preserves page geometry and selected range');
+  choose('a');await next();
+  must(computed($('box'))==='smooth' && computed($('alternate'))==='auto','Only the selected nested scroller changes');
+  choose('b');await next();
+  must(computed($('box'))==='auto' && $('box').style.getPropertyPriority('scroll-behavior')==='important','Previous nested override is restored exactly');
+  must(computed($('alternate'))==='smooth','New nested scroller becomes smooth');
+  sel.removeAllRanges();await next();
+  must(computed(root)==='auto' && computed($('alternate'))==='auto','Deselect restores styles');
+  $('editor').focus();choose('editor');
+  must(start(1)===0 && computed(root)==='auto','Editable DOM text does not activate selection mode');
+  $('editor').blur();choose('page');document.querySelector('input').focus();
+  must(start(1)===0 && computed(root)==='auto','Focused real input does not activate selection mode');
+  document.querySelector('input').blur();choose('page');
+  must(start(1)===1,'Refresh reactivates normal webpage selection');
+  root.style.setProperty('scroll-behavior','auto');
+  window.__summitSelectionSmoothV15.close();
+  must(root.style.getPropertyValue('scroll-behavior')==='auto' && !root.style.getPropertyPriority('scroll-behavior'),'Cleanup preserves a site change');
+  root.style.removeProperty('scroll-behavior');
+  document.querySelector('meta[name="viewport"]').content+=' , interactive-widget=resizes-content';
+  must(start(2)===2 && computed(root)==='smooth','Resize-content pages use CSS only, no virtual IME');
+  dispatchEvent(new Event('pagehide'));
+  must(window.__summitSelectionSmoothV15===undefined && computed(root)==='auto','Navigation disposes the style override');
+  results.textContent+='\nDONE';
+ } catch (e) { results.textContent=log.join('\n')+'\nFAIL '+e.message; }
+})();
+</script>
