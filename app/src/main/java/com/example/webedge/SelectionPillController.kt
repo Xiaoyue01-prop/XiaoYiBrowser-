@@ -105,6 +105,9 @@ internal class SelectionPillController(
 
     val hasActiveSession: Boolean get() = active != null
 
+    /** Match the actual selection owner, not merely an active session on another surface. */
+    fun hasActiveSessionFor(source: View): Boolean = active?.owns(source) == true
+
     fun close() {
         active?.endSession()
         pointerDown = false; pillGesture = false
@@ -150,6 +153,8 @@ internal class SelectionPillController(
         private var nextNativeHide = 0L
         private fun now() = android.os.SystemClock.uptimeMillis()
         private val settle = Runnable { if (!stopped && active === this) refresh() }
+
+        fun owns(view: View): Boolean = !stopped && source === view
 
         fun containsPill(x: Float, y: Float): Boolean {
             val v = pill ?: return false

@@ -188,7 +188,14 @@ internal class TabWebViewConfigurator(private val host: TabWebViewConfigHost) {
         )
         host.contextMenu?.attach(view)
         view.setOnScrollChangeListener { _, _, y, _, oldY ->
-            if (view !== host.web || host.isUrlBarFocused) return@setOnScrollChangeListener
+            // Keep browser chrome and its injected page insets stable while Chromium owns
+            // a selection. Normal scroll resumes the existing automatic pill behaviour
+            // after ActionMode ends. Never consume or synthesize a native handle gesture.
+            if (!SelectionScrollChromePolicy.allowAutomaticChange(
+                    currentTab = view === host.web,
+                    urlFocused = host.isUrlBarFocused,
+                    selectionActive = (view as? SummitWebView)?.selectionPill?.hasActiveSessionFor(view) == true
+                )) return@setOnScrollChangeListener
             val dy = y - oldY
             if (dy > 12) host.setBarHidden(true)
             else if (dy < -12 || y < 10) host.setBarHidden(false)

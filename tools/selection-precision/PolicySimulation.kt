@@ -37,5 +37,11 @@ fun main() {
     test("native anchor remains outside landscape screen", !nativeInBounds(240, 3200))
     test("native anchor remains outside scrolled reader", !nativeInBounds(-100_000, 3200))
     test("native anchor remains outside after toolbar hide expires", !nativeInBounds(0, 3200))
+    val policy = SelectionScrollChromePolicy
+    test("ordinary scroll can still resize chrome", policy.allowAutomaticChange(true, false, false))
+    test("active selection freezes automatic chrome changes", !policy.allowAutomaticChange(true, false, true))
+    test("background tab cannot resize chrome", !policy.allowAutomaticChange(false, false, false))
+    test("address editing retains existing guard", !policy.allowAutomaticChange(true, true, false))
+    test("normal chrome resumes on next scroll after selection ends", !policy.allowAutomaticChange(true, false, true) && policy.allowAutomaticChange(true, false, false))
     println("$total policy checks passed")
 }

@@ -31,3 +31,9 @@ internal object SelectionPlacement {
 internal object SelectionNativeToolbarPolicy {
     const val parkedCoordinate = -1_000_000
 }
+
+/** Scroll callbacks must not mutate the page layout or browser pill during native selection. */
+internal object SelectionScrollChromePolicy {
+    fun allowAutomaticChange(currentTab: Boolean, urlFocused: Boolean, selectionActive: Boolean): Boolean =
+        currentTab && !urlFocused && !selectionActive
+}
