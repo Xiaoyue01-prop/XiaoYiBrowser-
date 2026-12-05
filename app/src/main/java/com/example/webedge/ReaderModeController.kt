@@ -111,6 +111,7 @@ internal class ReaderModeController(
     // Reader uses the same Summit toolbar as web selection, but samples its own paper/text.
     private var readerSelection: SelectionPillController? = null
     fun closeSelection() { readerSelection?.close() }
+    fun observeSelectionTouch(event: android.view.MotionEvent) { readerSelection?.observeTouch(event) }
 
     private var readerBlurTarget: BlurTarget? = null
     private var paperView: View? = null

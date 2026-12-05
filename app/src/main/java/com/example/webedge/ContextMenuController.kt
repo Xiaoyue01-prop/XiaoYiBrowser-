@@ -4,8 +4,6 @@ import android.app.Activity
 import android.graphics.Color
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -24,16 +22,57 @@ import org.json.JSONTokener
 import java.util.WeakHashMap
 
 
-/**
- * Chạy từ đầu tài liệu. Long press lên liên kết/ảnh làm WebView bắt đầu kéo-thả
- * (hiện "bóng" chứa chữ + URL) nên onLongClick không bao giờ được gọi, nhất là với
- * kết quả Google (thẻ <a> bọc cả khối). Tắt kéo-thả cho a/img và bắt sự kiện
- * contextmenu để lấy đúng liên kết/ảnh tại điểm chạm.
- */
+/** One classifier for the native preflight and the trusted DOM contextmenu event. */
+internal const val SELECTION_HIT_JS = """
+(function(x,y){
+  var empty = {kind:'unknown',linkUrl:'',imageUrl:''};
+  try {
+    var el = document.elementFromPoint(x,y);
+    if (!el || !el.closest) return empty;
+    var a = el.closest('a[href]');
+    var link = a ? (a.href || '') : '';
+    var result = function(kind,image){return {kind:kind,linkUrl:link,imageUrl:image||''};};
+    var sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return result('text');
+    if (el.isContentEditable || el.closest('input,textarea,select')) return result('text');
+    var img = el.closest('img');
+    if (img) return result('image',img.currentSrc||img.src||'');
+    // A linked card is not a single link label. Check the actual glyph at the touch.
+    var caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(x,y) : null;
+    var n = caret && caret.startContainer;
+    if (n && n.nodeType === 3 && (el.contains(n) || n.parentElement === el)) {
+      var text = n.nodeValue || '';
+      var offset = caret.startOffset;
+      for (var i=Math.max(0,offset-1); i<Math.min(text.length,offset+1); i++) {
+        if (!/\S/.test(text.charAt(i))) continue;
+        var r = document.createRange(); r.setStart(n,i); r.setEnd(n,i+1);
+        var rects = r.getClientRects();
+        for (var j=0;j<rects.length;j++) {
+          var q=rects[j];
+          if (x<q.left-1 || x>q.right+1 || y<q.top-1 || y>q.bottom+1) continue;
+          if (!a) return result('text');
+          var block = a.querySelector('article,section,div,p,h1,h2,h3,h4,h5,h6,li,figure,summary,blockquote');
+          var display = getComputedStyle(a).display;
+          var label = (a.innerText || a.textContent || '').trim();
+          // Preserve explicit URLs and compact link labels; prefer selection for card prose.
+          if (/^(https?:\/\/|www\.)\S+$/i.test(label)) return result('link');
+          if (block || label.length>80 || (display!=='inline' && label.length>40)) return result('text');
+          return result('link');
+        }
+      }
+    }
+    if (a) return result('link');
+    return empty;
+  } catch(e) { return empty; }
+})
+"""
+
+/** Disable drag shadows without consuming native selection on text. */
 internal const val LONG_PRESS_JS = """
 (function(){
 if (window.__summitLongPress) return;
 window.__summitLongPress = true;
+var classify = $SELECTION_HIT_JS;
 try {
   var st = document.createElement('style');
   st.textContent = 'a,img{-webkit-user-drag:none !important;-webkit-touch-callout:none !important;}';
@@ -41,15 +80,12 @@ try {
 } catch (e) {}
 document.addEventListener('contextmenu', function(e){
   try {
-    var t = e.target;
-    if (!e.isTrusted || !t || !t.closest || !window.EdgeBridge || !EdgeBridge.longPress) return;
-    var img = t.closest('img');
-    var a = t.closest('a[href]');
-    var imgUrl = img ? (img.currentSrc || img.src || '') : '';
-    var linkUrl = a ? (a.href || '') : '';
-    if (!imgUrl && !linkUrl) return;
+    if (!e.isTrusted || !window.EdgeBridge || !EdgeBridge.longPress) return;
+    var hit = classify(e.clientX,e.clientY);
+    if (hit.kind !== 'link' && hit.kind !== 'image') return;
+    if (!hit.linkUrl && !hit.imageUrl) return;
     e.preventDefault();
-    EdgeBridge.longPress(linkUrl, imgUrl, e);
+    EdgeBridge.longPress(hit.linkUrl, hit.imageUrl, e);
   } catch (err) {}
 }, true);
 })();
@@ -71,7 +107,8 @@ class ContextMenuController(
     private val onFind: () -> Unit,
     private val isCurrentWebView: (WebView) -> Boolean,
     private val isPrivateWebView: (WebView) -> Boolean,
-    private val dialogs: () -> GlassDialogController
+    private val dialogs: () -> GlassDialogController,
+    private val selectionActive: () -> Boolean
 ) {
     private val visual = VisualIntelligenceController(
         activity,
@@ -89,6 +126,8 @@ class ContextMenuController(
     private var touchSequence = 0
     private var domTargetSequence = -1
     private var domTarget: DomTarget? = null
+    private var touchOwner: WebView? = null
+    private var touchPage: String? = null
     private var lastShownAt = 0L
     private val bridgeGestures = WeakHashMap<WebView, BridgeTouch>()
     private val bridgeTouchSlop = ViewConfiguration.get(activity).scaledTouchSlop * 1.5f
@@ -97,13 +136,13 @@ class ContextMenuController(
     private data class DomTarget(
         val linkUrl: String,
         val imageUrl: String,
-        val isDirectImage: Boolean,
-        val isAnchor: Boolean
+        val kind: String
     )
 
 
     fun invalidateBridgeGesture(view: WebView) {
         bridgeGestures.remove(view)
+        if (touchOwner === view) { touchOwner = null; domTarget = null; ++touchSequence }
     }
 
     /** Attach to each WebView. Returning false from touch preserves native scrolling/selection. */
@@ -115,6 +154,8 @@ class ContextMenuController(
                     val sequence = ++touchSequence
                     domTargetSequence = sequence
                     domTarget = null
+                    touchOwner = webView
+                    touchPage = webView.url
                     touchWebX = event.x
                     touchWebY = event.y
                     val rootLocation = IntArray(2)
@@ -124,32 +165,13 @@ class ContextMenuController(
                     touchX = webLocation[0] - rootLocation[0] + event.x
                     touchY = webLocation[1] - rootLocation[1] + event.y
 
-                    // Chuẩn bị hit-test DOM từ đầu cử chỉ. Khi WebView báo UNKNOWN_TYPE
-                    // ở thời điểm long-press, dữ liệu này thường đã sẵn sàng mà không
-                    // cần chặn thao tác chọn chữ mặc định.
-                    // MotionEvent coordinates are physical pixels; elementFromPoint expects
-                    // CSS pixels. Convert through both display density and the current page zoom.
                     val cssScale = cssCoordinateScale(webView)
                     val cssX = touchWebX / cssScale
                     val cssY = touchWebY / cssScale
-                    val script = """
-                        (function() {
-                            var el = document.elementFromPoint($cssX, $cssY);
-                            if (!el) return {linkUrl:"", imageUrl:"", isDirectImage:false};
-                            var tag = (el.tagName || "").toLowerCase();
-                            var img = tag === "img" ? el : null;
-                            var anchor = el.closest ? el.closest("a") : null;
-                            return {
-                                linkUrl: anchor ? (anchor.href || anchor.getAttribute("href") || "") : "",
-                                imageUrl: img ? (img.currentSrc || img.src || "") : "",
-                                isDirectImage: !!img,
-                                isAnchor: !!anchor
-                            };
-                        })();
-                    """.trimIndent()
+                    val script = "$SELECTION_HIT_JS($cssX,$cssY)"
                     runCatching {
                         webView.evaluateJavascript(script) { result ->
-                            if (sequence != touchSequence || domTargetSequence != sequence) return@evaluateJavascript
+                            if (sequence != touchSequence || domTargetSequence != sequence || touchOwner !== webView || touchPage != webView.url) return@evaluateJavascript
                             val info = runCatching { JSONObject(result.orEmpty()) }.getOrNull()
                                 ?: runCatching {
                                     val decoded = JSONTokener(result.orEmpty()).nextValue() as? String
@@ -159,8 +181,7 @@ class ContextMenuController(
                                 DomTarget(
                                     linkUrl = it.optString("linkUrl").orEmpty(),
                                     imageUrl = it.optString("imageUrl").orEmpty(),
-                                    isDirectImage = it.optBoolean("isDirectImage", false),
-                                    isAnchor = it.optBoolean("isAnchor", false)
+                                    kind = it.optString("kind", "unknown")
                                 )
                             }
                         }
@@ -176,63 +197,34 @@ class ContextMenuController(
             false
         }
         webView.setOnLongClickListener { view ->
-            if (android.os.SystemClock.uptimeMillis() - lastShownAt < 600L) return@setOnLongClickListener true
             val targetWebView = view as? WebView ?: return@setOnLongClickListener false
-            val hit = targetWebView.hitTestResult ?: return@setOnLongClickListener false
-            val extra = hit.extra.orEmpty().takeIf { isWebUrl(it) }
-
-            // SRC_IMAGE_ANCHOR_TYPE là liên kết có chứa ảnh, không đồng nghĩa
-            // với việc ngón tay đang chạm trực tiếp vào ảnh. Hỏi DOM đúng tọa độ
-            // để phân biệt chữ trong thẻ liên kết với chính thẻ <img>.
-            if (hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
-                val linkUrl = extra ?: return@setOnLongClickListener false
-                resolveLinkedImageHit(targetWebView, linkUrl)
-                return@setOnLongClickListener true
+            if (!isCurrentWebView(targetWebView) || selectionActive()) return@setOnLongClickListener false
+            val target = currentDomTarget(targetWebView)
+            // Missing/ambiguous DOM evidence is not permission to consume native selection.
+            if (target?.kind == "text" || target == null || target.kind == "unknown") {
+                return@setOnLongClickListener false
             }
-
-            val actions = when (hit.type) {
-                WebView.HitTestResult.SRC_ANCHOR_TYPE,
-                WebView.HitTestResult.ANCHOR_TYPE -> {
-                    val linkUrl = extra ?: return@setOnLongClickListener false
-                    linkActions(linkUrl)
-                }
-                WebView.HitTestResult.IMAGE_TYPE -> {
-                    val imageUrl = extra ?: return@setOnLongClickListener false
-                    showImage(targetWebView, imageUrl)
-                    return@setOnLongClickListener true
-                }
-                WebView.HitTestResult.PHONE_TYPE,
-                WebView.HitTestResult.EMAIL_TYPE,
-                WebView.HitTestResult.GEO_TYPE -> {
-                    if (hit.extra.isNullOrBlank()) return@setOnLongClickListener false
-                    listOf(Action("Sao chép", Icons.COPY) { onCopy(hit.extra.orEmpty()) })
-                }
-                WebView.HitTestResult.UNKNOWN_TYPE -> {
-                    // Một số trang dùng anchor JavaScript/không có href chuẩn khiến WebView
-                    // trả UNKNOWN_TYPE. Dùng kết quả DOM đã lấy từ ACTION_DOWN để vẫn bắt
-                    // được liên kết mà không chiếm long-press trên văn bản thông thường.
-                    val target = domTarget.takeIf { domTargetSequence == touchSequence }
-                        ?: return@setOnLongClickListener false
-                    val imageUrl = target.imageUrl.takeIf { target.isDirectImage && isWebUrl(it) }
-                    val linkUrl = target.linkUrl.takeIf { isWebUrl(it) }
-                    when {
-                        imageUrl != null -> { showImage(targetWebView, imageUrl); return@setOnLongClickListener true }
-                        linkUrl != null -> linkActions(linkUrl)
-                        target.isAnchor -> {
-                            // Với anchor dùng javascript: hoặc không có href chuẩn,
-                            // WebView cung cấp URL thực qua requestFocusNodeHref().
-                            resolveUnknownAnchorHit(targetWebView, target.linkUrl)
-                            return@setOnLongClickListener true
-                        }
-                        else -> return@setOnLongClickListener false
-                    }
-                }
-                // Let WebView perform native text selection for ordinary text/blank areas.
-                else -> return@setOnLongClickListener false
+            if (isShowing) return@setOnLongClickListener true
+            if (android.os.SystemClock.uptimeMillis() - lastShownAt < 600L) return@setOnLongClickListener false
+            val image = target.imageUrl.takeIf { target.kind == "image" && isWebUrl(it) }
+            val link = target.linkUrl.takeIf { target.kind == "link" && isWebUrl(it) }
+            // Keep native phone/email/geo actions for explicit links, not ordinary text.
+            val special = targetWebView.hitTestResult?.takeIf { target.kind == "link" &&
+                it.type in listOf(WebView.HitTestResult.PHONE_TYPE, WebView.HitTestResult.EMAIL_TYPE,
+                    WebView.HitTestResult.GEO_TYPE) && !it.extra.isNullOrBlank() }?.extra
+            if (image == null && link == null && special == null) return@setOnLongClickListener false
+            if (!consumeRecentBridgeGesture(targetWebView)) return@setOnLongClickListener false
+            when {
+                image != null -> { showImage(targetWebView, image); true }
+                link != null -> { show(linkActions(link)); true }
+                special != null -> { show(listOf(Action("Sao chép", Icons.COPY) { onCopy(special) })); true }
+                else -> false
             }
-            show(actions)
-            true
         }
+    }
+
+    private fun currentDomTarget(web: WebView): DomTarget? = domTarget.takeIf {
+        touchOwner === web && touchPage == web.url && domTargetSequence == touchSequence
     }
 
     /**
@@ -250,7 +242,13 @@ class ContextMenuController(
 
     /** Long press do script trong trang báo về (link/ảnh dưới ngón tay). Gọi trên luồng UI. */
     fun showFromDom(webView: WebView, linkUrl: String, imageUrl: String): Boolean {
+        if (!isCurrentWebView(webView) || selectionActive() || isShowing) return false
         if (android.os.SystemClock.uptimeMillis() - lastShownAt < 600L) return false
+        val target = currentDomTarget(webView)
+        if (target?.kind == "text") return false
+        // If preflight resolved a concrete object, require bridge agreement. Unknown can be an iframe.
+        if (target?.kind == "link" && (imageUrl.isNotEmpty() || linkUrl != target.linkUrl)) return false
+        if (target?.kind == "image" && imageUrl != target.imageUrl) return false
         // Phải giữ ngón tay đủ lâu cho một long-press thật; một lần chạm ngắn không thể bật menu bằng JS.
         val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
         if (!consumeRecentBridgeGesture(webView, minAgeMs = longPressTimeout)) return false
@@ -269,24 +267,9 @@ class ContextMenuController(
         value.startsWith("http://", ignoreCase = true) ||
             value.startsWith("https://", ignoreCase = true)
 
-    /** Physical WebView pixels -> CSS pixels (display density × page zoom). */
+    /** WebView.scale already includes device scale; do not multiply density twice. */
     private fun cssCoordinateScale(webView: WebView): Float {
-        val pageScale = webView.scale.takeIf { it > 0f } ?: 1f
-        return (density * pageScale).coerceAtLeast(1f)
-    }
-
-    private fun resolveUnknownAnchorHit(webView: WebView, fallbackUrl: String) {
-        val sequence = touchSequence
-        val handler = Handler(Looper.getMainLooper(), Handler.Callback { message ->
-            if (sequence == touchSequence) {
-                val returnedUrl = message.data?.getString("url").orEmpty()
-                val url = returnedUrl.takeIf { isWebUrl(it) }
-                    ?: fallbackUrl.takeIf { isWebUrl(it) }
-                if (url != null) show(linkActions(url))
-            }
-            true
-        })
-        runCatching { webView.requestFocusNodeHref(handler.obtainMessage()) }
+        return webView.scale.takeIf { it.isFinite() && it > 0f } ?: density.coerceAtLeast(1f)
     }
 
     private fun linkActions(url: String) = listOf(
@@ -327,61 +310,6 @@ class ContextMenuController(
         runCatching {
             val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
             activity.startActivity(android.content.Intent.createChooser(intent, null))
-        }
-    }
-
-    /**
-     * SRC_IMAGE_ANCHOR_TYPE chỉ cho biết anchor có ảnh con. Nó không cho biết
-     * ngón tay đang ở trên ảnh hay trên tiêu đề bên cạnh. Dùng elementFromPoint
-     * để phân loại đúng phần tử tại tọa độ long-press.
-     */
-    private fun resolveLinkedImageHit(webView: WebView, fallbackLinkUrl: String) {
-        val cssScale = cssCoordinateScale(webView)
-        val cssX = touchWebX / cssScale
-        val cssY = touchWebY / cssScale
-        val script = """
-            (function() {
-                var el = document.elementFromPoint($cssX, $cssY);
-                if (!el) return {isImage:false, imageUrl:"", linkUrl:""};
-                var img = el.closest ? el.closest("img") : null;
-                var anchor = el.closest ? el.closest("a[href]") : null;
-                return {
-                    isImage: !!img,
-                    imageUrl: img ? (img.currentSrc || img.src || "") : "",
-                    linkUrl: anchor ? (anchor.href || "") : ""
-                };
-            })();
-        """.trimIndent()
-
-        val requestToken = ++hitResolutionToken
-        val showFallback = { show(linkActions(fallbackLinkUrl)) }
-        runCatching {
-            webView.evaluateJavascript(script) { result ->
-                if (requestToken != hitResolutionToken) return@evaluateJavascript
-
-                val raw = result.orEmpty()
-                val info = runCatching { JSONObject(raw) }.getOrNull()
-                    ?: runCatching {
-                        val decoded = JSONTokener(raw).nextValue() as? String
-                        decoded?.let { JSONObject(it) }
-                    }.getOrNull()
-
-                val imageUrl = info?.optString("imageUrl").orEmpty()
-                val isImage = info?.optBoolean("isImage", false) == true &&
-                    imageUrl.isNotBlank() && isWebUrl(imageUrl)
-
-                if (isImage) {
-                    showImage(webView, imageUrl)
-                } else {
-                    val linkUrl = info?.optString("linkUrl")
-                        ?.takeIf { isWebUrl(it) } ?: fallbackLinkUrl
-                    show(linkActions(linkUrl))
-                }
-            }
-        }.onFailure {
-            // Không xác định được DOM thì ưu tiên menu liên kết, tuyệt đối không
-            // gắn nhầm thao tác tải ảnh cho phần chữ của một anchor.
-            if (requestToken == hitResolutionToken) showFallback()
         }
     }
 

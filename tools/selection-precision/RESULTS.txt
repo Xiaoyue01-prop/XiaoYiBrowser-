@@ -1,0 +1,32 @@
+PASS: plain -> text
+PASS: inline -> link
+PASS: url -> link
+PASS: title -> text
+PASS: desc -> text
+PASS: img -> image
+PASS: long -> text
+PASS: edit -> text
+PASS: editable -> text
+PASS: trusted contextmenu desc -> 0
+PASS: trusted contextmenu inline -> 1
+PASS: trusted contextmenu img -> 1
+PASS: trusted contextmenu plain -> 0
+PASS: active selection blocks link -> text
+PASS: synthetic contextmenu ignored -> 0
+PASS: after scroll -> text
+16 Chromium checks passed
+
+PASS: initial selection waits
+PASS: held touch never shows even after timeout
+PASS: release starts settle window
+PASS: shows after 240 ms
+PASS: repeated native handle movement never shows pill
+PASS: popup movement settles without Activity touch events
+PASS: scroll resets settle window
+PASS: normal selection places above
+PASS: near top places below
+PASS: full viewport selection uses pinned fallback
+PASS: selection longer than viewport uses pinned fallback
+PASS: clipped landscape viewport uses its own margin
+PASS: no room returns no surface, not a session command
+13 policy checks passed

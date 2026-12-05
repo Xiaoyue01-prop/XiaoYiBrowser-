@@ -19,7 +19,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -112,34 +111,54 @@ internal class NotifyMeSheetController(
         tones += update
         parent.addView(line, LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(10); bottomMargin = dp(10) })
     }
-    private fun button(value: String, primary: Boolean = false, action: () -> Unit): TextView = label(value, 15f, bold = true).apply {
+    private fun button(value: String, primary: Boolean = false, action: () -> Unit): TextView = TextView(activity).apply {
+        text = value
+        textSize = 15f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         gravity = Gravity.CENTER
         minHeight = dp(48)
-        setPadding(dp(12), dp(10), dp(12), dp(10))
         if (primary) {
-            // This control owns its inverse foreground. The global glass recolorer
-            // must not turn black text white on its white dark-mode background.
+            // Own both foreground and background. Do not register the generic label tone
+            // callback, which would replace the enabled/disabled text palette.
             GlassSystem.preserveForegroundPalette(this)
+            isForceDarkAllowed = false
             backgroundTintList = null
-            val disabledState = intArrayOf(-android.R.attr.state_enabled)
-            val normalState = intArrayOf()
-            val disabledFill = GradientDrawable().apply { cornerRadius = dp(28).toFloat() }
-            val enabledFill = GradientDrawable().apply { cornerRadius = dp(28).toFloat() }
-            background = StateListDrawable().apply {
-                addState(disabledState, disabledFill)
-                addState(normalState, enabledFill)
-            }
+            val states = arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf())
+            var appliedDark: Boolean? = null
             val update: (Int?) -> Unit = { color ->
                 val dark = GlassSystem.isDarkPage(color)
-                enabledFill.setColor(if (dark) Color.WHITE else Color.rgb(25, 26, 30))
-                disabledFill.setColor(if (dark) Color.rgb(63, 65, 73) else Color.rgb(224, 225, 230))
-                setTextColor(ColorStateList(arrayOf(disabledState, normalState), intArrayOf(
-                    if (dark) Color.rgb(202, 204, 212) else Color.rgb(82, 82, 88),
-                    if (dark) Color.rgb(25, 26, 30) else Color.WHITE
-                )))
+                if (appliedDark != dark) {
+                    val fill = ColorStateList(states, intArrayOf(
+                        if (dark) Color.rgb(63, 65, 73) else Color.rgb(224, 225, 230),
+                        if (dark) Color.WHITE else Color.rgb(25, 26, 30)
+                    ))
+                    // Initialize the complete stateful fill before attaching the drawable.
+                    // Avoid DrawableContainer children initialized as transparent, and let
+                    // GradientDrawable resolve enabled/disabled changes directly.
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(28).toFloat()
+                        setColor(fill)
+                    }
+                    backgroundTintList = null
+                    setTextColor(ColorStateList(states, intArrayOf(
+                        if (dark) Color.rgb(202, 204, 212) else Color.rgb(82, 82, 88),
+                        if (dark) Color.rgb(25, 26, 30) else Color.WHITE
+                    )))
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    refreshDrawableState()
+                    appliedDark = dark
+                }
             }
-            update(GlassSystem.currentPageBackground()); tones += update
-        } else surface(this, 28)
+            update(GlassSystem.currentPageBackground())
+            tones += update
+        } else {
+            val update: (Int?) -> Unit = { color -> setTextColor(GlassSystem.pagePrimaryText(color)) }
+            update(GlassSystem.currentPageBackground())
+            tones += update
+            surface(this, 28)
+        }
+        setPadding(dp(12), dp(10), dp(12), dp(10))
         setOnClickListener { if (allowed()) action() }
         AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
     }

@@ -973,7 +973,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             tabManager = tabManager,
             webProvider = { if (::web.isInitialized) web else null },
             pageBg = { pageBg },
-            canStart = { tabSwipeAvailable() },
+            canStart = { !selectionPill.hasActiveSession && tabSwipeAvailable() },
             strip = topFadeController.swipeStrip,
             onSwitch = { tab ->
                 // Thumbnail đã chụp lúc bắt đầu vuốt (trang nằm yên, đang hiện đủ). Lúc này WebView vừa bị
@@ -993,7 +993,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             iconColor = fg,
             webProvider = { if (::web.isInitialized) web else null },
             canStart = {
-                !isFullscreenVideoShowing() && !isInPictureInPictureMode && !urlBar.hasFocus() &&
+                !selectionPill.hasActiveSession && !isFullscreenVideoShowing() && !isInPictureInPictureMode && !urlBar.hasFocus() &&
                     !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing) &&
                     !(::menu.isInitialized && menu.isOpen)
             },
@@ -1175,7 +1175,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             isCurrentWebView = { candidate -> ::web.isInitialized && candidate === web &&
                 !isActivityDestroyed && !isLockUiActive() },
             isPrivateWebView = { candidate -> tabManager.getForWebView(candidate)?.isPrivate != false },
-            dialogs = { glassDialog }
+            dialogs = { glassDialog },
+            selectionActive = { selectionPill.hasActiveSession }
         )
         if (::web.isInitialized) contextMenuController?.attach(web)
         glassDialog = GlassDialogController(
@@ -1923,7 +1924,19 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         screenTranslate?.onTouch(ev)
         if (isLockUiActive()) return super.dispatchTouchEvent(ev)
         // Reader owns its native surface; do not feed taps into hidden browser chrome gestures.
-        if (readerModeController?.isActive == true) return super.dispatchTouchEvent(ev)
+        if (readerModeController?.isActive == true) {
+            readerModeController?.observeSelectionTouch(ev)
+            return super.dispatchTouchEvent(ev)
+        }
+        if (::web.isInitialized) {
+            selectionPill.observeTouch(ev)
+            if (selectionPill.hasActiveSession) {
+                // Cancel only browser gesture tracking; do not synthesize CANCEL into WebView.
+                pullRefresh?.setPageHandlesTouch(true)
+                if (::tabSwipe.isInitialized) tabSwipe.cancelNow()
+                return super.dispatchTouchEvent(ev)
+            }
+        }
         if (::menu.isInitialized && menu.isTranslationBannerShowing) return super.dispatchTouchEvent(ev)
         if (isFullscreenVideoShowing()) {
             when (ev.actionMasked) {

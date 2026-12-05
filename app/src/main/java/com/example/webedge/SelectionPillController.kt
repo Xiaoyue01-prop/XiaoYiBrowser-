@@ -32,6 +32,25 @@ internal class SelectionPillController(
 ) {
     private fun dp(v: Int) = (v * density + .5f).toInt()
     private var active: Session? = null
+    private var pointerDown = false
+    private var pillGesture = false
+
+    // Activity sees ordinary touches. Chromium handle PopupWindows may own their own stream;
+    // content-rect/scroll changes below independently cover those drags.
+    fun observeTouch(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pillGesture = active?.containsPill(event.rawX, event.rawY) == true
+                pointerDown = !pillGesture
+                if (pointerDown) active?.movement()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasDown = pointerDown
+                pointerDown = false; pillGesture = false
+                if (wasDown) active?.movement()
+            }
+        }
+    }
     private var retiring: FrameLayout? = null
     private val retireTimeout = Runnable { clearRetiring() }
 
@@ -88,6 +107,7 @@ internal class SelectionPillController(
 
     fun close() {
         active?.endSession()
+        pointerDown = false; pillGesture = false
         clearRetiring()
     }
 
@@ -125,12 +145,39 @@ internal class SelectionPillController(
         private var items = emptyMap<Action, MenuItem>()
         private var stopped = false
         private var generation = 0
-        private var startupAt = 0L
+        private val stability = SelectionStability()
+        private var geometry: List<Int>? = null
+        private var nextNativeHide = 0L
+        private fun now() = android.os.SystemClock.uptimeMillis()
+        private val settle = Runnable { if (!stopped && active === this) refresh() }
+
+        fun containsPill(x: Float, y: Float): Boolean {
+            val v = pill ?: return false
+            if (v.visibility != View.VISIBLE) return false
+            val r = Rect(); v.getGlobalVisibleRect(r)
+            return r.contains(x.toInt(), y.toInt())
+        }
+
+        fun movement() {
+            if (stopped) return
+            stability.changed(now())
+            hideSurface()
+            source.removeCallbacks(settle)
+            source.postDelayed(settle, stability.remaining(now()))
+        }
+
+        private fun hideSurface() {
+            val v = pill ?: return
+            if (v.visibility != View.VISIBLE) return
+            AnimationSystem.cancel(v)
+            v.visibility = View.INVISIBLE
+            v.alpha = 1f; v.scaleX = 1f; v.scaleY = 1f
+        }
         private val tick = object : Runnable {
             override fun run() {
                 if (stopped || active !== this@Session) return
                 refresh()
-                if (!stopped) source.postDelayed(this, 600L)
+                if (!stopped) source.postDelayed(this, 100L)
             }
         }
         private val update = Runnable { if (!stopped && active === this) refresh() }
@@ -141,7 +188,7 @@ internal class SelectionPillController(
             clearRetiring()
             active = this
             this.mode = mode
-            startupAt = android.os.SystemClock.uptimeMillis()
+            stability.changed(now())
             // Hide before Android first lays out its floating toolbar, not after our view is built.
             // Keep the native toolbar hidden throughout the session, including startup.
             suppressNative(mode)
@@ -157,14 +204,18 @@ internal class SelectionPillController(
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean = native.onActionItemClicked(mode, item)
         override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
             native.onGetContentRect(mode, view, outRect)
+            val changed = anchorView !== view || rect != outRect
             anchorView = view; rect.set(outRect)
+            if (changed) movement()
             suppressNative(mode)
             source.removeCallbacks(update); source.post(update)
         }
-        private fun suppressNative(mode: ActionMode) {
+        private fun suppressNative(mode: ActionMode, force: Boolean = true) {
             if (stopped || active !== this) return
             // Some OEMs do not initialize the toolbar until after onCreateActionMode.
             // Retry at prepare/content-rect callbacks; never suppress it for a stopped session.
+            if (!force && now() < nextNativeHide) return
+            nextNativeHide = now() + 900L
             runCatching { mode.hide(2000L) }
         }
         override fun onDestroyActionMode(mode: ActionMode) {
@@ -176,12 +227,12 @@ internal class SelectionPillController(
 
         private fun dispose(animate: Boolean = false) {
             stopped = true
-            source.removeCallbacks(tick); source.removeCallbacks(update)
+            source.removeCallbacks(tick); source.removeCallbacks(update); source.removeCallbacks(settle)
             val view = pill
             pill = null; items = emptyMap()
             if (active === this) active = null
             if (view != null) {
-                if (animate) retire(view) else removeSurface(view)
+                if (animate && view.visibility == View.VISIBLE) retire(view) else removeSurface(view)
             }
         }
         fun endSession() {
@@ -194,28 +245,34 @@ internal class SelectionPillController(
         }
 
         private fun refresh() {
-            // Unsupported providers/geometry end the session; never restore the OEM menu.
-            try { refreshSurface() } catch (_: RuntimeException) { endSession() }
+            // A temporary toolbar/layout failure must not destroy the native selection.
+            try { refreshSurface() } catch (_: RuntimeException) { hideSurface() }
         }
 
         private fun refreshSurface() {
             val current = mode ?: return
-            suppressNative(current) // Renew even while waiting for the initial content rect.
+            suppressNative(current, force = false) // Renew even while hidden or awaiting geometry.
             if (!source.isAttachedToWindow || !source.hasWindowFocus() || !allowed(source)) { endSession(); return }
-            val anchor = anchorView ?: run {
-                if (android.os.SystemClock.uptimeMillis() - startupAt >= 700L) endSession()
-                return
-            }
-            if (!anchor.isAttachedToWindow || rect.height() <= 0) { endSession(); return }
+            val anchor = anchorView ?: run { hideSurface(); return }
+            if (!anchor.isAttachedToWindow || rect.height() <= 0) { hideSurface(); return }
+            val anchorOrigin = IntArray(2); anchor.getLocationOnScreen(anchorOrigin)
+            val hostOrigin = IntArray(2); root().getLocationOnScreen(hostOrigin)
+            val window = Rect(); root().getWindowVisibleDisplayFrame(window)
+            val signature = listOf(rect.left, rect.top, rect.right, rect.bottom,
+                anchorOrigin[0], anchorOrigin[1], source.scrollX, source.scrollY,
+                hostOrigin[0], hostOrigin[1], window.left, window.top, window.right, window.bottom,
+                root().width, root().height)
+            if (geometry != signature) { geometry = signature; movement() }
+            if (!stability.canShow(now(), pointerDown)) { hideSurface(); return }
             val available = linkedMapOf<Action, MenuItem>()
             val nativeMenu = current.menu
             for (i in 0 until nativeMenu.size()) {
                 val item = nativeMenu.getItem(i)
                 if (item.isVisible && item.isEnabled) kind(item)?.let { available.putIfAbsent(it, item) }
             }
-            // If Chromium does not expose recognizable editing commands, end selection.
+            // Native editing commands can be temporarily unavailable while dragging.
             if (available.keys.none { it == Action.COPY || it == Action.PASTE || it == Action.ALL }) {
-                endSession(); return
+                hideSurface(); return
             }
             items = available
             val actions = Action.entries.filter { it in available ||
@@ -226,7 +283,7 @@ internal class SelectionPillController(
             val base = IntArray(2); host.getLocationOnScreen(base)
             val pos = IntArray(2); anchor.getLocationOnScreen(pos)
             // Both native content rect and view origins are converted to screen coordinates.
-            if (!visible.intersect(base[0], base[1], base[0] + host.width, base[1] + host.height)) { endSession(); return }
+            if (!visible.intersect(base[0], base[1], base[0] + host.width, base[1] + host.height)) { hideSurface(); return }
             val selection = Rect(rect).apply {
                 if (right <= left) right = left + 1 // insertion caret can be zero-width
                 offset(pos[0], pos[1])
@@ -236,15 +293,15 @@ internal class SelectionPillController(
             // Preserve the original WebView geometry (its own scroll offset is not a viewport origin).
             val sourceBounds = if (source is TextView) {
                 Rect().also {
-                    if (!source.getLocalVisibleRect(it)) { endSession(); return }
+                    if (!source.getLocalVisibleRect(it)) { hideSurface(); return }
                     it.offset(sourceOrigin[0], sourceOrigin[1])
                 }
             } else Rect(sourceOrigin[0], sourceOrigin[1], sourceOrigin[0] + source.width, sourceOrigin[1] + source.height)
             if (!sourceBounds.intersect(visible) || !Rect.intersects(selection, sourceBounds)) {
-                endSession(); return
+                hideSurface(); return
             }
-            if (source is TextView) selection.intersect(sourceBounds)
-            if (host.width <= dp(32) || visible.width() <= dp(32)) { endSession(); return }
+            selection.intersect(sourceBounds)
+            if (host.width <= dp(32) || visible.width() <= dp(32)) { hideSurface(); return }
             val maxWidth = minOf(host.width, visible.width()) - dp(24)
             val changed = pill == null || keys != actions
             if (changed) {
@@ -258,22 +315,18 @@ internal class SelectionPillController(
             val w = surface.measuredWidth.coerceIn(1, maxWidth)
             val h = dp(46)
             val left = (selection.centerX() - w / 2).coerceIn(visible.left + dp(12), visible.right - dp(12) - w)
-            val above = selection.top - h - dp(12)
-            val below = selection.bottom + dp(20)
-            val top = when {
-                above >= visible.top + dp(8) -> above
-                below + h <= visible.bottom - dp(8) -> below
-                // Select All in a long Reader article can span the entire viewport.
-                source is TextView && visible.height() >= h + dp(16) -> visible.top + dp(8)
-                else -> { endSession(); return }
-            }
+            val top = SelectionPlacement.top(selection.top, selection.bottom,
+                sourceBounds.top, sourceBounds.bottom, h, dp(8), dp(12), dp(20))
+                ?: run { hideSurface(); return }
             val lp = surface.layoutParams as FrameLayout.LayoutParams
             val x = left - base[0]; val y = top - base[1]
             if (lp.width != w || lp.leftMargin != x || lp.topMargin != y) {
                 lp.width = w; lp.height = h; lp.leftMargin = x; lp.topMargin = y
                 surface.layoutParams = lp
             }
-            if (changed) {
+            val reappearing = surface.visibility != View.VISIBLE
+            if (changed || reappearing) {
+                surface.visibility = View.VISIBLE
                 surface.scaleX = .88f; surface.scaleY = .88f; surface.alpha = 0f
                 AnimationSystem.scaleTo(surface, 1f, 1f, AnimationSystem.PRESS_RELEASE)
                 AnimationSystem.fade(surface, 1f, AnimationSystem.QUICK)
@@ -282,6 +335,7 @@ internal class SelectionPillController(
 
         private fun build(actions: List<Action>, host: FrameLayout) {
             val surface = GlassSystem.createGlassPill(activity, blurTarget(), density, GlassSystem.isDarkPage()).apply {
+                visibility = View.INVISIBLE
                 isFocusable = false; elevation = dp(16).toFloat()
                 contentDescription = "Menu văn bản"
             }
