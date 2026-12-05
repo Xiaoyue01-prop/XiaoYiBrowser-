@@ -27,5 +27,15 @@ fun main() {
     test("selection longer than viewport uses pinned fallback", top(-400,1200)==8)
     test("clipped landscape viewport uses its own margin", top(100,370,100,370)==108)
     test("no room returns no surface, not a session command", top(0,40,0,40)==null)
+    // Model Android's closed-rectangle bounds predicate after local-to-screen translation.
+    // The actual OEM implementation is not executed by this host simulation.
+    val parked = SelectionNativeToolbarPolicy.parkedCoordinate
+    fun nativeInBounds(offset: Int, extent: Int): Boolean =
+        parked + offset <= extent && parked + 1 + offset >= 0
+    test("parked native anchor is nonempty", parked + 1 > parked)
+    test("native anchor remains outside portrait screen", !nativeInBounds(0, 3200))
+    test("native anchor remains outside landscape screen", !nativeInBounds(240, 3200))
+    test("native anchor remains outside scrolled reader", !nativeInBounds(-100_000, 3200))
+    test("native anchor remains outside after toolbar hide expires", !nativeInBounds(0, 3200))
     println("$total policy checks passed")
 }

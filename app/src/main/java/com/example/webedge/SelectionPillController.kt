@@ -206,6 +206,12 @@ internal class SelectionPillController(
             native.onGetContentRect(mode, view, outRect)
             val changed = anchorView !== view || rect != outRect
             anchorView = view; rect.set(outRect)
+            // The real selection geometry belongs to Summit. Android's floating toolbar
+            // gets a valid but offscreen rectangle, so it stays out-of-bounds even when
+            // Chromium shortens its hide timer after dragging/scrolling. Handles and
+            // native menu items remain untouched.
+            val parked = SelectionNativeToolbarPolicy.parkedCoordinate
+            outRect.set(parked, parked, parked + 1, parked + 1)
             if (changed) movement()
             suppressNative(mode)
             source.removeCallbacks(update); source.post(update)

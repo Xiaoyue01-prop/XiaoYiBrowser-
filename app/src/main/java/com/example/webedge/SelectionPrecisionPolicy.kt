@@ -24,3 +24,10 @@ internal object SelectionPlacement {
         }
     }
 }
+
+/** Offscreen view-local anchor for the native floating toolbar only.
+ *  A nonempty rect avoids relying on special handling of empty/caret rectangles.
+ */
+internal object SelectionNativeToolbarPolicy {
+    const val parkedCoordinate = -1_000_000
+}

@@ -16,6 +16,7 @@ PASS: synthetic contextmenu ignored -> 0
 PASS: after scroll -> text
 16 Chromium checks passed
 
+V1.2 host Kotlin policy simulation (new run; Chromium DOM results above retained from V1):
 PASS: initial selection waits
 PASS: held touch never shows even after timeout
 PASS: release starts settle window
@@ -29,4 +30,9 @@ PASS: full viewport selection uses pinned fallback
 PASS: selection longer than viewport uses pinned fallback
 PASS: clipped landscape viewport uses its own margin
 PASS: no room returns no surface, not a session command
-13 policy checks passed
+PASS: parked native anchor is nonempty
+PASS: native anchor remains outside portrait screen
+PASS: native anchor remains outside landscape screen
+PASS: native anchor remains outside scrolled reader
+PASS: native anchor remains outside after toolbar hide expires
+18 policy checks passed
