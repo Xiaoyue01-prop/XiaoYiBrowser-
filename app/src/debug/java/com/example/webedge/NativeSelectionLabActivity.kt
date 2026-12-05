@@ -56,7 +56,8 @@ class NativeSelectionLabActivity : Activity() {
         RESERVE("Thêm khoảng trống đáy"),
         VIRTUAL_BOTTOM("Inset đáy ảo · 72dp", 72),
         VIRTUAL_SMOOTH("Smooth · 72dp (chuẩn)", 72, true),
-        SMOOTH_QUIET("Smooth · 72dp (đo nhẹ)", 72, true, true)
+        SMOOTH_QUIET("Smooth · 72dp (đo nhẹ)", 72, true, true),
+        SMOOTH_EDGE_BOOST("Smooth · 72dp (sát mép thử)", 72, true, true)
     }
 
     private lateinit var root: FrameLayout
@@ -187,9 +188,11 @@ class NativeSelectionLabActivity : Activity() {
     private fun openRun() {
         destroyRun()
         lastMetrics = null
-        val mode = Mode.entries[modePicker.selectedItemPosition]
         val page = if (pagePicker.selectedItemPosition == 0) "document" else "container"
         viewport = Viewport.entries[viewportPicker.selectedItemPosition]
+        val edgeBoost = viewport == Viewport.SMOOTH_EDGE_BOOST
+        if (edgeBoost) modePicker.setSelection(Mode.V14.ordinal)
+        val mode = if (edgeBoost) Mode.V14 else Mode.entries[modePicker.selectedItemPosition]
         observeTouch = touchPicker.isChecked
         clip = clipPicker.isChecked
         root.rootWindowInsets?.let(::updateHostBounds)
@@ -200,6 +203,7 @@ class NativeSelectionLabActivity : Activity() {
         val view = if (mode == Mode.PLAIN) WebView(this) else SummitWebView(this)
         web = view
         updateMetricsLabel()
+        var providerHeld = false
         if (view is SummitWebView && mode != Mode.SUMMIT_BARE) {
             selection = SelectionPillController(
                 activity = this, root = { root }, blurTarget = { host }, density = density,
@@ -207,11 +211,26 @@ class NativeSelectionLabActivity : Activity() {
                 translate = { Toast.makeText(this, "Dịch (đối chứng)", Toast.LENGTH_SHORT).show() },
                 search = { Toast.makeText(this, "Tìm kiếm (đối chứng)", Toast.LENGTH_SHORT).show() },
                 message = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
-                toolbarOptions = mode.toolbarOptions { if (!viewport.quiet) log(it) }
+                toolbarOptions = mode.toolbarOptions { event ->
+                    if (!viewport.quiet) log(event)
+                    if (edgeBoost && web === view) {
+                        val duration = event.takeIf { it.startsWith("provider hide(") }
+                            ?.removePrefix("provider hide(")?.removeSuffix(")")?.toLongOrNull()
+                        val held = when {
+                            event == "action mode destroyed" || duration == 300L -> false
+                            duration == -1L || duration == android.view.ViewConfiguration.getDefaultActionModeHideDuration() -> true
+                            else -> providerHeld
+                        }
+                        if (held != providerHeld) {
+                            providerHeld = held
+                            view.evaluateJavascript("window.selectionLabEdge?.hold($held)", null)
+                        }
+                    }
+                }
             )
             view.selectionPill = selection
         }
-        // Identical in both engines. The local script records metrics; optional smooth CSS is fixture-only. It never commands scroll or selection.
+        // The opt-in edge experiment is restricted to the local fixture; controls are unchanged.
         view.settings.javaScriptEnabled = true
         val loader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -246,6 +265,7 @@ class NativeSelectionLabActivity : Activity() {
         root.requestApplyInsets()
         view.requestApplyInsets()
         val query = when {
+            edgeBoost -> "?smooth=1&quiet=1&edgeboost=1"
             viewport.quiet -> "?smooth=1&quiet=1"
             viewport.smooth -> "?smooth=1"
             else -> ""
@@ -267,9 +287,11 @@ class NativeSelectionLabActivity : Activity() {
         val frameP95 = m?.optDouble("frameP95Ms")?.takeIf { it.isFinite() }?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—"
         val frames = m?.optInt("frameCount", 0) ?: 0
         val gaps = m?.optInt("frameOver25", 0) ?: 0
+        val boost = if (viewport == Viewport.SMOOTH_EDGE_BOOST)
+            " · +" + (m?.optInt("boostCss") ?: 0) + "px (" + (m?.optString("boostState") ?: "chờ") + ")" else ""
         metricsLabel.text = "WebView: ${nativeH}dp · L: ${layoutH?.roundToInt() ?: "—"} / V: ${visualH?.roundToInt() ?: "—"} CSS\n" +
             "Δ L−V: $delta CSS · Cuộn: $doc / $box\n" +
-            "Tốc độ: $current · đỉnh: $peak CSS/s\n" +
+            "Tốc độ: $current · đỉnh: $peak CSS/s$boost\n" +
             "rAF p95: $frameP95 ms · >25ms: $gaps/$frames"
     }
 

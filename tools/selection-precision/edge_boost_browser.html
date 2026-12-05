@@ -1,0 +1,55 @@
+<!doctype html><meta charset="utf-8">
+<title>Selection Lab Chromium tests</title>
+<style>
+html,body { margin:0; }
+#results { position:fixed; z-index:5; top:8px; left:12px; background:#fff; color:#171717; font:16px/1.5 monospace; padding:12px; white-space:pre-wrap; max-width:85vw; }
+main p { height:12px; line-height:12px; margin:0; font:10px/12px monospace; }
+body.nested {overflow:hidden}
+body.nested main { position:absolute; top:50px; left:0; right:0; bottom:0; overflow:auto; }
+</style>
+<pre id="results">Running…</pre><main></main>
+<script>
+const p = document.getElementById('results'), main = document.querySelector('main');
+for(let i=0;i<750;i++){ const line=document.createElement('p');line.textContent='Dòng '+i+' — Selection Lab';main.append(line); }
+const nested=new URLSearchParams(location.search).has('nested');
+if(nested){document.body.classList.add('nested');main.id='scroller';}
+// Attach with the actual fixture DOM late so that the nested id is in place.
+const edgeScript=document.createElement('script');
+edgeScript.src='edge-boost.js';document.body.append(edgeScript);
+edgeScript.onload=async()=>{
+ const target=nested?main:window, read=()=>nested?main.scrollTop:scrollY;
+ const next=()=>new Promise(r=>requestAnimationFrame(r));
+ const active=window.selectionLabEdge, log=[];
+ const must=(ok,label)=>{ if(!ok) throw Error(label);log.push('PASS '+label);p.textContent=log.join('\n');};
+ function expand() {
+   const bottom=(visualViewport?.height ?? innerHeight)-(nested?50:0);
+   const row=Math.floor((read()+bottom-1)/12);
+   getSelection().setBaseAndExtent(main.firstChild.firstChild,0,main.children[row].firstChild,6);
+ }
+ async function run(count,move=true){
+   for(let i=0;i<count;i++){ await next(); if(move){target.scrollBy({top:6,behavior:'instant'});expand();} }
+   await next();
+ }
+ try {
+   target.scrollTo({top:0,behavior:'instant'});expand();await next();await next();
+   must(getSelection().toString().length>10,'Real noncollapsed DOM selection');
+   const before=read();
+   await run(25);
+   must(read()-before===150 && (!active || active.stats().boostCss===0),'No extra scrolling without provider drag');
+   if(active){
+     active.hold(true);
+     const before=read();await run(90);
+     must(read()-before>540 && active.stats().boostCss>0,'Edge boost adds real scroll in '+(nested?'nested container':'document'));
+     must(!getSelection().isCollapsed,'Selection stays noncollapsed');
+     if(nested)must(scrollY===0,'Nested case does not move the document');
+     const stopped=read();await run(20,false);
+     must(read()===stopped,'No self-sustaining motion with handle stationary');
+     active.hold(false);
+     const end=read(), amount=active.stats().boostCss;
+     await run(25);
+     must(read()-end===150 && active.stats().boostCss===amount,'No extra scroll after provider release');
+   } else must(true,'Control mode remains unchanged');
+   p.textContent+='\nDONE';
+ }catch(e){p.textContent+='\nFAIL '+e.message;}
+};
+</script>

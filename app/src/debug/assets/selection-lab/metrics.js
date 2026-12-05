@@ -70,7 +70,7 @@
     layoutH: document.documentElement.clientHeight,
     viewportH: window.visualViewport?.height ?? window.innerHeight,
     collapsed: window.getSelection()?.isCollapsed ?? true,
-    speedCss: Math.round(speed), peakCss: Math.round(peak), smooth, quiet, ...frameStats()
+    speedCss: Math.round(speed), peakCss: Math.round(peak), smooth, quiet, ...frameStats(), ...window.selectionLabEdge?.stats()
     }));
   };
   function tick() {
