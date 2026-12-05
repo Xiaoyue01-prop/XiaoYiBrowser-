@@ -67,7 +67,7 @@ internal class SelectionSmoothViewport(private val allow: (WebView) -> Boolean,
         if (!SelectionSmoothPolicy.virtualBottomAllowed(providerMajor, adaptive, addressSession,
                 insets.isVisible(ime) || insets.getInsets(ime).bottom > 0)) return insets
         return WindowInsetsCompat.Builder(insets)
-            .setInsets(ime, Insets.of(0, 0, barBottom + reservePx))
+            .setInsets(ime, Insets.of(0, 0, 0, barBottom + reservePx))
             .setVisible(ime, true)
             .build()
     }
