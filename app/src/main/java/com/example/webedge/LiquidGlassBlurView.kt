@@ -166,8 +166,13 @@ half4 main(float2 p) {
         if (clipContour > 0.5) return half4(0.0);
         return backdrop.eval(p);
     }
-    float2 original = unwarp(normalized, contourWarp);
-    v = original * h;
+    // Uniform fast path: no inverse warp or normal correction for round-rect motion.
+    bool warped = contourWarp.x != 0.0 || contourWarp.y != 0.0;
+    float2 original = normalized;
+    if (warped) {
+        original = unwarp(normalized, contourWarp);
+        v = original * h;
+    }
     float2 q = abs(v) - (h - corner);
     float2 arc = max(q, 0.0);
     float arcLength = length(arc);
@@ -183,7 +188,7 @@ half4 main(float2 p) {
         (q.x > q.y ? float2(1,0) : float2(0,1));
     n *= sign(v);
     // Transform the surface normal by the inverse transpose of the warp Jacobian.
-    n = normalize(n / max(float2(0.8), 1.0 - 2.0 * contourWarp * original));
+    if (warped) n = normalize(n / max(float2(0.8), 1.0 - 2.0 * contourWarp * original));
     float t = 1.0 - smoothstep(0.0, band, depth);
     float3 normal = normalize(float3(n * (1.45 * t), 1.0));
     // Physical displacement, in local pixels. The surface transform scales this

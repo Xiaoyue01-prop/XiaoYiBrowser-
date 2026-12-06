@@ -213,4 +213,29 @@ class LiquidGeometryTest {
             assertTrue(LiquidGeometry.contentRefraction(i/100f) in 0f..0.42f)
         }
     }
+    @Test
+    fun sourceCloseHandsOffBeforeContentBecomesMiniature() {
+        assertEquals(0f, LiquidGeometry.sourceCloseIconAlpha(1f), .0001f)
+        assertEquals(0f, LiquidGeometry.sourceCloseIconAlpha(.48f), .0001f)
+        assertEquals(.5f, LiquidGeometry.sourceCloseIconAlpha(.39f), .0001f)
+        assertEquals(1f, LiquidGeometry.sourceCloseIconAlpha(.30f), .0001f)
+        assertEquals(1f, LiquidGeometry.sourceCloseIconAlpha(0f), .0001f)
+        for (i in 1..100) {
+            assertTrue(LiquidGeometry.sourceCloseIconAlpha(i / 100f) <=
+                LiquidGeometry.sourceCloseIconAlpha((i - 1) / 100f))
+        }
+    }
+    @Test
+    fun interruptedOpenUsesCurrentProgressAsHandoffStart() {
+        for (i in 2..1000) {
+            val p = i / 1000f
+            val start = LiquidGeometry.sourceHandoffStart(p)
+            assertTrue(start > 0f && start <= .48f)
+            assertEquals(0f, LiquidGeometry.sourceCloseIconAlpha(p, start), .0001f)
+            assertEquals(1f, LiquidGeometry.sourceCloseIconAlpha(start * .625f, start), .0001f)
+            assertEquals(1f, LiquidGeometry.sourceCloseIconAlpha(0f, start), .0001f)
+        }
+        assertEquals(0f, LiquidGeometry.sourceHandoffStart(0f), 0f)
+        assertEquals(1f, LiquidGeometry.sourceCloseIconAlpha(0f, 0f), 0f)
+    }
 }

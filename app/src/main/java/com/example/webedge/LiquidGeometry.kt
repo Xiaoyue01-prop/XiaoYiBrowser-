@@ -77,6 +77,15 @@ internal object LiquidGeometry {
 
     private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
     private fun smooth(t: Float): Float = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+    /** Fade a closing menu into its real source before the content becomes a miniature. */
+    fun sourceHandoffStart(progress: Float): Float = progress.coerceIn(0f, .48f)
+
+    fun sourceCloseIconAlpha(progress: Float, start: Float = .48f): Float {
+        if (start <= 0f) return if (progress <= .001f) 1f else 0f
+        val end = start * .625f
+        return 1f - smooth((progress - end) / (start - end))
+    }
+
     private fun profile(p: Float): Key {
         val i = keys.indexOfFirst { it.p >= p }.coerceAtLeast(1)
         val a = keys[i - 1]; val b = keys[i]

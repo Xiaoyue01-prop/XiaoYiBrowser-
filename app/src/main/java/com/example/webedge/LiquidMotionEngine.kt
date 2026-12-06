@@ -106,6 +106,9 @@ internal object LiquidMotionEngine {
         var delayed: Runnable? = null
         var dismissing = false
         var sourceBase: FloatArray? = null
+        var sourceFadeActive = false
+        // A closing handoff stays active on reversal until both layers have crossed back.
+        var handoffStart = 0f
         var held = false
         var sourceScaleX = 1f
         var sourceScaleY = 1f
@@ -276,20 +279,43 @@ internal object LiquidMotionEngine {
         s.renderer.draw(f, content * content * (3f - 2f * content), s.p)
         val src = s.source?.get()
         val othersHolding = (hidden[src]?.owners ?: 0) > (if (s.held) 1 else 0)
-        val atSource =
-            !othersHolding && s.p <= .001f && src?.isShown == true && (s.held || src.alpha > .01f)
+        val sourceAlpha = s.sourceBase?.get(4) ?: hidden[src]?.alpha ?: src?.alpha ?: 0f
+        val canShowSource = !othersHolding && src?.isShown == true && sourceAlpha > .01f
+        // All real-source menus share the same reverse handoff. Virtual origins and the
+        // special compact-toolbar whole-pill anchor retain the regular contour close.
+        if (s.direction == 1f && s.p >= s.handoffStart) s.handoffStart = 0f
+        val earlyClose = s.handoffStart > 0f && canShowSource
+        val iconAlpha = if (earlyClose)
+            LiquidGeometry.sourceCloseIconAlpha(s.p, s.handoffStart) else 0f
+        val atSource = canShowSource && (s.p <= .001f || iconAlpha > 0f)
+        // Restore the real icon before acquiring a new hide lease, including on reversal.
+        if (!atSource) restoreSourceTransform(s)
         sourceVisible(s, atSource)
         if (atSource && src != null) {
             val base =
                 s.sourceBase
-                    ?: floatArrayOf(src.translationX, src.translationY, src.scaleX, src.scaleY)
+                    ?: floatArrayOf(src.translationX, src.translationY, src.scaleX, src.scaleY, src.alpha)
                         .also { s.sourceBase = it }
-            src.translationX = base[0] + s.offset.x * s.q
-            src.translationY = base[1] + s.offset.y * s.q
+            if (earlyClose) {
+                // Track the shrinking surface centre, not a separate animated path.
+                src.translationX = base[0] + f.x - (a.centerX() - s.target.centerX())
+                src.translationY = base[1] + f.y - (a.centerY() - s.target.centerY())
+                src.alpha = base[4] * iconAlpha
+                s.sourceFadeActive = true
+            } else {
+                if (s.sourceFadeActive) src.alpha = base[4]
+                s.sourceFadeActive = false
+                src.translationX = base[0] + s.offset.x * s.q
+                src.translationY = base[1] + s.offset.y * s.q
+            }
             src.scaleX = base[2] * (1f + (s.growth - 1f) * s.q)
             src.scaleY = base[3] * (1f + (s.growth - 1f) * s.q)
-        } else restoreSourceTransform(s)
-        v.alpha = if (atSource) 0f else 1f
+        }
+        v.alpha = when {
+            earlyClose -> 1f - iconAlpha
+            atSource -> 0f
+            else -> 1f
+        }
     }
 
     private fun restoreSourceTransform(s: Session) {
@@ -300,7 +326,9 @@ internal object LiquidMotionEngine {
             it.translationY = base[1]
             it.scaleX = base[2]
             it.scaleY = base[3]
+            if (s.sourceFadeActive && hidden[it] == null) it.alpha = base[4]
         }
+        s.sourceFadeActive = false
     }
 
     private fun sourceVisible(s: Session, visible: Boolean) {
@@ -346,6 +374,11 @@ internal object LiquidMotionEngine {
         stop(s)
         if (to == 1f) s.dismissing = false
         s.direction = to
+        if (to == 0f && s.source?.get() != null && s.sourceScaleX == 1f && s.sourceScaleY == 1f) {
+            // Closing during an unfinished open starts the fade at the current progress,
+            // rather than jumping immediately to an icon that was not yet visible.
+            if (s.handoffStart == 0f) s.handoffStart = LiquidGeometry.sourceHandoffStart(s.p)
+        }
         s.completion = end
         s.renderer.begin()
         refresh(s)
@@ -544,6 +577,7 @@ internal object LiquidMotionEngine {
         sourceVisible(s, true)
         s.followsCenter = false
         s.source = WeakReference(newSource)
+        s.handoffStart = 0f
         s.sourceScaleX = sourceScaleX
         s.sourceScaleY = sourceScaleY
         sourceVisible(s, !hideNewSource)
