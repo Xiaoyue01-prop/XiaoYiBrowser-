@@ -414,6 +414,17 @@ internal object LiquidMotionEngine {
             s.completionGate.arrived(generation)
             return
         }
+        // Only this engine's menu/capsule transitions need more time for the seven-stage
+        // geometry. Callers can still request a slower spring; leave shared press,
+        // gesture, toast/banner and dialog timing unchanged.
+        val paced = s.preset == Preset.MENU || s.preset == Preset.CAPSULE
+        val morphSpec = if (paced) AnimationSystem.SpringSpec(
+            maxOf(spec.response, if (to == 1f) .58f else .48f), spec.dampingRatio,
+        ) else spec
+        val basePopSpec = if (to == 1f) s.preset.pop else AnimationSystem.MENU_POP_BACK
+        val popSpec = if (paced) AnimationSystem.SpringSpec(
+            maxOf(basePopSpec.response, if (to == 1f) .30f else .32f), basePopSpec.dampingRatio,
+        ) else basePopSpec
         var popStarted = false
         fun startPop() {
             if (popStarted) return
@@ -422,7 +433,7 @@ internal object LiquidMotionEngine {
                 AnimationSystem.springFloat(
                     s.q,
                     to,
-                    if (to == 1f) s.preset.pop else AnimationSystem.MENU_POP_BACK,
+                    popSpec,
                     AnimationSystem.NORMALIZED_VALUE_MIN_CHANGE,
                     velocity = popVelocity,
                     onUpdate = {
@@ -442,7 +453,7 @@ internal object LiquidMotionEngine {
                 AnimationSystem.springFloat(
                     s.p,
                     to,
-                    spec,
+                    morphSpec,
                     AnimationSystem.NORMALIZED_VALUE_MIN_CHANGE,
                     velocity = morphVelocity,
                     onUpdate = {

@@ -86,12 +86,48 @@ internal object LiquidGeometry {
         return 1f - smooth((progress - end) / (start - end))
     }
 
+    // Shape-preserving cubic interpolation across the full profile. Unlike a separate
+    // smoothstep on each interval, the tangent at an interior key is shared by both
+    // neighbours, so motion does not repeatedly brake and re-accelerate.
+    private class Curve(val values: FloatArray) {
+        private val slopes = FloatArray(keys.size).also { m ->
+            for (i in 1 until keys.lastIndex) {
+                val h0 = keys[i].p - keys[i - 1].p
+                val h1 = keys[i + 1].p - keys[i].p
+                val d0 = (values[i] - values[i - 1]) / h0
+                val d1 = (values[i + 1] - values[i]) / h1
+                if (d0 * d1 > 0f) {
+                    val a = 2f * h1 + h0
+                    val b = h1 + 2f * h0
+                    m[i] = (a + b) / (a / d0 + b / d1)
+                }
+            }
+        }
+
+        fun at(i: Int, t: Float, h: Float): Float {
+            val t2 = t * t
+            val t3 = t2 * t
+            val a = values[i - 1]
+            val b = values[i]
+            val v = (2f * t3 - 3f * t2 + 1f) * a +
+                (t3 - 2f * t2 + t) * h * slopes[i - 1] +
+                (-2f * t3 + 3f * t2) * b + (t3 - t2) * h * slopes[i]
+            return v.coerceIn(minOf(a, b), maxOf(a, b))
+        }
+    }
+
+    private val travelCurve = Curve(FloatArray(keys.size) { keys[it].travel })
+    private val widthCurve = Curve(FloatArray(keys.size) { keys[it].w })
+    private val heightCurve = Curve(FloatArray(keys.size) { keys[it].h })
+    private val roundingCurve = Curve(FloatArray(keys.size) { keys[it].rounding })
+
     private fun profile(p: Float): Key {
         val i = keys.indexOfFirst { it.p >= p }.coerceAtLeast(1)
         val a = keys[i - 1]; val b = keys[i]
-        val t = smooth((p - a.p) / (b.p - a.p))
-        return Key(p, mix(a.travel, b.travel, t), mix(a.w, b.w, t),
-            mix(a.h, b.h, t), mix(a.rounding, b.rounding, t))
+        val h = b.p - a.p
+        val t = ((p - a.p) / h).coerceIn(0f, 1f)
+        return Key(p, travelCurve.at(i, t, h), widthCurve.at(i, t, h),
+            heightCurve.at(i, t, h), roundingCurve.at(i, t, h))
     }
 
     const val MAX_DEFORMATION = .10f

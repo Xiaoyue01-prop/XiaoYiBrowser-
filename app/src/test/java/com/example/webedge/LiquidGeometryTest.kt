@@ -238,4 +238,19 @@ class LiquidGeometryTest {
         assertEquals(0f, LiquidGeometry.sourceHandoffStart(0f), 0f)
         assertEquals(1f, LiquidGeometry.sourceCloseIconAlpha(0f, 0f), 0f)
     }
+    @Test
+    fun profileDoesNotStopAtInteriorExpansionKeys() {
+        // Compare width slopes immediately before/after each strictly increasing key.
+        fun width(p: Float): Float {
+            val c = frame(p, .75f).contour
+            return c.right - c.left
+        }
+        val e = .0005f
+        for (p in listOf(.16f, .32f, .52f, .72f)) {
+            val before = (width(p) - width(p-e)) / e
+            val after = (width(p+e) - width(p)) / e
+            assertTrue(before > 1f && after > 1f)
+            assertTrue(kotlin.math.abs(before-after) < maxOf(before, after) * .08f + 1f)
+        }
+    }
 }
