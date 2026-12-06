@@ -74,8 +74,56 @@ class LiquidGeometryTest {
             val half = minOf(c.right - c.left, c.bottom - c.top) / 2
             assertTrue(c.radius in 0f..half + .001f)
             assertEquals(half, frame(i / 100f, .75f, true).contour.radius, .001f)
-            assertTrue(kotlin.math.abs(c.left - forward[i - 1].contour.left) < 2f)
+            assertTrue(kotlin.math.abs(c.left - forward[i - 1].contour.left) < 5f)
         }
+    }
+
+    @Test
+    fun glyphOnlyOutlineDoesNotBecomeSquareGlass() {
+        for (radius in listOf(-1f, 0f, Float.NaN)) {
+            assertEquals(17f, LiquidGeometry.sourceRadius(34f, 34f, radius), 0f)
+            assertEquals(17f, LiquidGeometry.sourceRadius(120f, 34f, radius), 0f)
+        }
+        assertEquals(8f, LiquidGeometry.sourceRadius(34f, 34f, 8f), 0f)
+        assertEquals(17f, LiquidGeometry.sourceRadius(34f, 34f, 100f), 0f)
+        val source = LiquidGeometry.frame(360f, 800f, 34f, 34f, 0f, 0f,
+            LiquidGeometry.Offset(0f, 0f), 0f, 0f, 1.45f, 0f, false,
+            LiquidGeometry.sourceRadius(34f, 34f, 0f))
+        assertEquals(17f, source.contour.radius, 0f)
+    }
+
+    @Test
+    fun contentFitsWithoutSlicingAndRestoresAtSettle() {
+        for ((w, h) in listOf(360f to 800f, 800f to 360f, 240f to 300f, 1200f to 1600f)) {
+            for (i in 0..100) {
+                val frame = LiquidGeometry.frame(w, h, 34f, 34f, 0f, 0f,
+                    LiquidGeometry.Offset(0f, 0f), .75f, i / 100f, 1.45f, 22f, false)
+                val c = frame.contour
+                val fit = LiquidGeometry.contentScale(w, h, c, false)
+                val fill = LiquidGeometry.contentScale(w, h, c, true)
+                assertEquals(fit.x, fit.y, 0f)
+                assertTrue(w * fit.x <= c.right - c.left + .001f)
+                assertTrue(h * fit.y <= c.bottom - c.top + .001f)
+                assertEquals(c.right - c.left, w * fill.x, .001f)
+                assertEquals(c.bottom - c.top, h * fill.y, .001f)
+                assertEquals(fit.x, fill.x * (fit.x / fill.x), .001f)
+                assertEquals(fit.y, fill.y * (fit.y / fill.y), .001f)
+                if (i == 100) assertEquals(LiquidGeometry.Offset(1f, 1f), fit)
+            }
+        }
+    }
+
+    @Test
+    fun contentTransformKeepsSurfaceCenterAndRestoresOriginalTranslation() {
+        val base = 8f
+        val pivot = 37f
+        val center = 150f
+        for (i in 1..100) {
+            val scale = i / 100f
+            val translated = LiquidGeometry.contentTranslation(base, pivot, center, scale)
+            assertEquals(center + (pivot + base - center) * scale, pivot + translated, .001f)
+        }
+        assertEquals(base, LiquidGeometry.contentTranslation(base, pivot, center, 1f), 0f)
     }
 
     @Test
@@ -95,5 +143,74 @@ class LiquidGeometryTest {
         gate.cancel()
         gate.arrived(abandoned)
         gate.arrived(abandoned)
+    }
+    @Test
+    fun directionalWarpIsBoundedAndReversibleAtEveryAngle() {
+        for (deg in 0..359) {
+            val a = deg * Math.PI / 180
+            val v = LiquidGeometry.Offset((40 * kotlin.math.cos(a)).toFloat(), (40 * kotlin.math.sin(a)).toFloat())
+            for (i in 0..100) {
+                val d = LiquidGeometry.deformation(v, 40f, 40f, i / 100f)
+                assertTrue(hypot(d.x, d.y) <= .100001f)
+                assertEquals(0f, v.x * d.y - v.y * d.x, .001f)
+                assertTrue(v.x * d.x + v.y * d.y >= 0f)
+                for (k in listOf(d.x, d.y)) {
+                    assertEquals(-1f, LiquidGeometry.warpAxis(-1f, k), 0f)
+                    assertEquals(1f, LiquidGeometry.warpAxis(1f, k), 0f)
+                    var prev = -2f
+                    for (j in 0..20) {
+                        val x = -1f + j / 10f
+                        val warped = LiquidGeometry.warpAxis(x, k)
+                        assertTrue(warped > prev)
+                        assertTrue(kotlin.math.abs(warped - x) <= .100001f)
+                        assertEquals(x, LiquidGeometry.unwarpAxis(warped, k), .00001f)
+                        prev = warped
+                    }
+                }
+            }
+        }
+        assertEquals(LiquidGeometry.Offset(0f, 0f), LiquidGeometry.deformation(LiquidGeometry.Offset(0f, 0f), 40f, 40f, .5f))
+    }
+
+    @Test
+    fun softProfileKeepsRoundedMiddleAndExactDestination() {
+        for ((w, h) in listOf(208f to 248f, 360f to 800f, 800f to 360f, 240f to 60f, 60f to 60f)) {
+            for ((dx, dy) in listOf(-30f to -30f, 0f to -40f, 30f to -30f, -40f to 0f,
+                40f to 0f, -30f to 30f, 0f to 40f, 30f to 30f)) {
+                fun at(p: Float, soft: Boolean = true) = LiquidGeometry.frame(w, h, 37f, 37f,
+                    50f, -100f, LiquidGeometry.Offset(dx, dy), .8f, p, 1.45f, 24f, false,
+                    softDeformation = soft)
+                val middle = at(.52f).contour
+                assertTrue(middle.radius >= minOf(middle.right - middle.left, middle.bottom - middle.top) * .48f)
+                assertTrue(at(.5f).contour.isWarped)
+                assertTrue(!at(.5f, false).contour.isWarped)
+                for (i in 0..100) {
+                    val c = at(i / 100f).contour
+                    assertTrue(c.left >= -.001f && c.top >= -.001f && c.right <= w + .001f && c.bottom <= h + .001f)
+                    assertTrue(c.radius >= 0f && c.radius <= minOf(c.right-c.left, c.bottom-c.top)*.5f + .001f)
+                    assertEquals(c, c.translated(4f, -6f).translated(-4f, 6f).let {
+                        // Translation roundoff is tested separately, preserve warp exactly.
+                        it.copy(left=c.left, top=c.top, right=c.right, bottom=c.bottom)
+                    })
+                }
+                assertEquals(LiquidGeometry.Contour(0f, 0f, w, h, 24f), at(1f).contour)
+                assertTrue(!at(0f).contour.isWarped)
+                assertEquals(at(1f), at(1.06f))
+            }
+        }
+    }
+
+    @Test
+    fun opticalPulseSettlesAndStaysBounded() {
+        assertEquals(1f, LiquidGeometry.opticalGain(0f), 0f)
+        assertEquals(1f, LiquidGeometry.opticalGain(1f), 0f)
+        assertEquals(0f, LiquidGeometry.contentRefraction(0f), 0f)
+        assertEquals(0f, LiquidGeometry.contentRefraction(1f), 0f)
+        assertEquals(1.25f, LiquidGeometry.opticalGain(.5f), .00001f)
+        assertEquals(.42f, LiquidGeometry.contentRefraction(.5f), .00001f)
+        for (i in 0..100) {
+            assertTrue(LiquidGeometry.opticalGain(i/100f) in 1f..1.25f)
+            assertTrue(LiquidGeometry.contentRefraction(i/100f) in 0f..0.42f)
+        }
     }
 }

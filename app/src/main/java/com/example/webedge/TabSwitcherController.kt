@@ -1739,7 +1739,11 @@ class TabSwitcherController(
                 if (!LiquidMotionEngine.open(
                         container,
                         origin,
-
+                        // Backdrop fills the moving contour. Keep the tab grid and controls
+                        // proportional within it, rather than revealing a full-size slice.
+                        fillContent = true,
+                        contentViews = { listOf(target, glassOverlay) },
+                        proportionalContentViews = { listOf(cardsTarget, root) },
                         popScale = if (canPop) Constants.MENU_POP_SCALE else 1f,
                         popTowardTarget = if (canPop) Constants.MENU_POP_TOWARD else 0f,
                         popDelayMs = if (canPop) Constants.MENU_POP_DELAY_MS else 0L,

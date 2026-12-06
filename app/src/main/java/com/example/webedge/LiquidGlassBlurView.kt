@@ -36,6 +36,7 @@ internal open class LiquidGlassBlurView(
     private var effectHeight = 0
     private var transientBlurDp: Float? = null
     private var movingContour: LiquidGeometry.Contour? = null
+    private var movingGain = 1f
 
     /** Readable local material for transient cards, never changes toolbar or menu glass. */
     fun configureTransientMaterial(blurDp: Float) {
@@ -44,9 +45,10 @@ internal open class LiquidGlassBlurView(
         applyMaterialTint()
     }
 
-    fun setMovingContour(contour: LiquidGeometry.Contour?) {
-        if (movingContour == contour) return
+    fun setMovingContour(contour: LiquidGeometry.Contour?, gain: Float = 1f) {
+        if (movingContour == contour && movingGain == gain) return
         movingContour = contour
+        movingGain = if (contour != null) gain else 1f
         if (opticalActive) updateOpticalEffect(force = true)
     }
 
@@ -79,6 +81,7 @@ internal open class LiquidGlassBlurView(
     override fun onDetachedFromWindow() {
         clearOpticalEffect()
         movingContour = null
+        movingGain = 1f
         super.onDetachedFromWindow()
     }
 
@@ -104,7 +107,11 @@ internal open class LiquidGlassBlurView(
             val program = program ?: RuntimeShader(REFRACTION_AGSL).also { this.program = it }
             program.setFloatUniform("density", density)
             program.setFloatUniform("contentPass", 0f)
+            program.setFloatUniform("contentScale", 1f, 1f)
+            program.setFloatUniform("clipContour", if (movingContour != null) 1f else 0f)
             val contour = movingContour
+            program.setFloatUniform("contourWarp", contour?.warpX ?: 0f, contour?.warpY ?: 0f)
+            program.setFloatUniform("opticalGain", movingGain)
             val w = contour?.let { it.right - it.left } ?: width.toFloat()
             val h = contour?.let { it.bottom - it.top } ?: height.toFloat()
             program.setFloatUniform("viewSize", w, h)
@@ -139,20 +146,44 @@ uniform float2 surfaceCenter;
 uniform float density;
 uniform float corner;
 uniform float contentPass;
+uniform float2 contentScale;
+uniform float clipContour;
+uniform float2 contourWarp;
+uniform float opticalGain;
+
+// Inverse of x -> x + k*(1-x*x); stable also at k=0.
+float2 unwarp(float2 x, float2 k) {
+    float2 z = x - k;
+    return 2.0 * z / (1.0 + sqrt(max(float2(0.0), 1.0 - 4.0 * k * z)));
+}
 
 half4 main(float2 p) {
     float2 h = viewSize * 0.5;
-    float2 v = p - surfaceCenter;
+    float2 v = p * contentScale - surfaceCenter;
+    float2 normalized = v / max(h, float2(0.5));
+    // The warp preserves the rectangular bounds; reject outside before inversion.
+    if (abs(normalized.x) > 1.0 || abs(normalized.y) > 1.0) {
+        if (clipContour > 0.5) return half4(0.0);
+        return backdrop.eval(p);
+    }
+    float2 original = unwarp(normalized, contourWarp);
+    v = original * h;
     float2 q = abs(v) - (h - corner);
     float2 arc = max(q, 0.0);
     float arcLength = length(arc);
     float depth = corner - arcLength - min(max(q.x, q.y), 0.0);
     float band = min(16.0 * density, 0.68 * min(min(h.x,h.y), max(corner, density)));
-    if (depth < 0.0 || depth >= band) return backdrop.eval(p);
+    if (depth < 0.0) {
+        if (clipContour > 0.5) return half4(0.0);
+        return backdrop.eval(p);
+    }
+    if (depth >= band) return backdrop.eval(p);
 
     float2 n = arcLength > 0.001 ? arc / arcLength :
         (q.x > q.y ? float2(1,0) : float2(0,1));
     n *= sign(v);
+    // Transform the surface normal by the inverse transpose of the warp Jacobian.
+    n = normalize(n / max(float2(0.8), 1.0 - 2.0 * contourWarp * original));
     float t = 1.0 - smoothstep(0.0, band, depth);
     float3 normal = normalize(float3(n * (1.45 * t), 1.0));
     // Physical displacement, in local pixels. The surface transform scales this
@@ -170,7 +201,8 @@ half4 main(float2 p) {
     float peakSlope = 1.45 / sqrt(1.0 + 1.45 * 1.45);
     float bend = min(12.0 * density, band * 0.70) * peakSlope * rise * (1.0 - fall);
     float curvature = 1.0 + 0.18 * abs(2.0 * n.x * n.y);
-    if (contentPass > 0.0) return backdrop.eval(p - n * bend * contentPass);
+    bend *= opticalGain;
+    if (contentPass > 0.0) return backdrop.eval(p - n * bend * contentPass / contentScale);
     half4 c = backdrop.eval(p - n * bend * curvature);
     float grazing = 1.0 - normal.z;
     float light = dot(n, float2(-0.48,-0.877));

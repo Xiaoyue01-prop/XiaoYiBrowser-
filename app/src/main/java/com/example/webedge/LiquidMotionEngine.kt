@@ -147,6 +147,8 @@ internal object LiquidMotionEngine {
         originRect: RectF? = null,
         stableCapsule: Boolean = false,
         preset: Preset = Preset.MENU,
+        fillContent: Boolean = false,
+        proportionalContentViews: (() -> List<View>)? = null,
     ): Boolean {
         val target = boundsOnScreen(view) ?: return false
         sessions[view]?.let {
@@ -172,7 +174,9 @@ internal object LiquidMotionEngine {
             GlassMorphRenderer(
                 view,
                 glass as? LiquidGlassBlurView,
-                contentViews?.invoke().orEmpty(),
+                contentViews,
+                fillContent,
+                proportionalContentViews,
             )
         val s =
             Session(
@@ -216,9 +220,9 @@ internal object LiquidMotionEngine {
                 s.anchor = it
                 val outline = android.graphics.Outline()
                 source.outlineProvider?.getOutline(source, outline)
-                s.originRadius =
-                    if (!outline.isEmpty && outline.radius >= 0f) outline.radius
-                    else minOf(it.width(), it.height()) / 2
+                s.originRadius = LiquidGeometry.sourceRadius(
+                    it.width(), it.height(), if (outline.isEmpty) -1f else outline.radius,
+                )
                 s.renderer.sourceTint =
                     when (val bg = source.background) {
                         is android.graphics.drawable.ColorDrawable -> bg.color
@@ -266,6 +270,7 @@ internal object LiquidMotionEngine {
                 s.radius,
                 s.capsule,
                 s.originRadius,
+                OpticalRenderConfig.SOFT_MORPH,
             )
         val content = ((s.p - s.start) / s.span.coerceAtLeast(.001f)).coerceIn(0f, 1f)
         s.renderer.draw(f, content * content * (3f - 2f * content), s.p)
@@ -342,6 +347,7 @@ internal object LiquidMotionEngine {
         if (to == 1f) s.dismissing = false
         s.direction = to
         s.completion = end
+        s.renderer.begin()
         refresh(s)
         if (s.clips.isEmpty())
             s.clips = holdUnclipped(s.view) + s.source?.get()?.let(::holdUnclipped).orEmpty()

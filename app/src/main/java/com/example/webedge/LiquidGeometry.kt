@@ -2,6 +2,8 @@ package com.example.webedge
 
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 internal object LiquidGeometry {
     data class Offset(val x: Float, val y: Float)
@@ -12,7 +14,15 @@ internal object LiquidGeometry {
         val right: Float,
         val bottom: Float,
         val radius: Float,
-    )
+        // Normalized displacement of each half-axis, not a scale of the sampler.
+        val warpX: Float = 0f,
+        val warpY: Float = 0f,
+    ) {
+        val isWarped: Boolean get() = warpX != 0f || warpY != 0f
+        fun translated(dx: Float, dy: Float) = copy(
+            left = left + dx, top = top + dy, right = right + dx, bottom = bottom + dy,
+        )
+    }
 
     data class Frame(val contour: Contour, val x: Float, val y: Float)
 
@@ -33,9 +43,80 @@ internal object LiquidGeometry {
         return Offset(dx / distance * length, dy / distance * length)
     }
 
+    /** A glyph-only source has a rectangular default outline, not a glass contour. */
+    fun sourceRadius(width: Float, height: Float, outlineRadius: Float): Float {
+        val half = (minOf(width, height) * .5f).coerceAtLeast(0f)
+        return if (outlineRadius.isFinite() && outlineRadius > 0f)
+            outlineRadius.coerceAtMost(half) else half
+    }
+
+    /** Uniform fit for glyphs; full-surface layers can fill both dimensions. */
+    fun contentScale(width: Float, height: Float, contour: Contour, fill: Boolean): Offset {
+        val sx = ((contour.right - contour.left) / width.coerceAtLeast(1f)).coerceIn(.001f, 1f)
+        val sy = ((contour.bottom - contour.top) / height.coerceAtLeast(1f)).coerceIn(.001f, 1f)
+        val uniform = minOf(sx, sy)
+        return if (fill) Offset(sx, sy) else Offset(uniform, uniform)
+    }
+
+    /** Apply a scale about the surface centre without changing the child's saved pivot. */
+    fun contentTranslation(base: Float, pivotInParent: Float, center: Float, scale: Float): Float =
+        base * scale + (center - pivotInParent) * (1f - scale)
+
+    // The first Canvas concept's seven stages, normalized to source/destination size.
+    // Progress is still supplied by the existing two springs; this is not a second clock.
+    private data class Key(val p: Float, val travel: Float, val w: Float, val h: Float, val rounding: Float)
+    private val keys = arrayOf(
+        Key(0f, 0f, 0f, 0f, 0f),
+        Key(.16f, 0f, 6f/171f, 6f/211f, 0f),
+        Key(.32f, .21f, 14f/171f, 18f/211f, .025f),
+        Key(.52f, .65f, 74f/171f, 109f/211f, .012f),
+        Key(.72f, .90f, 148f/171f, 212f/211f, .19f),
+        Key(.88f, .99f, 176f/171f, 221f/211f, .934f),
+        Key(1f, 1f, 1f, 1f, 1f),
+    )
+
+    private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
+    private fun smooth(t: Float): Float = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+    private fun profile(p: Float): Key {
+        val i = keys.indexOfFirst { it.p >= p }.coerceAtLeast(1)
+        val a = keys[i - 1]; val b = keys[i]
+        val t = smooth((p - a.p) / (b.p - a.p))
+        return Key(p, mix(a.travel, b.travel, t), mix(a.w, b.w, t),
+            mix(a.h, b.h, t), mix(a.rounding, b.rounding, t))
+    }
+
+    const val MAX_DEFORMATION = .10f
+
+    /** A reversible bounded warp, zero at the outline extrema and at settle. */
+    fun warpAxis(x: Float, k: Float): Float = x + k * (1f - x * x)
+    fun unwarpAxis(x: Float, k: Float): Float =
+        2f * (x - k) / (1f + sqrt((1f - 4f * k * (x - k)).coerceAtLeast(0f)))
+
+    fun deformation(offset: Offset, sourceWidth: Float, sourceHeight: Float, progress: Float): Offset {
+        val length = hypot(offset.x, offset.y)
+        if (length <= .001f || progress <= 0f || progress >= 1f) return Offset(0f, 0f)
+        val wave = sin(Math.PI * progress).toFloat()
+        val strength = MAX_DEFORMATION * wave * wave *
+            (length / (minOf(sourceWidth, sourceHeight) * .5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        return Offset(offset.x / length * strength, offset.y / length * strength)
+    }
+
+    /** Optics peak during expansion, remain local to the rim, and restore exactly at settle. */
+    fun opticalGain(progress: Float): Float {
+        if (progress <= 0f || progress >= 1f) return 1f
+        val wave = sin(Math.PI * progress).toFloat()
+        return 1f + .25f * wave * wave
+    }
+
+    fun contentRefraction(progress: Float): Float {
+        if (progress <= 0f || progress >= 1f) return 0f
+        val wave = sin(Math.PI * progress).toFloat()
+        return .42f * wave * wave
+    }
+
     /**
-     * Local contour is centred on an unscaled sampling surface. Translation carries it outside its
-     * resting bounds.
+     * The concept profile retains the rounded intermediate shape and a late corner transition.
+     * Local dimensions stay inside the actual sampler; the whole surface can travel outside it.
      */
     fun frame(
         width: Float,
@@ -51,26 +132,31 @@ internal object LiquidGeometry {
         radius: Float,
         capsule: Boolean,
         originRadius: Float = minOf(sourceWidth, sourceHeight) / 2,
+        softDeformation: Boolean = true,
     ): Frame {
-        val p = progress.coerceIn(0f, 1.06f)
+        val p = progress.coerceIn(0f, 1f)
+        if (p == 1f) {
+            val half = minOf(width, height) * .5f
+            return Frame(Contour(0f, 0f, width, height, if (capsule) half else radius.coerceIn(0f, half)), 0f, 0f)
+        }
         val q = pop.coerceIn(0f, 1.12f)
+        val k = profile(p)
         val size = 1f + (growth - 1f) * q
-        val w = (width * p + sourceWidth * size * (1f - p)).coerceIn(1f, width)
-        val h = (height * p + sourceHeight * size * (1f - p)).coerceIn(1f, height)
+        val w = mix(sourceWidth * size, width, k.w).coerceIn(1f, width)
+        val h = mix(sourceHeight * size, height, k.h).coerceIn(1f, height)
         val half = minOf(w, h) * .5f
-        val fraction =
-            if (minOf(sourceWidth, sourceHeight) > 0f)
-                (2f * originRadius / minOf(sourceWidth, sourceHeight)).coerceIn(0f, 1f)
-            else 1f
-        val round = half * (fraction + (1f - fraction) * p.coerceAtMost(1f))
-        val r =
-            if (capsule) round else round + (radius.coerceIn(0f, half) - round) * p.coerceAtMost(1f)
+        val fraction = if (minOf(sourceWidth, sourceHeight) > 0f)
+            (2f * originRadius / minOf(sourceWidth, sourceHeight)).coerceIn(0f, 1f) else 1f
+        val round = half * mix(fraction, 1f, smooth(p / .32f))
+        val r = if (capsule) round else mix(round, radius.coerceIn(0f, half), k.rounding)
         val left = (width - w) * .5f
         val top = (height - h) * .5f
+        val d = if (softDeformation) deformation(offset, sourceWidth, sourceHeight, p) else Offset(0f, 0f)
+        val carry = 1f - smooth(p / .72f)
         return Frame(
-            Contour(left, top, left + w, top + h, r),
-            (sourceX + offset.x * q) * (1f - p),
-            (sourceY + offset.y * q) * (1f - p),
+            Contour(left, top, left + w, top + h, r, d.x, d.y),
+            sourceX * (1f - k.travel) + offset.x * q * carry,
+            sourceY * (1f - k.travel) + offset.y * q * carry,
         )
     }
 }

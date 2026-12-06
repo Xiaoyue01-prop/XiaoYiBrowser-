@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
@@ -53,7 +54,7 @@ import eightbitlab.com.blurview.BlurView
 object GlassSystem {
     /** Optional moving physical bounds, without scaling the drawable or the backdrop. */
     internal interface MorphBoundsTarget {
-        fun setMorphBounds(left: Float, top: Float, right: Float, bottom: Float, radius: Float)
+        fun setMorphBounds(contour: LiquidGeometry.Contour)
         fun clearMorphBounds()
     }
 
@@ -548,10 +549,13 @@ object GlassSystem {
         private val rect = RectF()
         private val movingBounds = RectF()
         private var moving = false
+        private var contour: LiquidGeometry.Contour? = null
+        private val movingPath = Path()
 
-        override fun setMorphBounds(left: Float, top: Float, right: Float, bottom: Float, radius: Float) {
-            movingBounds.set(left, top, right, bottom)
-            morphRadius = radius
+        override fun setMorphBounds(contour: LiquidGeometry.Contour) {
+            this.contour = contour
+            movingBounds.set(contour.left, contour.top, contour.right, contour.bottom)
+            morphRadius = contour.radius
             moving = true
             invalidateSelf()
         }
@@ -560,6 +564,7 @@ object GlassSystem {
             if (!moving) return
             moving = false
             morphRadius = null
+            contour = null
             invalidateSelf()
         }
 
@@ -570,6 +575,12 @@ object GlassSystem {
             paint.color = rim
             paint.alpha = (drawableAlpha * Color.alpha(rim) + 127) / 255
             val inset = paint.strokeWidth / 2f
+            val c = contour
+            if (moving && c != null && c.isWarped) {
+                LiquidContourPath.build(movingPath, c, inset)
+                canvas.drawPath(movingPath, paint)
+                return
+            }
             if (moving) rect.set(movingBounds) else rect.set(b)
             val halfW = rect.width() / 2f
             val halfH = rect.height() / 2f

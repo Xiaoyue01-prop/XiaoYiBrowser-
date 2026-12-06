@@ -300,7 +300,7 @@ internal class ReaderModeController(
                     springSpec = AnimationSystem.MENU_MORPH,
                     // Vỏ giấy đặc ngay từ banner; chữ và thanh công cụ hiện muộn hơn để không bị bóp méo khi vỏ còn nhỏ.
 
-                    contentViews = { listOfNotNull(scrollView, toolbar) },
+                    contentViews = { listOfNotNull(readerBlurTarget, toolbar) },
                     contentStart = 0.15f,
                     contentSpan = 0.4f
                 )
