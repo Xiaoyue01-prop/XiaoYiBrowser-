@@ -73,13 +73,11 @@ internal class OpticalGlassProbe(private val test: Instrumentation) {
             }
             capture { }.recycle()
             capture { shell.getLocationInWindow(origin) }.recycle()
-            if (OpticalRenderConfig.ENABLED) {
-                verifyRenderedEffect()
-                verifyClarity()
-                verifyFallback()
-                verifyEdgeTravel()
-                test.sendStatus(0, Bundle().apply { putString("stream", "PASS Android local shader pixels, foreground, V2.1/V3 core comparison and managed fallback\n") })
-            }
+            verifyRenderedEffect()
+            verifyClarity()
+            verifyFallback()
+            verifyEdgeTravel()
+            test.sendStatus(0, Bundle().apply { putString("stream", "PASS Android local shader pixels, foreground, V2.1/V3 core comparison and managed fallback\n") })
             val tile = coordinateGrid()
             test.runOnMainSync {
                 val target = root.getChildAt(0) as BlurTarget

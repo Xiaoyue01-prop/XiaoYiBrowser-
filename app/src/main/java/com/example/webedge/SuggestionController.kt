@@ -21,7 +21,7 @@ internal class SuggestionController(
     private val scope: CoroutineScope,
     private val input: EditText,
     private val container: LinearLayout,
-    private val blurView: View,
+    private val surface: android.widget.FrameLayout,
     private val searchEngine: () -> Int,
     private val repository: SuggestionRepository,
     private val mutedColor: Int,
@@ -63,11 +63,11 @@ internal class SuggestionController(
     private fun hideUi() {
         if (!isShown) return
         isShown = false
-        val offset = dp(12).toFloat()
-        AnimationSystem.disappear(blurView, offset)
-        // Giữ nguyên hàng cho tới khi list ẩn xong để bố cục không co lại giữa animation.
-        AnimationSystem.disappear(container, offset) {
-            if (!isShown) container.removeAllViews()
+        LiquidMotionEngine.close(surface) {
+            if (!isShown) {
+                surface.visibility = View.GONE
+                container.removeAllViews()
+            }
         }
     }
 
@@ -107,9 +107,8 @@ internal class SuggestionController(
 
         if (!isShown) {
             isShown = true
-            val offset = dp(12).toFloat()
-            AnimationSystem.appear(blurView, offset)
-            AnimationSystem.appear(container, offset)
+            surface.visibility = View.VISIBLE
+            LiquidMotionEngine.enter(surface, 24f, GlassSystem.Preset.SUGGESTIONS.radiusDp, LiquidMotionEngine.Preset.CAPSULE)
         }
     }
 }

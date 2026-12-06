@@ -222,19 +222,19 @@ class MenuController(
 
     /** Tâm (toạ độ màn hình) của thẻ menu đang mở; dùng làm đích dự phòng khi chưa có khung nảy. */
     private fun cardCenterOnScreen(): android.graphics.PointF? {
-        val b = menuCard?.let { OriginTransitionController.boundsOnScreen(it) } ?: return null
+        val b = menuCard?.let { LiquidMotionEngine.boundsOnScreen(it) } ?: return null
         return android.graphics.PointF(b.centerX(), b.centerY())
     }
 
     private fun startPillAbsorb(card: View) {
         val pill = coverView ?: return
         if (toolbarCompact || !pill.isShown || pill.alpha < 0.9f) return
-        val pillB = OriginTransitionController.boundsOnScreen(pill) ?: return
+        val pillB = LiquidMotionEngine.boundsOnScreen(pill) ?: return
         // Đích là khung nảy trên không (nơi thẻ đang bung ra), theo hướng mũi tên bạn vẽ.
-        val air = OriginTransitionController.popCenterOnScreen(card) ?: cardCenterOnScreen() ?: return
+        val air = LiquidMotionEngine.popCenterOnScreen(card) ?: cardCenterOnScreen() ?: return
         val base = floatArrayOf(pill.translationX, pill.translationY, pill.scaleX, pill.scaleY, pill.alpha)
         pillBase = base
-        if (pillClipHold == null) pillClipHold = OriginTransitionController.holdUnclipped(pill)
+        if (pillClipHold == null) pillClipHold = LiquidMotionEngine.holdUnclipped(pill)
         val dx = air.x - pillB.centerX()
         val dy = air.y - pillB.centerY()
         pill.postDelayed({
@@ -259,8 +259,8 @@ class MenuController(
             releasePillClip()
             return
         }
-        val btn = activeOrigin?.let { OriginTransitionController.boundsOnScreen(it) }
-        val pillB = OriginTransitionController.boundsOnScreen(pill)
+        val btn = activeOrigin?.let { LiquidMotionEngine.boundsOnScreen(it) }
+        val pillB = LiquidMotionEngine.boundsOnScreen(pill)
         AnimationSystem.cancel(pill)
         pill.translationX = b[0] + if (btn != null && pillB != null) btn.centerX() - pillB.centerX() else 0f
         pill.translationY = b[1] + if (btn != null && pillB != null) btn.centerY() - pillB.centerY() else 0f
@@ -304,14 +304,14 @@ class MenuController(
     }
 
     private fun releasePillClip() {
-        pillClipHold?.let { OriginTransitionController.releaseUnclipped(it) }
+        pillClipHold?.let { LiquidMotionEngine.releaseUnclipped(it) }
         pillClipHold = null
     }
 
     private fun coverMinWidthPx(): Int {
         if (toolbarCompact || kind == Kind.PAGE) return 0
-        val o = activeOrigin?.let { OriginTransitionController.boundsOnScreen(it) } ?: return 0
-        val c = coverView?.let { OriginTransitionController.boundsOnScreen(it) } ?: return 0
+        val o = activeOrigin?.let { LiquidMotionEngine.boundsOnScreen(it) } ?: return 0
+        val c = coverView?.let { LiquidMotionEngine.boundsOnScreen(it) } ?: return 0
         return (o.right - c.left).toInt() + dp(6)
     }
 
@@ -426,8 +426,8 @@ class MenuController(
         )
         // Keep the card almost invisible while BlurView draws its first real frame.
         card.alpha = 0.01f
-        card.scaleX = 0.8f
-        card.scaleY = 0.8f
+
+
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
         menuLayer = layer
         menuCard = card
@@ -441,17 +441,16 @@ class MenuController(
             // Đoạn 1: orb thu vào viên thuốc (orb tự lấy tâm viên thuốc qua absorbTarget).
             onVisibilityChanged()
             val radiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * d
-            val morphing = OriginTransitionController.open(
+            val morphing = LiquidMotionEngine.open(
                 card,
                 activeOrigin,
                 endCornerRadiusPx = radiusPx,
                 springSpec = AnimationSystem.MENU_MORPH,
                 // Vỏ kính mờ đặc ngay từ nút (không fade qua kính trong suốt); chỉ nội dung hiện muộn.
-                fadeIn = false,
-                // Giống MenuTabs: BlurView nằm trong thẻ nên bị scale/dịch cùng thẻ, vùng blur lệch
-                // và trễ so với vỏ. Bù ngược transform để lớp blur luôn đứng yên theo toạ độ cửa sổ
-                // (khớp WebView phía sau), còn thẻ chỉ đóng vai cửa sổ cắt bo góc đang bung ra.
-                counterTransformView = glass,
+
+
+
+                glass = glass,
                 contentViews = {
                     (0 until card.childCount).map { card.getChildAt(it) }.filter { it !== glass }
                 },
@@ -512,7 +511,7 @@ class MenuController(
         if (compact) {
             menuWasOpenBeforeCompact = true
             syncBlurFor(700)
-            val retargeted = OriginTransitionController.retargetSource(
+            val retargeted = LiquidMotionEngine.retargetSource(
                 card, pillAnchor, hideNewSource = false, sourceScaleX = 0.58f, sourceScaleY = 0.62f
             )
             if (retargeted) {
@@ -523,13 +522,13 @@ class MenuController(
                     AnimationSystem.scaleTo(source, AnimationSystem.COLLAPSE_SCALE, spec = AnimationSystem.MENU_MORPH_CLOSE)
                 }
             }
-            val morphed = retargeted && OriginTransitionController.collapseToSource(
+            val morphed = retargeted && LiquidMotionEngine.collapseToSource(
                 card, AnimationSystem.MENU_MORPH_CLOSE
             ) {
                 if (menuLayer === layer && toolbarCompact) layer.visibility = View.GONE
             }
             if (!morphed) {
-                OriginTransitionController.cancel(card)
+                LiquidMotionEngine.cancel(card)
                 activeOrigin?.let { source ->
                     AnimationSystem.fade(source, 0f, AnimationSystem.QUICK)
                     AnimationSystem.scaleTo(source, AnimationSystem.COLLAPSE_SCALE, spec = AnimationSystem.MENU_MORPH_CLOSE)
@@ -542,7 +541,7 @@ class MenuController(
             layer.visibility = View.VISIBLE
             relayout()
             syncBlurFor(900)
-            val morphed = OriginTransitionController.expandFromSource(
+            val morphed = LiquidMotionEngine.expandFromSource(
                 card, AnimationSystem.MENU_MORPH
             ) {
                 if (menuLayer === layer && !toolbarCompact) {
@@ -552,7 +551,7 @@ class MenuController(
                         AnimationSystem.spring(source, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)
                         AnimationSystem.spring(source, DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.MENU_MORPH)
                         AnimationSystem.scaleTo(source, 1f, 1f, AnimationSystem.MENU_MORPH)
-                        OriginTransitionController.retargetSource(card, source, hideNewSource = true)
+                        LiquidMotionEngine.retargetSource(card, source, hideNewSource = true)
                     }
                 }
             }
@@ -601,7 +600,7 @@ class MenuController(
         menuWasOpenBeforeCompact = false
         compactFallback = null
         if (card != null) {
-            OriginTransitionController.cancel(card)
+            LiquidMotionEngine.cancel(card)
             AnimationSystem.cancel(card)
         }
         restorePillNow()
@@ -637,7 +636,7 @@ class MenuController(
         // Menu đã nằm gọn trong Pill thì đóng thẳng lớp đang GONE, tránh fallback exit
         // làm thẻ nhỏ bật ngược ra ngoài khi người dùng nhấn Back trong lúc toolbar compact.
         if (toolbarCompact && layer.visibility != View.VISIBLE) {
-            OriginTransitionController.cancel(card)
+            LiquidMotionEngine.cancel(card)
             restorePillNow()
             root.removeView(layer)
             onVisibilityChanged()
@@ -649,7 +648,7 @@ class MenuController(
         }
         // Thu hồi: co ngược về nút ba chấm đã bung ra.
         syncBlurFor(600)
-        OriginTransitionController.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
+        LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
             root.removeView(layer)
             // Thẻ đã về lại nút: viên thuốc nảy ra trước, orb nảy ra sau.
             returnAbsorbed()
@@ -675,7 +674,7 @@ class MenuController(
         val card = menuCard ?: return
         layer.setPadding(0, host.insetTop + dp(12), 0, 0)
         val lp = card.layoutParams as FrameLayout.LayoutParams
-        val originBounds = activeOrigin?.takeIf { !toolbarCompact }?.let { OriginTransitionController.boundsOnScreen(it) }
+        val originBounds = activeOrigin?.takeIf { !toolbarCompact }?.let { LiquidMotionEngine.boundsOnScreen(it) }
         if (originBounds != null && root.width > 0 && root.height > 0) {
             // Neo góc dưới-phải của thẻ vào đúng góc dưới-phải của nút ba chấm: thẻ mọc lên trên và sang
             // trái, phủ luôn thanh dưới. Khung nút nằm gọn trong khung thẻ nên morph là nút lớn dần thành
@@ -686,10 +685,10 @@ class MenuController(
             // nút này, không bị lệch trái) và đáy thẻ ngang đáy viên thuốc. Nút menu trang vẫn nằm gọn trong
             // thẻ nên morph là nút lớn dần thành menu.
             val rightRef = if (kind == Kind.PAGE) {
-                originView?.let { OriginTransitionController.boundsOnScreen(it) } ?: originBounds
+                originView?.let { LiquidMotionEngine.boundsOnScreen(it) } ?: originBounds
             } else originBounds
             val bottomRef = if (kind == Kind.PAGE) {
-                coverView?.let { OriginTransitionController.boundsOnScreen(it) } ?: originBounds
+                coverView?.let { LiquidMotionEngine.boundsOnScreen(it) } ?: originBounds
             } else originBounds
             val right = rootLoc[0] + root.width - rightRef.right
             val bottom = rootLoc[1] + root.height - bottomRef.bottom
@@ -985,7 +984,7 @@ class MenuController(
             }
             isFocusable = true
             setOnClickListener {
-                if (translationBannerLayer !== layer || !DropletMotion.acceptsInput(card)) return@setOnClickListener
+                if (translationBannerLayer !== layer || !LiquidMotionEngine.acceptsInput(card)) return@setOnClickListener
                 dismissTranslationBanner()
                 // Không chạy lựa chọn cũ sau khi đổi tab, điều hướng hoặc rời Activity.
                 if (!activity.isFinishing && !activity.isDestroyed && activity.hasWindowFocus() &&
@@ -1011,7 +1010,7 @@ class MenuController(
             icon.setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(color)))
             cancel.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(color)))
         }
-        DropletMotion.enter(card, offsetDp = -64f, preset = DropletMotion.Preset.BANNER)
+        LiquidMotionEngine.enter(card, offsetDp = -64f, preset = LiquidMotionEngine.Preset.BANNER)
     }
 
     private fun relayoutTranslationBanner() {
@@ -1039,13 +1038,13 @@ class MenuController(
         if (card != null) GlassSystem.removePageToneObserver(card)
         if (animate && card != null && card.isAttachedToWindow) {
             closingTranslationBanner = layer
-            DropletMotion.exit(card) {
+            LiquidMotionEngine.close(card) {
                 if (closingTranslationBanner === layer) closingTranslationBanner = null
                 root.removeView(layer)
             }
         } else {
             // Remove before translation callback so PixelCopy never samples this banner.
-            card?.let(DropletMotion::cancel)
+            card?.let(LiquidMotionEngine::cancel)
             root.removeView(layer)
         }
         return true

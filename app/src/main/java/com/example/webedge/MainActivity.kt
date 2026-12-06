@@ -168,7 +168,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private val pillProgress: PillProgress get() = toolbar.pillProgress
     private lateinit var bottomFade: View
     private lateinit var suggestBox: LinearLayout
-    private lateinit var suggestBlurView: BlurView
+    private lateinit var suggestionSurface: FrameLayout
     private var readerModeController: ReaderModeController? = null
     private data class ListeningOpen(val item: ListeningSpaceStore.Item, val owner: WebView, val deadline: Long, val originRect: android.graphics.RectF?)
     private var listeningOpen: ListeningOpen? = null
@@ -716,8 +716,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun showAddressMenu(anchor: View, rawX: Float, actions: List<ContextMenuController.Action>) {
             // Danh sách gợi ý (kính nằm ngoài BlurTarget) bị làm mờ trực tiếp khi menu mở trên nó.
             val under = buildList<View> {
-                if (::suggestBox.isInitialized) add(suggestBox)
-                if (::suggestBlurView.isInitialized) add(suggestBlurView)
+                if (::suggestionSurface.isInitialized) add(suggestionSurface)
             }
             contextMenuController?.showAboveView(anchor, rawX, actions, under)
         }
@@ -856,6 +855,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         tabPersistence = TabPersistenceController(handler, store, tabManager)
         tabPersistence.restore()
         tabManager.setOnChangeListener {
+            if (::tabSwitcherController.isInitialized) tabSwitcherController.syncBackdrop()
             tabPersistence.scheduleSave()
             updateTabDescription()
         }
@@ -939,7 +939,6 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         // Keep the content container transparent so it does not cover the blur.
         suggestBox.background = ColorDrawable(Color.TRANSPARENT)
         suggestBox.setPadding(0, dp(6), 0, dp(6))
-        suggestBox.visibility = View.GONE
     }
 
     /** Gốc giao diện: WebView của tab đầu, BlurTarget và các lớp kính nằm trên nó. */
@@ -1036,26 +1035,14 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         urlPillFrame.addView(urlPillBlur, 0, FrameLayout.LayoutParams(-1, -1))
         root.addView(topFadeController.view, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
         root.addView(bottomFade, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
-        suggestBlurView = GlassSystem.createBlurView(
-            this, blurTarget, GlassSystem.Preset.SUGGESTIONS, d, isNight
-        ).apply {
-            isClickable = false
-            isFocusable = false
+        suggestionSurface = FrameLayout(this).apply {
             visibility = View.GONE
+            addView(GlassSystem.createBlurView(this@MainActivity, blurTarget, GlassSystem.Preset.SUGGESTIONS, d, isNight),
+                FrameLayout.LayoutParams(-1,-1))
+            addView(suggestBox, FrameLayout.LayoutParams(-1,-2))
         }
-        root.addView(suggestBlurView, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        root.addView(suggestBox, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        root.addView(suggestionSurface, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         GlassSystem.bindGlassForegroundHost(suggestBox)
-        suggestBox.elevation = dp(1).toFloat()
-        // The BlurView has no intrinsic content height, so mirror the measured list height.
-        suggestBox.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, _ ->
-            val height = bottom - suggestBox.top
-            val lp = suggestBlurView.layoutParams as FrameLayout.LayoutParams
-            if (lp.height != height) {
-                lp.height = height
-                suggestBlurView.layoutParams = lp
-            }
-        }
         root.addView(bar, FrameLayout.LayoutParams(-1, dp(BOTTOM_BAR_HEIGHT_DP), Gravity.BOTTOM))
         fullscreenContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -1114,7 +1101,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             scope = lifecycleScope,
             input = urlBar,
             container = suggestBox,
-            blurView = suggestBlurView,
+            surface = suggestionSurface,
             searchEngine = { store.searchEngine },
             repository = SuggestionRepository(),
             mutedColor = sub,
@@ -1208,6 +1195,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             activity = this,
             root = root,
             blurTarget = blurTarget,
+            overlayTarget = { if (::tabSwitcherController.isInitialized) tabSwitcherController.samplingTarget else null },
             d = d,
             isNight = { GlassSystem.isDarkPage() },
             fg = fg,
@@ -1217,7 +1205,6 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             activity = this,
             tabManager = tabManager,
             store = store,
-            blurTarget = blurTarget,
             hostRoot = root,
             isNight = { GlassSystem.isDarkPage() },
             accentColor = accent,
@@ -1450,15 +1437,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         findLp.rightMargin = insetRight + dp(16)
         findLp.bottomMargin = bottom
 
-        val sugLp = suggestBox.layoutParams as FrameLayout.LayoutParams
+        val sugLp = suggestionSurface.layoutParams as FrameLayout.LayoutParams
         sugLp.leftMargin = insetLeft + dp(16)
         sugLp.rightMargin = insetRight + dp(16)
         sugLp.bottomMargin = bottom + dp(BOTTOM_BAR_HEIGHT_DP) + dp(8)
-        val sugBlurLp = suggestBlurView.layoutParams as FrameLayout.LayoutParams
-        sugBlurLp.leftMargin = sugLp.leftMargin
-        sugBlurLp.rightMargin = sugLp.rightMargin
-        sugBlurLp.bottomMargin = sugLp.bottomMargin
-        suggestBlurView.layoutParams = sugBlurLp
+        suggestionSurface.layoutParams = sugLp
 
         positionBottomFade(addressIme.currentBottom)
 
@@ -1496,10 +1479,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         move(bar, bottom)
         if (findBarController.hasContainer) move(findBarController.container, bottom)
-        if (::suggestBox.isInitialized) {
+        if (::suggestionSurface.isInitialized) {
             val sug = bottom + dp(BOTTOM_BAR_HEIGHT_DP) + dp(8)
-            move(suggestBox, sug)
-            move(suggestBlurView, sug)
+            move(suggestionSurface, sug)
         }
         if (addressIme.addressSession) positionBottomFade(currentIme)
     }
@@ -2287,8 +2269,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             controller.hide(WindowInsetsCompat.Type.statusBars())
 
             suggestionController.hide()
-            suggestBox.visibility = View.GONE
-            suggestBlurView.visibility = View.GONE
+            suggestionSurface.visibility = View.GONE
             bar.visibility = View.INVISIBLE
             topFadeController.view.visibility = View.GONE
             bottomFade.visibility = View.GONE
@@ -2300,8 +2281,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             if (readerStatusWasVisible) controller.show(WindowInsetsCompat.Type.statusBars())
             else controller.hide(WindowInsetsCompat.Type.statusBars())
 
-            suggestBlurView.visibility = View.GONE
-            suggestBox.visibility = View.GONE
+            suggestionSurface.visibility = View.GONE
             topFadeController.view.visibility = View.VISIBLE
             bottomFade.visibility = View.VISIBLE
             setBarHidden(readerBarWasHidden)
@@ -2418,7 +2398,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         orbController?.absorbTarget = {
             // Menu trang nằm đè lên viên thuốc nên orb không thu vào viên thuốc.
             if (::menu.isInitialized && menu.isOpen && !menu.isPageMenu && toolbar.isCreated) {
-                OriginTransitionController.boundsOnScreen(urlPillFrame)?.let { android.graphics.PointF(it.centerX(), it.centerY()) }
+                LiquidMotionEngine.boundsOnScreen(urlPillFrame)?.let { android.graphics.PointF(it.centerX(), it.centerY()) }
             } else null
         }
         backBtn.visibility = View.INVISIBLE

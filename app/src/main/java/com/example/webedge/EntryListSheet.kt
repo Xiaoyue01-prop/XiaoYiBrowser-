@@ -641,7 +641,7 @@ class EntryListSheet(
         }
 
         // Đặt thẻ sát nút: mép phải thẳng hàng với nút, nằm dưới nút; hết chỗ phía dưới thì lật lên trên.
-        val anchorBounds = OriginTransitionController.boundsOnScreen(anchor) ?: return
+        val anchorBounds = LiquidMotionEngine.boundsOnScreen(anchor) ?: return
         val loc = IntArray(2)
         host.getLocationOnScreen(loc)
         val cardW = dp(240)
@@ -660,8 +660,8 @@ class EntryListSheet(
         )
         // Giữ thẻ gần như vô hình tới khi bố cục hoàn tất, rồi chạy chuyển động morph.
         card.alpha = 0.01f
-        card.scaleX = 0.8f
-        card.scaleY = 0.8f
+
+
         host.addView(layer, FrameLayout.LayoutParams(-1, -1))
         menuLayer = layer
         menuCard = card
@@ -675,12 +675,12 @@ class EntryListSheet(
         fun start() {
             if (started || menuCard !== card) return
             started = true
-            val opened = OriginTransitionController.open(
+            val opened = LiquidMotionEngine.open(
                 card,
                 anchor,
                 endCornerRadiusPx = preset.radiusDp * d,
                 springSpec = AnimationSystem.MENU_MORPH,
-                fadeIn = false,
+
                 contentViews = { (0 until card.childCount).map { card.getChildAt(it) } },
                 contentStart = 0f,
                 contentSpan = 0.25f,
@@ -722,13 +722,13 @@ class EntryListSheet(
             row?.raiseActions(false)
         }
         if (!animated || card == null || !layer.isAttachedToWindow) {
-            card?.let { OriginTransitionController.cancel(it) }
+            card?.let { LiquidMotionEngine.cancel(it) }
             remove()
             return
         }
         layer.setOnClickListener(null)
         layer.isClickable = false
-        OriginTransitionController.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
+        LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
             remove()
             row?.close()
         }

@@ -33,6 +33,7 @@ class GlassDialogController(
     private val isNight: () -> Boolean,
     private val fg: Int,
     private val accent: Int,
+    private val overlayTarget: () -> BlurTarget? = { null },
     private val onSecureChanged: (Boolean) -> Unit = {}
 ) {
     private class Request(
@@ -199,7 +200,7 @@ class GlassDialogController(
         }
         card.addView(
             GlassSystem.createBlurView(
-                activity, blurTarget, GlassSystem.Preset.MENU_CARD, d, night, rim = false
+                activity, overlayTarget() ?: blurTarget, GlassSystem.Preset.MENU_CARD, d, night, rim = false
             ).apply {
                 isClickable = false
                 isFocusable = false
@@ -305,7 +306,7 @@ class GlassDialogController(
                 val inputGlass = FrameLayout(activity).apply {
                     clipToOutline = true
                     background = GlassSystem.create(12, d, night)
-                    addView(GlassSystem.createInputBlurView(activity, blurTarget, d), FrameLayout.LayoutParams(-1, -1))
+                    addView(GlassSystem.createInputBlurView(activity, overlayTarget() ?: blurTarget, d), FrameLayout.LayoutParams(-1, -1))
                     addView(input, FrameLayout.LayoutParams(-1, -1))
                 }
                 content.addView(
@@ -332,7 +333,7 @@ class GlassDialogController(
             b.setTextColor(if (destructive) Theme.DANGER_RED else accent)
             b.gravity = Gravity.CENTER
             b.background = ripple()
-            b.setOnClickListener { if (DropletMotion.acceptsInput(card)) onClick() }
+            b.setOnClickListener { if (LiquidMotionEngine.acceptsInput(card)) onClick() }
             AnimationSystem.press(b, Constants.PRESS_SCALE_ROW)
             return b
         }
@@ -389,8 +390,8 @@ class GlassDialogController(
 
         AnimationSystem.fade(scrim, 1f, AnimationSystem.SETTLE)
         card.alpha = 0f
-        DropletMotion.enter(card, offsetDp = -56f, radiusDp = GlassSystem.Preset.MENU_CARD.radiusDp,
-            preset = DropletMotion.Preset.DIALOG)
+        LiquidMotionEngine.enter(card, offsetDp = -56f, radiusDp = GlassSystem.Preset.MENU_CARD.radiusDp,
+            preset = LiquidMotionEngine.Preset.DIALOG)
 
         activeInput?.let { input ->
             input.post {
@@ -451,7 +452,7 @@ class GlassDialogController(
         val scrim = layer.getChildAt(0)
         AnimationSystem.fade(scrim, 0f)
         if (card == null) complete()
-        else DropletMotion.exit(card) { complete() }
+        else LiquidMotionEngine.close(card) { complete() }
         // Phòng hờ: nếu animation không báo kết thúc thì vẫn dọn để hàng đợi không bị kẹt.
         layer.postDelayed({ complete() }, 1800L)
     }

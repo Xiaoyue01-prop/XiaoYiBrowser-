@@ -16,7 +16,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.core.view.WindowCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -24,8 +23,6 @@ import eightbitlab.com.blurview.BlurTarget
 import eightbitlab.com.blurview.BlurView
 
 /** UI đa tab tách riêng khỏi Activity để MainActivity tập trung điều phối trình duyệt. */
-// Dùng chung overlay/tint mặc định của GlassSystem; không giảm alpha riêng cho MenuTabs.
-private const val TAB_BG_TINT = 0
 
 // Mờ dần ở mép trên và mép dưới của lưới thẻ (kiểu Safari): thẻ trôi tới sát mép thì càng mờ,
 // không bị cắt cứng. Đơn vị dp / hệ số 0–1.
@@ -33,7 +30,6 @@ class TabSwitcherController(
     private val activity: ComponentActivity,
     private val tabManager: TabManager,
     private val store: Store,
-    private val blurTarget: BlurTarget,
     private val hostRoot: FrameLayout,
     private val isNight: () -> Boolean,
     private val accentColor: Int,
@@ -55,6 +51,11 @@ class TabSwitcherController(
     // TextView hiển thị "N tab"; cập nhật khi đóng tab mà không dựng lại bảng.
     private var countLabel: TextView? = null
     private var activeContainer: FrameLayout? = null
+    private var activeBackdrop: TabBackdrop? = null
+    internal fun syncBackdrop() { activeBackdrop?.syncOwner() }
+
+    internal var samplingTarget: BlurTarget? = null
+        private set
     private var activeClose: (() -> Unit)? = null
     private var previousLightStatusBars: Boolean? = null
     private var modeControl: GlassSystem.SegmentedControl? = null
@@ -72,7 +73,7 @@ class TabSwitcherController(
         previousLightStatusBars = null
         val container = activeContainer ?: return
         activeContainer = null
-        OriginTransitionController.cancel(container)
+        LiquidMotionEngine.cancel(container)
         GlassSystem.removePageToneObserver(container)
         if (container.parent === hostRoot) hostRoot.removeView(container)
     }
@@ -99,6 +100,7 @@ class TabSwitcherController(
     }
 
     private fun createCircleIconButton(
+        target: BlurTarget,
         symbol: String,
         iconColor: Int,
         fillColor: Int,
@@ -122,7 +124,7 @@ class TabSwitcherController(
         // Frosted-glass inset layer: keep the outer oval border visible and let the
         // parent remain unclipped so the press animation can expand smoothly.
         button.addView(GlassSystem.createBlurView(
-            activity, blurTarget, GlassSystem.Preset.TABS_BUTTON,
+            activity, target, GlassSystem.Preset.TABS_BUTTON,
             activity.resources.displayMetrics.density, isNight(), rim = false
         ).apply {
             background = ovalDrawable(fillColor)
@@ -236,11 +238,11 @@ class TabSwitcherController(
      * viền và viên kính trượt do [GlassSystem.SegmentedControl] lo để giống mọi thanh phân đoạn khác.
      * [onModeChange] nhận true khi chọn "Riêng tư".
      */
-    private fun createModePill(onModeChange: (Boolean) -> Boolean): FrameLayout {
+    private fun createModePill(target: BlurTarget, onModeChange: (Boolean) -> Boolean): FrameLayout {
         val density = activity.resources.displayMetrics.density
         val dark = isNight()
         val backdrop = GlassSystem.createBlurView(
-            activity, blurTarget, GlassSystem.Preset.TABS_BUTTON, density, dark, rim = false
+            activity, target, GlassSystem.Preset.TABS_BUTTON, density, dark, rim = false
         ).apply {
             isClickable = false
             isFocusable = false
@@ -272,8 +274,6 @@ class TabSwitcherController(
     fun show(animate: Boolean = true, origin: View? = null) {
         if (isShowing) return
 
-        // MenuTabs dùng cùng cửa sổ với BlurTarget. Điều này giúp BlurView chụp trực tiếp
-        // RenderNode của WebView ở đúng hệ toạ độ, tránh lệch/nhạt khi đặt trong Dialog riêng.
         onOverlayOpened()
         var overlayRestored = false
         fun restoreOverlayState() {
@@ -283,9 +283,10 @@ class TabSwitcherController(
         }
 
         // Chụp lại tab hiện tại ngay lúc mở lưới, không để thumbnail của lần trước bị cũ.
-        val captureStart = android.os.SystemClock.uptimeMillis()
+        val active = tabManager.getActive()
+        val previous = active?.thumbnailVersion
         captureActiveTab()
-        val captureMs = android.os.SystemClock.uptimeMillis() - captureStart
+        val fresh = active?.takeIf { it === tabManager.getActive() && it.thumbnailVersion != previous && it.isPrivate == tabManager.isPrivateMode }?.thumbnail
 
         val container = TouchWatchFrameLayout(activity).apply {
             clipChildren = false
@@ -305,10 +306,9 @@ class TabSwitcherController(
         var onSelectAllRequested: () -> Unit = {}
         var onMoreClicked: () -> Unit = {}
         var morphAddButton: (Boolean) -> Unit = {}
-        lateinit var blurSync: GlassSystem.BlurSync
 
         fun finishDismiss() {
-            OriginTransitionController.cancel(container)
+            LiquidMotionEngine.cancel(container)
             GlassSystem.removePageToneObserver(container)
             if (container.parent === hostRoot) hostRoot.removeView(container)
             activeContainer = null
@@ -327,9 +327,9 @@ class TabSwitcherController(
             if (closing) return
             closing = true
             beforeDismiss()
-            blurSync.hold(700)
+
             if (animate) {
-                OriginTransitionController.close(container) { finishDismiss() }
+                LiquidMotionEngine.close(container) { finishDismiss() }
             } else {
                 finishDismiss()
             }
@@ -337,34 +337,43 @@ class TabSwitcherController(
         activeContainer = container
         activeClose = { dismissAnimated() }
 
-        val dialogBlur = GlassSystem.createBlurView(
-            activity, blurTarget, GlassSystem.Preset.TABS_DIALOG,
-            activity.resources.displayMetrics.density, isNight(),
-            // Dùng cùng lớp phủ mặc định của GlassSystem như menu chính và các bề mặt kính khác.
-            rim = false
-        ).apply {
-            background = GradientDrawable().apply { setColor(Color.TRANSPARENT) }
-            isClickable = false
-            isFocusable = false
+        val target = BlurTarget(activity)
+        samplingTarget = target
+        container.addView(target, FrameLayout.LayoutParams(-1, -1))
+        val glassOverlay = FrameLayout(activity).apply {
+            clipChildren = false
+            clipToPadding = false
         }
-        // Đồng bộ trực tiếp BlurView (không invalidate container thay cho lớp kính).
-        blurSync = GlassSystem.BlurSync(blurTarget, dialogBlur)
-        container.addView(dialogBlur, FrameLayout.LayoutParams(-1, -1))
-
-        // Lớp tint bổ sung rất nhẹ; mặc định tắt để không phủ đục lên blur thật.
-        if (TAB_BG_TINT > 0) {
-            container.addView(View(activity).apply {
-                setBackgroundColor(Color.argb(TAB_BG_TINT, 249, 243, 248))
-                isClickable = false
-            }, FrameLayout.LayoutParams(-1, -1))
+        container.addView(glassOverlay, FrameLayout.LayoutParams(-1, -1))
+        val image = ImageView(activity).apply {
+            foreground = GlassSystem.createSheetTint()
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-
-        // Lưới thẻ toàn màn hình: thẻ cuộn dưới header/status bar/thanh đáy thay vì bị cắt cứng.
+        target.addView(image, FrameLayout.LayoutParams(-1,-1))
+        val backdrop = TabBackdrop(tabManager, image)
+        activeBackdrop = backdrop
+        backdrop.refresh(fresh)
+        target.addOnLayoutChangeListener { _, l,t,r,b, ol,ot,or,ob ->
+            if (or > ol && ob > ot && (r-l != or-ol || b-t != ob-ot)) backdrop.refresh()
+        }
+        container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                backdrop.clear()
+                if (samplingTarget === target) {
+                    samplingTarget = null
+                    activeBackdrop = null
+                }
+                countLabel = null
+                restoreOverlayState()
+            }
+        })
         val cardsTarget = FrameLayout(activity).apply {
             clipChildren = false
             clipToPadding = false
         }
-        container.addView(cardsTarget, FrameLayout.LayoutParams(-1, -1))
+        target.addView(cardsTarget, FrameLayout.LayoutParams(-1, -1))
 
         // Lớp mờ dần trên status bar, cùng cơ chế với lớp mờ trên cùng của trình duyệt (topFade):
         // gradient đậm ở mép trên rồi tan dần, nên thẻ cuộn lên chỉ mờ đi chứ không bị cắt cạnh cứng.
@@ -379,7 +388,7 @@ class TabSwitcherController(
             isClickable = false
             isFocusable = false
         }
-        container.addView(statusFade, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
+        target.addView(statusFade, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -426,7 +435,7 @@ class TabSwitcherController(
             (w + dp(32)).toInt() // 32dp = padding trái/phải 16dp của groupText
         }
         val groupPill = GlassSystem.createGlassPill(
-            activity, blurTarget, activity.resources.displayMetrics.density, isNight(), rimOnShell = true
+            activity, target, activity.resources.displayMetrics.density, isNight(), rimOnShell = true
         )
         groupPill.addView(groupText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.CENTER))
         // Chế độ chọn: viên này đổi thành ô hiện số tab đã chọn (không bấm được); thoát chế độ chọn thì về như cũ.
@@ -454,7 +463,7 @@ class TabSwitcherController(
         updateGroupPill()
         val searchPill = GlassSearchPill(
             activity = activity,
-            blurTarget = blurTarget,
+            blurTarget = target,
             isNight = isNight(),
             iconColor = GlassSystem.pagePrimaryText(),
             hintText = "Tìm trong tab",
@@ -464,8 +473,7 @@ class TabSwitcherController(
             },
             onSelect = { onSelectRequested() },
             onSelectAll = { onSelectAllRequested() },
-            onSearchProgress = { p -> groupPill.alpha = 1f - (p * 3f).coerceIn(0f, 1f) },
-            syncBlur = { ms -> blurSync.hold(ms) }
+            onSearchProgress = { p -> groupPill.alpha = 1f - (p * 3f).coerceIn(0f, 1f) }
         )
         headWrap.addView(
             groupPill,
@@ -573,6 +581,7 @@ class TabSwitcherController(
                 return
             }
             onCloseTab(tab)
+            backdrop.syncOwner()
             refreshCards()
             card.isClickable = false
             card.pivotX = card.width / 2f
@@ -591,8 +600,11 @@ class TabSwitcherController(
             }
         }
 
+        var gridPrivate = tabManager.isPrivateMode
         lateinit var renderCards: () -> Unit
         renderCards = {
+            gridPrivate = tabManager.isPrivateMode
+            backdrop.syncOwner()
             cardViews.clear()
             closeViews.clear()
             selectDots.clear()
@@ -768,7 +780,7 @@ class TabSwitcherController(
         onQueryChanged = { renderCards() }
 
         // ---------------- Menu "Nhóm thẻ" ----------------
-        // Thẻ kính mọc đúng tại viên "Nhóm thẻ" rồi bung xuống/sang trái, cùng OriginTransitionController
+        // Thẻ kính mọc đúng tại viên "Nhóm thẻ" rồi bung xuống/sang trái, cùng LiquidMotionEngine
         // và hằng số nảy với menu trang. Dựng ngay trong container (bảng tab nổi trên menuLayer của MenuController).
         var groupLayer: FrameLayout? = null
         var groupCard: MenuCardLayout? = null
@@ -790,50 +802,20 @@ class TabSwitcherController(
             v.scaleY = 1f
         }
 
-        // Thẻ nhóm thẻ / thẻ ⋯ nhỏ hơn menu trang nhiều, nên dời cố định 30% về tâm thẻ (MENU_POP_TOWARD) làm khung nảy
-        // (nút phóng MENU_POP_SCALE lần) thò ra ngoài thẻ: viên Nhóm thẻ lòi bên phải, nút ⋯ lòi bên dưới. Tính phần
-        // quãng dời đủ để khung nảy nằm gọn trong thẻ (không dưới mức mặc định) để nút nảy lên đủ cao.
-        fun popFraction(anchor: View, card: View): Float {
-            val a = OriginTransitionController.boundsOnScreen(anchor) ?: return Constants.MENU_POP_TOWARD
-            val t = OriginTransitionController.boundsOnScreen(card) ?: return Constants.MENU_POP_TOWARD
-            val scale = Constants.MENU_POP_SCALE
-            fun axis(ac: Float, tc: Float, tMin: Float, tMax: Float, half: Float): Float {
-                val d = tc - ac
-                if (Math.abs(d) < 1f) return 0f
-                val lo = tMin + half
-                val hi = tMax - half
-                val want = if (lo > hi) tc else ac.coerceIn(lo, hi)
-                return ((want - ac) / d).coerceIn(0f, 1f)
-            }
-            val fx = axis(a.centerX(), t.centerX(), t.left, t.right, a.width() * scale / 2f)
-            val fy = axis(a.centerY(), t.centerY(), t.top, t.bottom, a.height() * scale / 2f)
-            return maxOf(Constants.MENU_POP_TOWARD, fx, fy)
-        }
-
         fun dismissGroupMenu(animate: Boolean = true) {
             val card = groupCard ?: return
             val layer = groupLayer
             groupCard = null
             groupLayer = null
             if (animate) {
-                blurSync.hold(600)
-                OriginTransitionController.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
-                    layer?.let { container.removeView(it) }
-                    AnimationSystem.spring(groupPill, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)
-                    AnimationSystem.spring(groupPill, DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.MENU_MORPH)
-                    AnimationSystem.scaleTo(groupPill, 1f, 1f, AnimationSystem.MENU_MORPH)
-                    AnimationSystem.fade(groupPill, 1f, AnimationSystem.QUICK)
+
+                LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
+                    layer?.let { glassOverlay.removeView(it) }
                 }
             } else {
-                OriginTransitionController.cancel(card)
+                LiquidMotionEngine.cancel(card)
                 AnimationSystem.cancel(card)
-                layer?.let { container.removeView(it) }
-                AnimationSystem.cancel(groupPill)
-                groupPill.translationX = 0f
-                groupPill.translationY = 0f
-                groupPill.scaleX = 1f
-                groupPill.scaleY = 1f
-                groupPill.alpha = 1f
+                layer?.let { glassOverlay.removeView(it) }
             }
         }
 
@@ -922,7 +904,7 @@ class TabSwitcherController(
                 foreground = GlassSystem.createBorder(GlassSystem.Preset.MENU_CARD.radiusDp, d, night)
             }
             val glass = GlassSystem.createBlurView(
-                activity, blurTarget, GlassSystem.Preset.MENU_CARD, d, night, rim = false
+                activity, target, GlassSystem.Preset.MENU_CARD, d, night, rim = false
             ).apply {
                 isClickable = false
                 isFocusable = false
@@ -1066,9 +1048,8 @@ class TabSwitcherController(
             )
             // Giữ thẻ gần như vô hình trong lúc BlurView vẽ khung thật đầu tiên, để lớp kính dự phòng không nháy.
             card.alpha = 0.01f
-            card.scaleX = 0.8f
-            card.scaleY = 0.8f
-            container.addView(layer, FrameLayout.LayoutParams(-1, -1))
+
+            glassOverlay.addView(layer, FrameLayout.LayoutParams(-1, -1))
             groupLayer = layer
             groupCard = card
 
@@ -1077,18 +1058,17 @@ class TabSwitcherController(
                 if (groupCard !== card || started) return
                 started = true
                 settleBeforePop(groupPill)
-                val morphing = OriginTransitionController.open(
+                val morphing = LiquidMotionEngine.open(
                     card,
                     groupPill,
                     endCornerRadiusPx = radiusPx,
                     springSpec = AnimationSystem.MENU_MORPH,
-                    fadeIn = false,
-                    counterTransformView = glass,
+                    glass = glass,
                     contentViews = { listOf<View>(content) },
                     contentStart = 0f,
                     contentSpan = 0.25f,
                     popScale = Constants.MENU_POP_SCALE,
-                    popTowardTarget = popFraction(groupPill, card),
+                    popTowardTarget = Constants.MENU_POP_TOWARD,
                     popDelayMs = Constants.MENU_POP_DELAY_MS
                 )
                 if (!morphing) {
@@ -1096,9 +1076,9 @@ class TabSwitcherController(
                     card.pivotY = 0f
                     AnimationSystem.enter(card, spec = AnimationSystem.MENU_MORPH)
                 }
-                blurSync.hold(850)
+
             }
-            blurSync.hold(1000)
+
             val observer = glass.viewTreeObserver
             if (observer.isAlive) {
                 observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
@@ -1121,47 +1101,27 @@ class TabSwitcherController(
         }
         AnimationSystem.press(groupPill, Constants.PRESS_SCALE_PILL)
 
-
         // ---------------- Chế độ chọn + menu ⋯ ----------------
         // Chạm nút chọn: thẻ hiện vòng tròn thay dấu ×, "+" thành "⋯" (giữ lâu bị ẩn), ba chấm thành nút chọn tất cả
         // và viên Nhóm thẻ thành ô "Đã chọn N". Menu ⋯ mọc từ chính nút ⋯ lên trên, phủ lên viên chuyển chế độ tab.
         var popupLayer: FrameLayout? = null
         var popupCard: MenuCardLayout? = null
-        var popupAnchor: View? = null
         var selectMenuAnchor: View? = null
-
-        fun restoreAnchor(anchor: View) {
-            AnimationSystem.spring(anchor, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)
-            AnimationSystem.spring(anchor, DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.MENU_MORPH)
-            AnimationSystem.scaleTo(anchor, 1f, 1f, AnimationSystem.MENU_MORPH)
-            AnimationSystem.fade(anchor, 1f, AnimationSystem.QUICK)
-        }
 
         fun dismissPopup(animate: Boolean = true) {
             val card = popupCard ?: return
             val layer = popupLayer
-            val anchor = popupAnchor
             popupCard = null
             popupLayer = null
-            popupAnchor = null
             if (animate) {
-                blurSync.hold(600)
-                OriginTransitionController.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
-                    layer?.let { container.removeView(it) }
-                    anchor?.let { restoreAnchor(it) }
+
+                LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
+                    layer?.let { glassOverlay.removeView(it) }
                 }
             } else {
-                OriginTransitionController.cancel(card)
+                LiquidMotionEngine.cancel(card)
                 AnimationSystem.cancel(card)
-                layer?.let { container.removeView(it) }
-                anchor?.let { a ->
-                    AnimationSystem.cancel(a)
-                    a.translationX = 0f
-                    a.translationY = 0f
-                    a.scaleX = 1f
-                    a.scaleY = 1f
-                    a.alpha = 1f
-                }
+                layer?.let { glassOverlay.removeView(it) }
             }
         }
 
@@ -1195,7 +1155,7 @@ class TabSwitcherController(
                 foreground = GlassSystem.createBorder(GlassSystem.Preset.MENU_CARD.radiusDp, d, night)
             }
             val glass = GlassSystem.createBlurView(
-                activity, blurTarget, GlassSystem.Preset.MENU_CARD, d, night, rim = false
+                activity, target, GlassSystem.Preset.MENU_CARD, d, night, rim = false
             ).apply {
                 isClickable = false
                 isFocusable = false
@@ -1275,7 +1235,7 @@ class TabSwitcherController(
                     page.alpha = 0f
                     page.postDelayed({ AnimationSystem.fade(page, 1f, AnimationSystem.SETTLE) }, 40L)
                     card.animateSizeFrom(oldW, oldH)
-                    blurSync.hold(900)
+
                 } else {
                     if (card.childCount > 1) card.removeViews(1, card.childCount - 1)
                     card.addView(page, FrameLayout.LayoutParams(-1, -2))
@@ -1289,30 +1249,27 @@ class TabSwitcherController(
                 }
             )
             card.alpha = 0.01f
-            card.scaleX = 0.8f
-            card.scaleY = 0.8f
-            container.addView(layer, FrameLayout.LayoutParams(-1, -1))
+
+            glassOverlay.addView(layer, FrameLayout.LayoutParams(-1, -1))
             popupLayer = layer
             popupCard = card
-            popupAnchor = anchor
 
             var started = false
             fun startAnimation() {
                 if (popupCard !== card || started) return
                 started = true
                 settleBeforePop(anchor)
-                val morphing = OriginTransitionController.open(
+                val morphing = LiquidMotionEngine.open(
                     card,
                     anchor,
                     endCornerRadiusPx = radiusPx,
                     springSpec = AnimationSystem.MENU_MORPH,
-                    fadeIn = false,
-                    counterTransformView = glass,
+                    glass = glass,
                     contentViews = { listOf<View>(content) },
                     contentStart = 0f,
                     contentSpan = 0.25f,
                     popScale = Constants.MENU_POP_SCALE,
-                    popTowardTarget = popFraction(anchor, card),
+                    popTowardTarget = Constants.MENU_POP_TOWARD,
                     popDelayMs = Constants.MENU_POP_DELAY_MS
                 )
                 if (!morphing) {
@@ -1320,9 +1277,9 @@ class TabSwitcherController(
                     card.pivotY = card.height.toFloat()
                     AnimationSystem.enter(card, spec = AnimationSystem.MENU_MORPH)
                 }
-                blurSync.hold(850)
+
             }
-            blurSync.hold(1000)
+
             val observer = glass.viewTreeObserver
             if (observer.isAlive) {
                 observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
@@ -1568,7 +1525,10 @@ class TabSwitcherController(
                 else -> dismissAnimated()
             }
         }
+
         beforeDismiss = {
+            backdrop.syncOwner()
+            if (gridPrivate != tabManager.isPrivateMode) renderCards()
             searchPill.hideKeyboard()
             dismissGroupMenu(false)
             dismissPopup(false)
@@ -1590,6 +1550,7 @@ class TabSwitcherController(
             clipToPadding = false
         }
         val addButton = createCircleIconButton(
+            target,
             symbol = "+",
             iconColor = Theme.safariButtonBlue(isNight()),
             fillColor = if (isNight()) Color.argb(88, 68, 70, 78) else Color.argb(105, 255, 255, 255),
@@ -1637,9 +1598,10 @@ class TabSwitcherController(
         }
 
         // Đổi chế độ sẽ chuyển WebView sang nhóm tương ứng rồi dựng lại lưới từ danh sách độc lập.
-        val countPill = createModePill { isPrivate ->
+        val countPill = createModePill(target) { isPrivate ->
             val changed = onModeChange(isPrivate)
             if (changed) {
+                backdrop.refresh()
                 if (selectMode) exitSelectMode(animate = false)
                 dismissGroupMenu(false)
                 dismissPopup(false)
@@ -1667,6 +1629,9 @@ class TabSwitcherController(
         var appliedDarkTone = isNight()
         fun applyPageTone(dark: Boolean) {
             appliedDarkTone = dark
+            val tone = if (dark) Color.BLACK else Color.WHITE
+            image.setBackgroundColor(GlassSystem.pageSurfaceColor(tone))
+
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 .isAppearanceLightStatusBars = !dark
             statusFade.background = GradientDrawable(
@@ -1740,24 +1705,10 @@ class TabSwitcherController(
             }
         }
 
-        // BlurView được refresh cùng target sau khi overlay đã nằm trong cùng Activity window.
-        fun refreshBlur() {
-            blurTarget.invalidate()
-            dialogBlur.invalidate()
-            container.invalidate()
-            container.postDelayed({
-                if (container.isAttachedToWindow) {
-                    blurTarget.invalidate()
-                    dialogBlur.invalidate()
-                    container.invalidate()
-                }
-            }, 120L)
-        }
-
         // Ẩn bảng cho tới khi morph đã đặt xong trạng thái đầu (thu nhỏ tại nút Tab).
         // Nếu không, khung hình đầu tiên vẽ bảng ở kích thước đầy đủ rồi mới bung -> nháy.
         if (animate) container.alpha = 0f
-        container.addView(root, FrameLayout.LayoutParams(-1, -1))
+        glassOverlay.addView(root, FrameLayout.LayoutParams(-1, -1))
         root.clipChildren = false
         root.clipToPadding = false
         hostRoot.addView(container, FrameLayout.LayoutParams(-1, -1))
@@ -1774,7 +1725,6 @@ class TabSwitcherController(
             insets
         }
         ViewCompat.requestApplyInsets(container)
-        refreshBlur()
 
         if (animate) {
             // Chờ overlay có kích thước thực trước khi morph từ nút Tab; giữ nguyên controller gốc.
@@ -1783,22 +1733,13 @@ class TabSwitcherController(
                 if (morphStarted || closing || !container.isAttachedToWindow) return
                 if (container.width <= 0 || container.height <= 0) return
                 morphStarted = true
-                blurSync.hold(900)
-                // Chỉ bản debug: đo nhịp frame lúc bung bảng tab (xem AnimationSystem.probeFrames).
-                if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-                    AnimationSystem.probeFrames("Mở bảng tab (chụp ${captureMs}ms)", 900) {
-                        android.widget.Toast.makeText(activity, it, android.widget.Toast.LENGTH_LONG).show()
-                    }
-                }
+
                 // Nút Tab nảy lên trước rồi bảng mới nở ra, giống menu ba chấm. Thanh dưới thu gọn (nút ẩn) thì bỏ qua.
                 val canPop = origin != null && origin.isShown && origin.alpha > 0.9f
-                if (!OriginTransitionController.open(
+                if (!LiquidMotionEngine.open(
                         container,
                         origin,
-                        fadeIn = false,
-                        // Container tiếp tục morph/clip từ nút, nhưng ảnh blur được bù transform
-                        // để luôn khớp hệ toạ độ WebView thay vì bị phóng to cùng lớp vỏ.
-                        counterTransformView = dialogBlur,
+
                         popScale = if (canPop) Constants.MENU_POP_SCALE else 1f,
                         popTowardTarget = if (canPop) Constants.MENU_POP_TOWARD else 0f,
                         popDelayMs = if (canPop) Constants.MENU_POP_DELAY_MS else 0L,

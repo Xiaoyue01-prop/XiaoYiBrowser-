@@ -51,13 +51,6 @@ import eightbitlab.com.blurview.BlurView
  * A BlurView samples the page in the same window. Dialog sheets tint the window backdrop directly.
  */
 object GlassSystem {
-    /** Allows an in-flight origin morph to keep a glass rim aligned with its animated clip radius. */
-    interface MorphCornerRadiusTarget {
-        fun setMorphCornerRadiusPx(radiusPx: Float)
-        fun setMorphCornerRadiiPx(radiusX: Float, radiusY: Float) =
-            setMorphCornerRadiusPx(minOf(radiusX, radiusY))
-    }
-
     /** Optional moving physical bounds, without scaling the drawable or the backdrop. */
     internal interface MorphBoundsTarget {
         fun setMorphBounds(left: Float, top: Float, right: Float, bottom: Float, radius: Float)
@@ -465,17 +458,16 @@ object GlassSystem {
      * Bán kính từng bề mặt kính. Nút và thanh (địa chỉ, tìm kiếm, nút tròn, nút chữ) dùng [PILL_RADIUS_DP]:
      * bo tròn hết cỡ nên luôn là viên thuốc/tròn dù kích thước đổi. Thẻ (menu, toast, gợi ý) giữ góc bo vừa phải.
      */
-    enum class Preset(val radiusDp: Int, internal val refractsBackdrop: Boolean = false) {
-        ADDRESS_BAR(PILL_RADIUS_DP, refractsBackdrop = true),
-        TOOLBAR_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true),
-        TOAST(22, refractsBackdrop = true),
-        SUGGESTIONS(22, refractsBackdrop = true),
-        FIND_BAR(PILL_RADIUS_DP, refractsBackdrop = true),
-        MENU_CARD(26, refractsBackdrop = true),
-        ORB_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true),
-        ORB_SUB_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true),
-        TABS_DIALOG(0),
-        TABS_BUTTON(PILL_RADIUS_DP, refractsBackdrop = true)
+    enum class Preset(val radiusDp: Int) {
+        ADDRESS_BAR(PILL_RADIUS_DP),
+        TOOLBAR_BUTTON(PILL_RADIUS_DP),
+        TOAST(22),
+        SUGGESTIONS(22),
+        FIND_BAR(PILL_RADIUS_DP),
+        MENU_CARD(26),
+        ORB_BUTTON(PILL_RADIUS_DP),
+        ORB_SUB_BUTTON(PILL_RADIUS_DP),
+        TABS_BUTTON(PILL_RADIUS_DP)
     }
 
     /** Rounded clipping shape. The child BlurView supplies the tint once. */
@@ -546,10 +538,8 @@ object GlassSystem {
     }
 
     /** Viền kính trung tính đi theo góc bo của bề mặt trong lúc chuyển động. */
-    private class GlassRimDrawable(radiusPx: Float, density: Float) : Drawable(), MorphCornerRadiusTarget, MorphBoundsTarget {
-        private var radiusPx: Float = radiusPx
-        private var morphRadiusX: Float? = null
-        private var morphRadiusY: Float? = null
+    private class GlassRimDrawable(private val radiusPx: Float, density: Float) : Drawable(), MorphBoundsTarget {
+        private var morphRadius: Float? = null
         private var drawableAlpha = 255
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -561,8 +551,7 @@ object GlassSystem {
 
         override fun setMorphBounds(left: Float, top: Float, right: Float, bottom: Float, radius: Float) {
             movingBounds.set(left, top, right, bottom)
-            morphRadiusX = radius
-            morphRadiusY = radius
+            morphRadius = radius
             moving = true
             invalidateSelf()
         }
@@ -570,23 +559,7 @@ object GlassSystem {
         override fun clearMorphBounds() {
             if (!moving) return
             moving = false
-            morphRadiusX = null
-            morphRadiusY = null
-            invalidateSelf()
-        }
-
-        override fun setMorphCornerRadiusPx(radiusPx: Float) {
-            if (this.radiusPx == radiusPx && morphRadiusX == null) return
-            this.radiusPx = radiusPx.coerceAtLeast(0f)
-            morphRadiusX = null
-            morphRadiusY = null
-            invalidateSelf()
-        }
-
-        override fun setMorphCornerRadiiPx(radiusX: Float, radiusY: Float) {
-            if (morphRadiusX == radiusX && morphRadiusY == radiusY) return
-            morphRadiusX = radiusX
-            morphRadiusY = radiusY
+            morphRadius = null
             invalidateSelf()
         }
 
@@ -601,8 +574,8 @@ object GlassSystem {
             val halfW = rect.width() / 2f
             val halfH = rect.height() / 2f
             rect.inset(inset, inset)
-            val rx = ((morphRadiusX ?: effectiveRadius()).coerceIn(0f, halfW) - inset).coerceAtLeast(0f)
-            val ry = ((morphRadiusY ?: effectiveRadius()).coerceIn(0f, halfH) - inset).coerceAtLeast(0f)
+            val rx = ((morphRadius ?: effectiveRadius()).coerceIn(0f, halfW) - inset).coerceAtLeast(0f)
+            val ry = ((morphRadius ?: effectiveRadius()).coerceIn(0f, halfH) - inset).coerceAtLeast(0f)
             canvas.drawRoundRect(rect, rx, ry, paint)
         }
 
@@ -940,11 +913,8 @@ half4 main(float2 coord) {
         val shape = roundedDrawable(preset.radiusDp * density, Color.TRANSPARENT)
 
         val radius = preset.radiusDp * density
-        val backdrop = when {
-            preset == Preset.ADDRESS_BAR -> AddressGlassView(context, density, radius, target)
-            preset.refractsBackdrop -> LiquidGlassBlurView(context, density, radius)
-            else -> BlurView(context)
-        }
+        val backdrop = if (preset == Preset.ADDRESS_BAR) AddressGlassView(context, density, radius, target)
+            else LiquidGlassBlurView(context, density, radius)
         val view = backdrop.apply {
             background = shape
             if (rim && preset.radiusDp > 0) {
@@ -954,7 +924,7 @@ half4 main(float2 coord) {
             clipToOutline = true
             setupWith(target).setBlurRadius(GLASS_BLUR_RADIUS_DP * density)
         }
-        return registerBlurSurface(view, ownsForeground = preset != Preset.SUGGESTIONS && preset != Preset.TABS_DIALOG)
+        return registerBlurSurface(view, ownsForeground = preset != Preset.SUGGESTIONS)
     }
 
     /**

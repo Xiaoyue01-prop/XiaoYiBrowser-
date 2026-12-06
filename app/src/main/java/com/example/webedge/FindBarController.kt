@@ -143,7 +143,8 @@ class FindBarController(
         // Hide OrbMenu before requesting the keyboard so neither its ring nor its sub-buttons
         // can remain visible/touchable over FindBar during the IME animation.
         isShown = true
-        AnimationSystem.appear(container, dp(16).toFloat())
+        container.visibility = View.VISIBLE
+        LiquidMotionEngine.enter(container, 16f, GlassSystem.Preset.FIND_BAR.radiusDp, LiquidMotionEngine.Preset.CAPSULE)
         hideOrbTemporarily()
         onVisibilityChanged()
         input.requestFocus()
@@ -154,7 +155,7 @@ class FindBarController(
         web().clearMatches()
         input.setText("")
         isShown = false
-        AnimationSystem.disappear(container, dp(16).toFloat())
+        LiquidMotionEngine.close(container) { if (!isShown) container.visibility = View.GONE }
         onVisibilityChanged()
         root().requestFocus()
         WindowCompat.getInsetsController(activity.window, input).hide(WindowInsetsCompat.Type.ime())

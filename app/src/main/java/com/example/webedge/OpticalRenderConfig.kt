@@ -1,6 +1,6 @@
 package com.example.webedge
 
-/** Build-time A/B switch. false = original managed blur only, no optical RenderEffect. */
 internal object OpticalRenderConfig {
-    const val ENABLED = true
+    /** Independent of backdrop optics. The content pass only runs while the contour is moving. */
+    const val REFRACT_CONTENT = true
 }

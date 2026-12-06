@@ -19,13 +19,23 @@ internal open class LiquidGlassBlurView(
     private val presetRadius: Float
 ) : BlurView(context) {
     private var program: RuntimeShader? = null
+    private var sourceColor: Int? = null
+    private var sourceWeight = 0f
+    fun setSourceTint(color: Int?, weight: Float) {
+        if (sourceColor == color && sourceWeight == weight) return
+        if (color == null && sourceColor == null) return
+        sourceColor = color
+        sourceWeight = weight
+        applyMaterialTint()
+    }
+
     private var tint = Color.TRANSPARENT
     private var opticalActive = false
     private var opticalFailed = false
     private var effectWidth = 0
     private var effectHeight = 0
     private var transientBlurDp: Float? = null
-    private var movingContour: DropletMotionGeometry.Contour? = null
+    private var movingContour: LiquidGeometry.Contour? = null
 
     /** Readable local material for transient cards, never changes toolbar or menu glass. */
     fun configureTransientMaterial(blurDp: Float) {
@@ -34,7 +44,7 @@ internal open class LiquidGlassBlurView(
         applyMaterialTint()
     }
 
-    fun setMovingContour(contour: DropletMotionGeometry.Contour?) {
+    fun setMovingContour(contour: LiquidGeometry.Contour?) {
         if (movingContour == contour) return
         movingContour = contour
         if (opticalActive) updateOpticalEffect(force = true)
@@ -52,7 +62,8 @@ internal open class LiquidGlassBlurView(
             opticalActive -> (Color.alpha(tint) * (0.85f / 3f)).roundToInt()
             else -> Color.alpha(tint)
         }
-        setOverlayColor((tint and 0x00ffffff) or (alpha shl 24))
+        val material = (tint and 0x00ffffff) or (alpha shl 24)
+        setOverlayColor(sourceColor?.let { GlassTonePalette.blend(material, it, sourceWeight) } ?: material)
     }
 
     override fun onAttachedToWindow() {
@@ -83,7 +94,7 @@ internal open class LiquidGlassBlurView(
     }
 
     private fun updateOpticalEffect(force: Boolean = false) {
-        if (!OpticalRenderConfig.ENABLED || opticalFailed || !isHardwareAccelerated ||
+        if (opticalFailed || !isHardwareAccelerated ||
             width <= 0 || height <= 0) {
             clearOpticalEffect()
             return
@@ -92,6 +103,7 @@ internal open class LiquidGlassBlurView(
         try {
             val program = program ?: RuntimeShader(REFRACTION_AGSL).also { this.program = it }
             program.setFloatUniform("density", density)
+            program.setFloatUniform("contentPass", 0f)
             val contour = movingContour
             val w = contour?.let { it.right - it.left } ?: width.toFloat()
             val h = contour?.let { it.bottom - it.top } ?: height.toFloat()
@@ -117,7 +129,7 @@ internal open class LiquidGlassBlurView(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val OPTICAL_BLUR_RADIUS_DP = 1.1f
         const val TRANSIENT_FALLBACK_BLUR_DP = 8f
         const val REFRACTION_AGSL = """
@@ -126,6 +138,7 @@ uniform float2 viewSize;
 uniform float2 surfaceCenter;
 uniform float density;
 uniform float corner;
+uniform float contentPass;
 
 half4 main(float2 p) {
     float2 h = viewSize * 0.5;
@@ -157,6 +170,7 @@ half4 main(float2 p) {
     float peakSlope = 1.45 / sqrt(1.0 + 1.45 * 1.45);
     float bend = min(12.0 * density, band * 0.70) * peakSlope * rise * (1.0 - fall);
     float curvature = 1.0 + 0.18 * abs(2.0 * n.x * n.y);
+    if (contentPass > 0.0) return backdrop.eval(p - n * bend * contentPass);
     half4 c = backdrop.eval(p - n * bend * curvature);
     float grazing = 1.0 - normal.z;
     float light = dot(n, float2(-0.48,-0.877));

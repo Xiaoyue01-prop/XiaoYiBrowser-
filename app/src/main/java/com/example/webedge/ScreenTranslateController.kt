@@ -454,6 +454,7 @@ internal class ScreenTranslateController(
             topMargin = frame.rect.top - loc[1] + dp(8)
         })
         controls = row
+        LiquidMotionEngine.enter(row, 18f, 22, LiquidMotionEngine.Preset.CAPSULE)
     }
     private fun positionControls(frame: Snapshot) {
         val row = controls ?: return

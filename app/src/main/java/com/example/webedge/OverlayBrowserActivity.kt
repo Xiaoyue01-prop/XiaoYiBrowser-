@@ -499,8 +499,8 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         )
         // Giữ thẻ gần như vô hình trong lúc BlurView vẽ khung thật đầu tiên, để lớp kính dự phòng không nháy.
         card.alpha = 0.01f
-        card.scaleX = 0.8f
-        card.scaleY = 0.8f
+
+
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
         menuLayer = layer
         menuPanel = card
@@ -510,15 +510,15 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         fun startAnimation() {
             if (menuPanel !== card || started) return
             started = true
-            val morphing = OriginTransitionController.open(
+            val morphing = LiquidMotionEngine.open(
                 card,
                 anchor,
                 endCornerRadiusPx = radiusPx,
                 springSpec = AnimationSystem.MENU_MORPH,
                 // Vỏ kính mờ đặc ngay từ nút; chỉ nội dung hiện muộn.
-                fadeIn = false,
+
                 // BlurView nằm trong thẻ nên bù ngược transform để vùng blur đứng yên theo toạ độ cửa sổ.
-                counterTransformView = glass,
+                glass = glass,
                 contentViews = { listOf<View>(list) },
                 contentStart = 0f,
                 contentSpan = 0.25f,
@@ -569,12 +569,12 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         if (animate) {
             blurSync?.hold(600)
             // Thu hồi: co ngược về nút ba chấm đã bung ra.
-            OriginTransitionController.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
+            LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
                 layer?.let { contentRoot?.removeView(it) }
                 restoreAnchor()
             }
         } else {
-            OriginTransitionController.cancel(card)
+            LiquidMotionEngine.cancel(card)
             AnimationSystem.cancel(card)
             layer?.let { contentRoot?.removeView(it) }
             anchor?.let { source ->

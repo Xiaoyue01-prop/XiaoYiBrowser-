@@ -362,7 +362,7 @@ class TabManager {
             canvas.scale(targetWidth.toFloat() / w, targetHeight.toFloat() / h)
             canvas.translate(-web.scrollX.toFloat(), -web.scrollY.toFloat())
             web.draw(canvas)
-            tab.thumbnail?.takeIf { it !== scaled }?.recycle()
+            // A visible tab card may still own the preceding bitmap until the next layout.
             tab.thumbnail = scaled
             tab.thumbnailUrl = tab.url
             tab.thumbnailVersion = maxOf(System.currentTimeMillis(), tab.thumbnailVersion + 1L)

@@ -42,8 +42,6 @@ object AnimationSystem {
     val MENU_POP = SpringSpec(0.22f, 0.60f)
     /** Khi đóng: thẻ thu về khung nảy trước, rồi nút nảy ngược về chỗ cũ (như video). */
     val MENU_POP_BACK = SpringSpec(0.24f, 0.70f)
-    /** Nút gốc mờ đi/hiện lại khi bề mặt morph: chậm hơn QUICK để nút tan vào menu thay vì biến mất đột ngột. */
-    val SOURCE_FADE = SpringSpec(0.32f, 1.0f)
     /** Viên gạt của công tắc chạy về hai đầu: nảy nhẹ rồi đứng yên, giống công tắc iOS 26. */
     val SWITCH = SpringSpec(0.32f, 0.70f)
     /** Đóng lại, thu về nút, trả về vị trí cũ (scale/alpha được chặn ở 0 nên không bị lật): gần như không nảy, không chạy lố qua nút. */
@@ -83,34 +81,56 @@ object AnimationSystem {
         view.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT)
     }
 
-    /**
-     * Chẩn đoán (chỉ gọi trên bản debug): đo nhịp frame trong [durationMs] rồi trả một dòng tóm tắt.
-     * Trung vị ~16.7ms nghĩa là màn bị kẹt 60Hz; trung vị ~8.3ms mà p95/tối đa lớn nghĩa là frame bị trễ do việc quá nặng.
-     */
-    fun probeFrames(label: String, durationMs: Long, onResult: (String) -> Unit) {
-        val deltas = ArrayList<Long>(256)
-        var last = 0L
-        val end = android.os.SystemClock.uptimeMillis() + durationMs
-        val callback = object : android.view.Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                if (last != 0L) deltas.add(frameTimeNanos - last)
-                last = frameTimeNanos
-                if (android.os.SystemClock.uptimeMillis() < end) {
-                    android.view.Choreographer.getInstance().postFrameCallback(this)
-                } else if (deltas.isNotEmpty()) {
-                    val sorted = deltas.sorted()
-                    fun ms(n: Long) = String.format(java.util.Locale.US, "%.1f", n / 1_000_000f)
-                    val median = sorted[sorted.size / 2]
-                    val p95 = sorted[(sorted.size * 95 / 100).coerceAtMost(sorted.size - 1)]
-                    val slow = deltas.count { it > 12_000_000L } * 100 / deltas.size
-                    onResult(
-                        "$label: ${deltas.size + 1} frame/${durationMs}ms, trung vị ${ms(median)}ms, " +
-                            "p95 ${ms(p95)}ms, tối đa ${ms(sorted.last())}ms, >12ms: $slow%"
-                    )
-                }
+    private val probedWindows = WeakHashMap<android.view.Window, Unit>()
+    internal var backdropUpdates = 0
+        private set
+
+    internal fun recordBackdropUpdate() { backdropUpdates++ }
+
+    /** Opt in on a debug build with adb shell setprop log.tag.SummitMotion DEBUG. */
+    fun probeFrames(view: View, durationMs: Long = 900) {
+        val tag = "SummitMotion"
+        if (view.context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0 ||
+            !android.util.Log.isLoggable(tag, android.util.Log.DEBUG)) return
+        var context = view.context
+        while (context is android.content.ContextWrapper && context !is android.app.Activity) context = context.baseContext
+        val window = (context as? android.app.Activity)?.window ?: return
+        if (probedWindows.put(window,Unit) != null) return
+        val durations = ArrayList<Long>()
+        val gpu = ArrayList<Long>()
+        var late = 0
+        var missed = 0L
+        var droppedMetrics = 0
+        var peakTransitions = 0
+        fun allocated() = android.os.Debug.getRuntimeStat("art.gc.bytes-allocated")?.toLongOrNull() ?: 0L
+        val before = allocated()
+        val listener = android.view.Window.OnFrameMetricsAvailableListener { _, frame, dropped ->
+            val total = frame.getMetric(android.view.FrameMetrics.TOTAL_DURATION)
+            val budget = frame.getMetric(android.view.FrameMetrics.DEADLINE)
+            durations.add(total)
+            gpu.add(frame.getMetric(android.view.FrameMetrics.GPU_DURATION))
+            droppedMetrics += dropped
+            if (budget > 0 && total > budget) {
+                late++
+                missed += (total-1)/budget
             }
+            peakTransitions = maxOf(peakTransitions, LiquidMotionEngine.activeTransitions)
         }
-        android.view.Choreographer.getInstance().postFrameCallback(callback)
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        window.addOnFrameMetricsAvailableListener(listener,handler)
+        handler.postDelayed({
+            window.removeOnFrameMetricsAvailableListener(listener)
+            probedWindows.remove(window)
+            if (durations.isNotEmpty()) {
+                durations.sort()
+                gpu.sort()
+                fun ms(data: List<Long>, percent: Int) = data[((data.size-1)*percent)/100] / 1e6
+                android.util.Log.d(tag,"frames=${durations.size} p50=${ms(durations,50)} p95=${ms(durations,95)} " +
+                    "p99=${ms(durations,99)} gpuP95=${ms(gpu,95)} ms late=$late missedEstimate=$missed " +
+                    "lostMetrics=$droppedMetrics backdropTotal=$backdropUpdates peakTransitions=$peakTransitions " +
+                    "processAllocatedBytes=${allocated()-before}")
+            }
+        }, durationMs)
     }
 
     private val running =
@@ -121,6 +141,8 @@ object AnimationSystem {
      * Controller chỉ giữ handle để huỷ/kiểm tra; việc tạo, cấu hình và chạy spring luôn thuộc AnimationSystem.
      */
     class FloatSpringHandle internal constructor(private val animation: SpringAnimation) {
+        var velocity: Float = 0f
+            internal set
         val isRunning: Boolean
             get() = animation.isRunning
 
@@ -165,12 +187,15 @@ object AnimationSystem {
             spring = springForce(to, spec)
             setStartVelocity(velocity)
             setMinimumVisibleChange(minimumVisibleChange)
-            addUpdateListener { _, value, _ -> onUpdate(value) }
             addEndListener { _, canceled, value, velocity ->
                 onEnd?.invoke(canceled, value, velocity)
             }
         }
         val handle = FloatSpringHandle(animation)
+        animation.addUpdateListener { _, value, speed ->
+            handle.velocity = speed
+            onUpdate(value)
+        }
         animation.start()
         return handle
     }

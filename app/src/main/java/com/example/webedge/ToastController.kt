@@ -35,7 +35,7 @@ class ToastController(
     fun clear() {
         val old = toastView ?: return
         toastView = null
-        DropletMotion.cancel(old)
+        LiquidMotionEngine.cancel(old)
         (old.parent as? ViewGroup)?.removeView(old)
     }
 
@@ -58,7 +58,7 @@ class ToastController(
         fun dismiss() {
             if (dismissed) return
             dismissed = true
-            DropletMotion.exit(t) {
+            LiquidMotionEngine.close(t) {
                 host.removeView(t)
                 if (toastView === t) toastView = null
             }
@@ -78,7 +78,7 @@ class ToastController(
                 isFocusable = true
                 contentDescription = actionLabel
                 setOnClickListener {
-                    if (dismissed || !DropletMotion.acceptsInput(t)) return@setOnClickListener
+                    if (dismissed || !LiquidMotionEngine.acceptsInput(t)) return@setOnClickListener
                     dismiss()
                     onAction()
                 }
@@ -108,7 +108,7 @@ class ToastController(
         }
         host.addView(t, lp)
         toastView = t
-        DropletMotion.enter(t, offsetDp = 36f, preset = DropletMotion.Preset.TOAST)
+        LiquidMotionEngine.enter(t, offsetDp = 36f, preset = LiquidMotionEngine.Preset.TOAST)
         t.postDelayed({ dismiss() },
             if (actionLabel != null) Constants.TOAST_ACTION_DURATION_MS else Constants.TOAST_DURATION_MS)
     }

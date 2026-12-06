@@ -65,7 +65,7 @@ class DownloadPromptController(
         finishing = false
         if (view != null) {
             GlassSystem.removePageToneObserver(view)
-            DropletMotion.cancel(view)
+            LiquidMotionEngine.cancel(view)
             AnimationSystem.cancel(view)
             root.removeView(view)
         }
@@ -158,7 +158,7 @@ class DownloadPromptController(
                 }
                 isClickable = true
                 isFocusable = true
-                setOnClickListener { if (DropletMotion.acceptsInput(card)) onClick() }
+                setOnClickListener { if (LiquidMotionEngine.acceptsInput(card)) onClick() }
             }
             AnimationSystem.press(button, Constants.PRESS_SCALE_ROW)
             return button
@@ -196,7 +196,7 @@ class DownloadPromptController(
             cancelButton.invalidate()
         }
 
-        DropletMotion.enter(card, offsetDp = -40f, preset = DropletMotion.Preset.BANNER)
+        LiquidMotionEngine.enter(card, offsetDp = -40f, preset = LiquidMotionEngine.Preset.BANNER)
     }
 
     private fun finish(confirmed: Boolean) {
@@ -230,7 +230,7 @@ class DownloadPromptController(
         if (view == null) {
             complete()
         } else {
-            DropletMotion.exit(view, onEnd = complete)
+            LiquidMotionEngine.close(view, onEnd = complete)
         }
     }
 }

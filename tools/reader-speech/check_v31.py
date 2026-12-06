@@ -55,7 +55,7 @@ class ListeningSpace(unittest.TestCase):
 
     def test_library_morph(self):
         sheet=src('ListeningSpaceSheet.kt'); reader=src('ReaderModeController.kt'); main=src('MainActivity.kt')
-        self.assertIn('pendingPlay = item to OriginTransitionController.boundsOnScreen(row)',sheet)
+        self.assertIn('pendingPlay = item to LiquidMotionEngine.boundsOnScreen(row)',sheet)
         self.assertIn('onDismiss = {',sheet)
         self.assertNotIn('180L',sheet)
         self.assertIn('openReader(null, pending.item, pending.originRect)',main)

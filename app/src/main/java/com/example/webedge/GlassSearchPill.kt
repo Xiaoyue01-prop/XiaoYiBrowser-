@@ -14,7 +14,6 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
-import androidx.dynamicanimation.animation.DynamicAnimation
 import android.widget.ImageView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -70,11 +69,6 @@ class GlassSearchPill(
     private val wCircle = dp(40)
     private val wPill = dp(88)
 
-    /**
-     * Bản đặt ở mép phải: lúc nảy, khung nút dời về phía viên sẽ nở ra (sang trái) như nút menu trang dời về phía tâm thẻ
-     * (MENU_POP_TOWARD), rồi viên mới nở từ đó. Bản mép trái (bảng tab) giữ nguyên, không dời.
-     */
-    private val popShiftPx: Float get() = if (mirrored) -((wPill - wCircle) / 2f) * POP_TOWARD_MIRRORED else 0f
 
     /** Bề rộng lúc nghỉ (px): bên ngoài dùng để đặt LayoutParams ban đầu cho vỏ kính. */
     val restWidthPx: Int get() = wCircle
@@ -122,6 +116,13 @@ class GlassSearchPill(
     private var widthAnim: AnimationSystem.FloatSpringHandle? = null
 
     init {
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                widthAnim?.cancel()
+                widthAnim = null
+            }
+        })
         input.setOnEditorActionListener { v, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 imeController()?.hide(WindowInsetsCompat.Type.ime())
@@ -281,63 +282,17 @@ class GlassSearchPill(
         render(curWidth) // cập nhật ngay hiển thị/khả năng nhận chạm của các icon theo chế độ mới
         syncBlur(900)
         val expanding = target > curWidth
-        // Cùng chuỗi nảy với nút Tab / menu trang (OriginTransitionController): MENU_POP_SCALE,
-        // MENU_POP_DELAY_MS, MENU_POP khi nảy ra, MENU_POP_BACK khi hạ về. Nút nảy to trước rồi mới nở ra;
-        // lúc đóng thì thu vào khung nảy to rồi nút hạ về chỗ cũ.
-        val popFirst = expanding && newMode == modePill && curWidth <= wCircle + 1f
-        val collapsingToCircle = target < curWidth - 1f && newMode == modeCircle && !selecting
-        AnimationSystem.unclipParents(view)
-        if (popFirst) {
-            AnimationSystem.scaleTo(view, Constants.MENU_POP_SCALE, Constants.MENU_POP_SCALE, AnimationSystem.MENU_POP)
-            if (mirrored) AnimationSystem.spring(view, DynamicAnimation.TRANSLATION_X, popShiftPx, AnimationSystem.MENU_POP)
-        }
-
-        fun run() {
-            if (mode != newMode) {
-                // Bị đổi chế độ trong lúc chờ nảy (vd. chạm ba chấm hai lần liên tiếp): nếu không hạ về 1
-                // thì nút kẹt ở cỡ nảy to và trông bị phình/lệch.
-                if (popFirst) {
-                    AnimationSystem.scaleTo(view, 1f, 1f, AnimationSystem.MENU_POP_BACK)
-                    if (mirrored) AnimationSystem.spring(view, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_POP_BACK)
-                }
-                return
-            }
-            widthAnim?.cancel()
-            // Mở: cỡ nảy thu dần về 1 theo cùng spring với lúc viên thuốc nở nên hai chuyển động khớp nhau.
-            if (popFirst) {
-                AnimationSystem.scaleTo(view, 1f, 1f, AnimationSystem.MENU_MORPH)
-                if (mirrored) AnimationSystem.spring(view, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)
-            }
-            // Đóng: viên thuốc thu vào khung nảy to (như thẻ menu thu vào nút Tab / menu trang).
-            if (collapsingToCircle) {
-                AnimationSystem.scaleTo(
-                    view, Constants.MENU_POP_SCALE, Constants.MENU_POP_SCALE, AnimationSystem.MENU_MORPH_CLOSE
-                )
-                if (mirrored) {
-                    AnimationSystem.spring(view, DynamicAnimation.TRANSLATION_X, popShiftPx, AnimationSystem.MENU_MORPH_CLOSE)
+        widthAnim = AnimationSystem.springFloat(
+            from = curWidth, to = target,
+            spec = if (expanding) LiquidMotionEngine.Preset.CAPSULE.open else LiquidMotionEngine.Preset.CAPSULE.close,
+            onUpdate = ::render,
+            onEnd = { canceled, _, _ ->
+                if (!canceled) {
+                    render(target)
+                    onEnd?.invoke()
                 }
             }
-            widthAnim = AnimationSystem.springFloat(
-                from = curWidth,
-                to = target,
-                spec = if (expanding) AnimationSystem.MENU_MORPH else AnimationSystem.MENU_MORPH_CLOSE,
-                onUpdate = { w -> if (view.isAttachedToWindow) render(w) },
-                onEnd = { canceled, _, _ ->
-                    if (!canceled) {
-                        render(target)
-                        if (collapsingToCircle) {
-                            // Thu về xong: nút hạ từ khung nảy về cỡ thật (MENU_POP_BACK), giống nút Tab / menu trang.
-                            AnimationSystem.scaleTo(view, 1f, 1f, AnimationSystem.MENU_POP_BACK)
-                            if (mirrored) {
-                                AnimationSystem.spring(view, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_POP_BACK)
-                            }
-                        }
-                        onEnd?.invoke()
-                    }
-                }
-            )
-        }
-        if (popFirst) view.postDelayed({ run() }, Constants.MENU_POP_DELAY_MS) else run()
+        )
     }
 
     // ---------------- Thu viên / chạm ra ngoài ----------------
@@ -427,4 +382,3 @@ class GlassSearchPill(
     }
 }
 
-private const val POP_TOWARD_MIRRORED = 0.55f

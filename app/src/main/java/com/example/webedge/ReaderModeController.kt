@@ -52,7 +52,7 @@ internal data class ReadingSnapshot(val title: String, val host: String, val per
  *
  * Thanh công cụ giống Safari iOS 26: nút tròn thoát Reader, viên thuốc có nút Aa (kiểu hiển thị) và tên miền,
  * nút ba chấm (chia sẻ, sao chép, về đầu bài...). Bảng Aa và menu ba chấm bung ra từ chính nút được bấm,
- * phủ lên thanh công cụ, dùng đúng chuyển động morph của nút Tab ([OriginTransitionController]).
+ * phủ lên thanh công cụ, dùng đúng chuyển động morph của nút Tab ([LiquidMotionEngine]).
  * Mọi bề mặt kính đều đi qua [GlassSystem], tông kính theo màu giấy đọc (sáng / sepia / tối).
  */
 internal class ReaderModeController(
@@ -252,7 +252,7 @@ internal class ReaderModeController(
     val isActive: Boolean get() = overlay != null
     val isSurfaceOpen: Boolean get() = surface != null
 
-    /** [origin] khác null: Reader bung ra từ view đó ([OriginTransitionController]) thay vì thanh công cụ trượt lên. */
+    /** [origin] khác null: Reader bung ra từ view đó ([LiquidMotionEngine]) thay vì thanh công cụ trượt lên. */
     fun show(value: ReaderArticle, origin: View? = null, originRect: android.graphics.RectF? = null, onOpened: (() -> Unit)? = null) {
         if (isActive) return
         surface = null
@@ -291,7 +291,7 @@ internal class ReaderModeController(
             // Chờ layout xong (có khung thật) rồi mới morph; layout chạy trước khi vẽ nên không lộ khung hình toàn màn hình.
             layer.doOnLayout {
                 if (overlay !== layer || exiting) return@doOnLayout
-                val started = OriginTransitionController.open(
+                val started = LiquidMotionEngine.open(
                     layer,
                     origin = morphOrigin,
                     originRect = originRect,
@@ -299,7 +299,7 @@ internal class ReaderModeController(
                     endCornerRadiusPx = 0f,
                     springSpec = AnimationSystem.MENU_MORPH,
                     // Vỏ giấy đặc ngay từ banner; chữ và thanh công cụ hiện muộn hơn để không bị bóp méo khi vỏ còn nhỏ.
-                    fadeIn = false,
+
                     contentViews = { listOfNotNull(scrollView, toolbar) },
                     contentStart = 0.15f,
                     contentSpan = 0.4f
@@ -408,7 +408,7 @@ internal class ReaderModeController(
         val from = openedFrom?.get()
         if (from != null && from.isAttachedToWindow) {
             // Thu ngược về đúng banner đã bung ra.
-            OriginTransitionController.close(layer, AnimationSystem.MENU_MORPH_CLOSE) {
+            LiquidMotionEngine.close(layer, AnimationSystem.MENU_MORPH_CLOSE) {
                 if (overlay === layer) finishExit(layer)
             }
             return
@@ -426,8 +426,8 @@ internal class ReaderModeController(
         readerToaster?.clear(); readerToaster = null
         removeSpeechBanner()
         val layer = overlay ?: return
-        surface?.let { OriginTransitionController.cancel(it.card) }
-        OriginTransitionController.cancel(layer)
+        surface?.let { LiquidMotionEngine.cancel(it.card) }
+        LiquidMotionEngine.cancel(layer)
         AnimationSystem.cancel(layer)
         toolbar?.let(AnimationSystem::cancel)
         root.removeView(layer)
@@ -436,7 +436,7 @@ internal class ReaderModeController(
 
     private fun finishExit(layer: FrameLayout) {
         if (overlay !== layer) return
-        OriginTransitionController.cancel(layer)
+        LiquidMotionEngine.cancel(layer)
         AnimationSystem.cancel(layer)
         toolbar?.let(AnimationSystem::cancel)
         // Chụp tiến độ trước khi gỡ view (sau clearViews thì không tính được nữa).
@@ -898,14 +898,14 @@ internal class ReaderModeController(
             sync.hold(250)
             // Giống nút Tab: nút nảy lên trước rồi thẻ mới nở ra từ đó, cùng spring mặc định.
             val canPop = origin.isShown && origin.alpha > 0.9f
-            val opened = OriginTransitionController.open(
+            val opened = LiquidMotionEngine.open(
                 card,
                 origin,
                 endCornerRadiusPx = preset.radiusDp * density,
                 springSpec = AnimationSystem.MENU_MORPH,
-                fadeIn = false,
+
                 // Ảnh blur được bù transform để luôn khớp toạ độ bài đọc phía sau, không bị phóng theo vỏ thẻ.
-                counterTransformView = glass,
+                glass = glass,
                 contentViews = { listOf<View>(content) },
                 contentStart = 0f,
                 contentSpan = 0.25f,
@@ -942,12 +942,12 @@ internal class ReaderModeController(
         state.closing = true
         GlassSystem.BlurSync(readerBlurTarget ?: state.card, state.glass).hold(250)
         // Thu ngược về nút đã bấm với spring đóng của menu ba chấm.
-        OriginTransitionController.close(state.card, AnimationSystem.MENU_MORPH_CLOSE) { removeSurface(state) }
+        LiquidMotionEngine.close(state.card, AnimationSystem.MENU_MORPH_CLOSE) { removeSurface(state) }
     }
 
     private fun removeSurface(state: Surface) {
         if (surface !== state) return
-        OriginTransitionController.cancel(state.card)
+        LiquidMotionEngine.cancel(state.card)
         AnimationSystem.cancel(state.card)
         overlay?.removeView(state.card)
         overlay?.removeView(state.scrim)
@@ -1360,7 +1360,7 @@ internal class ReaderModeController(
     private fun clearClosingSpeechBanner() {
         closingSpeechBanner?.let { card ->
             closingSpeechBanner = null
-            DropletMotion.cancel(card)
+            LiquidMotionEngine.cancel(card)
             (card.parent as? ViewGroup)?.removeView(card)
         }
     }
@@ -1376,12 +1376,12 @@ internal class ReaderModeController(
         if (animate && card.isAttachedToWindow) {
             clearClosingSpeechBanner()
             closingSpeechBanner = card
-            DropletMotion.exit(card) {
+            LiquidMotionEngine.close(card) {
                 if (closingSpeechBanner === card) closingSpeechBanner = null
                 parent?.removeView(card)
             }
         } else {
-            DropletMotion.cancel(card)
+            LiquidMotionEngine.cancel(card)
             parent?.removeView(card)
         }
     }
@@ -1415,7 +1415,7 @@ internal class ReaderModeController(
                 setPadding(dp(13), dp(13), dp(13), dp(13)); contentDescription = "Hủy chuẩn bị bài đọc"
                 isClickable = true; isFocusable = true
                 setOnClickListener {
-                    if (!DropletMotion.acceptsInput(card)) return@setOnClickListener
+                    if (!LiquidMotionEngine.acceptsInput(card)) return@setOnClickListener
                     ReaderSpeechService.stop(activity); removeSpeechBanner(animate = true)
                 }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -1430,7 +1430,7 @@ internal class ReaderModeController(
                 leftMargin = dp(14) + leftInset(); rightMargin = dp(14) + rightInset(); topMargin = topInset() + dp(12)
             })
             speechBanner = card; speechBannerLabel = label; speechBannerProgress = bar
-            DropletMotion.enter(card, offsetDp = -52f, preset = DropletMotion.Preset.BANNER)
+            LiquidMotionEngine.enter(card, offsetDp = -52f, preset = LiquidMotionEngine.Preset.BANNER)
         }
         speechBannerLabel?.text = "$progress%"
         speechBannerProgress?.progress = progress

@@ -67,6 +67,7 @@ internal class SelectionPillController(
 
     private fun removeSurface(view: FrameLayout) {
         GlassSystem.removePageToneObserver(view)
+        LiquidMotionEngine.cancel(view)
         AnimationSystem.cancel(view)
         (view.parent as? FrameLayout)?.removeView(view)
     }
@@ -94,7 +95,7 @@ internal class SelectionPillController(
         }
         retiring = view
         view.postDelayed(retireTimeout, 500L)
-        AnimationSystem.exit(view, toScale = .82f, spec = AnimationSystem.MENU_MORPH_CLOSE) {
+        LiquidMotionEngine.close(view) {
             if (retiring === view) clearRetiring()
         }
     }
@@ -202,6 +203,7 @@ internal class SelectionPillController(
             val v = pill ?: return
             if (v.visibility != View.VISIBLE) return
             toolbarOptions.trace?.invoke("pill hidden")
+            LiquidMotionEngine.cancel(v)
             AnimationSystem.cancel(v)
             v.visibility = View.INVISIBLE
             v.alpha = 1f; v.scaleX = 1f; v.scaleY = 1f
@@ -393,9 +395,7 @@ internal class SelectionPillController(
             if (changed || reappearing) {
                 toolbarOptions.trace?.invoke("pill shown")
                 surface.visibility = View.VISIBLE
-                surface.scaleX = .88f; surface.scaleY = .88f; surface.alpha = 0f
-                AnimationSystem.scaleTo(surface, 1f, 1f, AnimationSystem.PRESS_RELEASE)
-                AnimationSystem.fade(surface, 1f, AnimationSystem.QUICK)
+                LiquidMotionEngine.enter(surface, 18f, 23, LiquidMotionEngine.Preset.CAPSULE)
             }
         }
 

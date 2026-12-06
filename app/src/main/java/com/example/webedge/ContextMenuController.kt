@@ -524,16 +524,15 @@ class ContextMenuController(
                 val half = dp(14).toFloat()
                 val sx = rootLoc[0] + touchX
                 val sy = rootLoc[1] + touchY
-                OriginTransitionController.open(
+                LiquidMotionEngine.open(
                     panel,
                     origin = null,
                     originRect = RectF(sx - half, sy - half, sx + half, sy + half),
                     endCornerRadiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * density,
                     springSpec = AnimationSystem.MENU_MORPH,
                     // Vỏ kính đặc ngay từ điểm chạm, chỉ nội dung hiện muộn hơn (như menu ba chấm).
-                    fadeIn = false,
-                    // BlurView nằm trong panel: bù ngược transform để vùng blur đứng yên theo toạ độ cửa sổ.
-                    counterTransformView = blur,
+
+                    glass = blur,
                     contentViews = { listOf<View>(scroll) },
                     contentStart = 0f,
                     contentSpan = 0.25f
@@ -564,12 +563,12 @@ class ContextMenuController(
         card = null
         layer = null
         if (animate) {
-            OriginTransitionController.close(old, AnimationSystem.MENU_MORPH_CLOSE) {
+            LiquidMotionEngine.close(old, AnimationSystem.MENU_MORPH_CLOSE) {
                 oldLayer?.let(root::removeView)
                 if (hitResolutionToken == closeToken) after?.invoke()
             }
         } else {
-            OriginTransitionController.cancel(old)
+            LiquidMotionEngine.cancel(old)
             AnimationSystem.cancel(old)
             oldLayer?.let(root::removeView)
             if (hitResolutionToken == closeToken) after?.invoke()

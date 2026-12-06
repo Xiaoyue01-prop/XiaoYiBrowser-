@@ -135,7 +135,7 @@ internal class ListeningSpaceSheet(
             fun play() {
                 if (!allowed() || pendingPlay != null) return
                 // Capture screen coordinates before the sheet's exit detaches the row.
-                pendingPlay = item to OriginTransitionController.boundsOnScreen(row)
+                pendingPlay = item to LiquidMotionEngine.boundsOnScreen(row)
                 sheet.dismiss()
             }
             row.setOnClickListener { play() }

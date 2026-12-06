@@ -140,7 +140,7 @@ class OrbMenuController internal constructor(
         )
         mainBtn.setOnClickListener { toggle() }
         // Giữ đúng phản hồi nảy của các nút kính khác, nhưng chuyển quyền scale cho
-        // OriginTransitionController khi long-press mở Live Activity.
+        // LiquidMotionEngine khi long-press mở Live Activity.
         ElasticPull.bind(mainBtn, standalone = true, canPull = { !liveHoldConsumed }) { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -175,7 +175,7 @@ class OrbMenuController internal constructor(
             if (events.isNotEmpty()) {
                 liveHoldConsumed = true
                 // Huỷ spring nhấn trước khi nút thực sự nảy ra. Không reset alpha,
-                // translation vì OriginTransitionController sẽ quản lý các thuộc tính đó.
+                // translation vì LiquidMotionEngine sẽ quản lý các thuộc tính đó.
                 AnimationSystem.cancel(mainBtn)
                 mainBtn.scaleX = 1f
                 mainBtn.scaleY = 1f
@@ -310,14 +310,14 @@ class OrbMenuController internal constructor(
             }
             if (!card.isAttachedToWindow || card.width <= 0 || card.height <= 0) return
             animationStarted = true
-            val started = OriginTransitionController.open(
+            val started = LiquidMotionEngine.open(
                 view = card,
                 origin = mainBtn,
                 endCornerRadiusPx = dp(LiveActivityCard.MAX_RADIUS_DP).toFloat(),
                 onEnd = ::finishOpening,
                 // Reveal proportional content only after the capsule has opened far enough.
-                fadeIn = false,
-                counterTransformView = card.glassView,
+
+                glass = card.glassView,
                 contentViews = { card.contentViews },
                 contentStart = 0.38f,
                 contentSpan = 0.42f,
@@ -373,7 +373,7 @@ class OrbMenuController internal constructor(
         liveHeightSpring = null
         // PageMenu dùng cùng nhịp blur 600ms lúc thu về nút gốc.
         liveBlurSync?.hold(600L)
-        OriginTransitionController.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
+        LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
             detachLiveCard(card)
         }
     }
@@ -385,7 +385,7 @@ class OrbMenuController internal constructor(
         liveHeightSpring?.cancel()
         liveHeightSpring = null
         liveBlurSync = null
-        OriginTransitionController.cancel(card)
+        LiquidMotionEngine.cancel(card)
         AnimationSystem.cancel(card)
         if (card.parent === rootLayout) rootLayout.removeView(card)
         liveCard = null

@@ -17,7 +17,7 @@ import eightbitlab.com.blurview.BlurTarget
  * Banner kính gợi ý mở Chế độ đọc khi trang vừa tải xong có vẻ là một bài báo.
  *
  * Đoán bằng một đoạn JS nhẹ ([DETECT_SCRIPT], không trích bài). Bấm banner thì Reader bung ra từ chính banner
- * ([OriginTransitionController]) và thu ngược về đó khi thoát. Banner tự ẩn sau [AUTO_HIDE_MS]; bấm × nhiều lần
+ * ([LiquidMotionEngine]) và thu ngược về đó khi thoát. Banner tự ẩn sau [AUTO_HIDE_MS]; bấm × nhiều lần
  * trên cùng một tên miền thì thôi không gợi ý nữa cho tên miền đó ([Store.isReaderHintMuted]).
  * Bật/tắt trong Cài đặt ([Store.readerHintEnabled]).
  */
@@ -95,7 +95,7 @@ internal class ReaderSuggestionController(
         val parent = c.parent as? ViewGroup
         if (animate && c.isAttachedToWindow) {
             c.translationZ = 0f
-            DropletMotion.exit(c) { parent?.removeView(c) }
+            LiquidMotionEngine.close(c) { parent?.removeView(c) }
         } else {
             AnimationSystem.cancel(c)
             parent?.removeView(c)
@@ -139,10 +139,10 @@ internal class ReaderSuggestionController(
 
         val c = GlassSystem.createBannerCard(context, blurTarget(), density(), isNight())
         c.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        c.setOnClickListener { if (DropletMotion.acceptsInput(c)) openFrom(c) }
+        c.setOnClickListener { if (LiquidMotionEngine.acceptsInput(c)) openFrom(c) }
         AnimationSystem.press(c, Constants.PRESS_SCALE_CARD)
         close.setOnClickListener {
-            if (!DropletMotion.acceptsInput(c)) return@setOnClickListener
+            if (!LiquidMotionEngine.acceptsInput(c)) return@setOnClickListener
             // Tab riêng tư không ghi lại tên miền nào vào bộ nhớ.
             if (!isPrivate) store.noteReaderHintDismissed(host)
             dismiss(animate = true)
@@ -159,7 +159,7 @@ internal class ReaderSuggestionController(
         }
         parent.addView(c, lp)
         card = c
-        DropletMotion.enter(c, offsetDp = 44f, preset = DropletMotion.Preset.BANNER)
+        LiquidMotionEngine.enter(c, offsetDp = 44f, preset = LiquidMotionEngine.Preset.BANNER)
         val hide = Runnable { if (card === c && !opening) dismiss(animate = true) }
         hideRunnable = hide
         c.postDelayed(hide, AUTO_HIDE_MS)
@@ -170,7 +170,7 @@ internal class ReaderSuggestionController(
         opening = true
         hideRunnable?.let(c::removeCallbacks)
         hideRunnable = null
-        DropletMotion.finish(c) // Transfer a settled source to the Reader origin morph.
+        LiquidMotionEngine.finish(c) // Transfer a settled source to the Reader origin morph.
         onOpen(c)
     }
 
