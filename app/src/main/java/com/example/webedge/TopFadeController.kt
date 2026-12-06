@@ -1,8 +1,6 @@
 package com.example.webedge
 
 import android.app.Activity
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.View
@@ -21,12 +19,15 @@ class TopFadeController(
     private val isEdgeMode: () -> Boolean,
     private val insetTop: () -> Int,
     private val pageBackground: () -> Int,
-    private val isNight: () -> Boolean
+    private val isNight: () -> Boolean,
+    private val pageToneForTab: (TabManager.Tab?) -> Int?
 ) {
     private class TopState(val color: Int?)
 
     /** Màu thanh menu cố định mà từng WebView đã báo về (kể cả báo "không có"). */
     private val reported = java.util.WeakHashMap<WebView, TopState>()
+
+    private var swipeHidden = false
 
     lateinit var view: View
         private set
@@ -69,7 +70,9 @@ class TopFadeController(
             lightBar = ColorUtils.calculateLuminance(col) > 0.5
         }
         view.requestLayout()
-        WindowCompat.getInsetsController(activity.window, root()).isAppearanceLightStatusBars = lightBar
+        if (!swipeHidden) {
+            WindowCompat.getInsetsController(activity.window, root()).isAppearanceLightStatusBars = lightBar
+        }
     }
 
     fun recordColor(owner: WebView, color: Int?) {
@@ -87,29 +90,56 @@ class TopFadeController(
 
         override fun colorFor(tab: TabManager.Tab?, current: Boolean): Int? {
             if (current) return solidTop
-            if (tab == null) return pageBackground()
+            if (tab == null) return null
             val wv = tab.webView
             val state = if (wv != null) reported[wv] else null
             if (state != null) return state.color
             // Chưa có báo cáo: lấy màu điểm giữa mép trên của ảnh chụp tab đó.
-            val bmp = tab.thumbnail?.takeUnless { it.isRecycled } ?: return pageBackground()
-            return runCatching { bmp.getPixel(bmp.width / 2, 1) }.getOrDefault(pageBackground())
+            return thumbnailTopColor(tab) ?: pageToneForTab(tab)
         }
 
-        override fun newFade(): Drawable =
-            fadeDrawable.constantState?.newDrawable()?.mutate() ?: ColorDrawable(Color.TRANSPARENT)
+        override fun isDarkPage(tab: TabManager.Tab?, current: Boolean): Boolean {
+            if (current) return isNight()
+            val tone = pageToneForTab(tab) ?: thumbnailTopColor(tab)
+            return GlassSystem.isDarkPage(tone)
+        }
 
-        override fun isLightBar(color: Int?): Boolean =
-            if (color == null) !isNight() else ColorUtils.calculateLuminance(color) > 0.5
+        // Each moving card owns its own gradient. Cloning the current gradient gives
+        // the neighbour the wrong tone until activateTab() reports its canvas colour.
+        override fun newFade(dark: Boolean): Drawable = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Theme.fadeStart(dark), Theme.fadeEnd(dark))
+        )
+
+        override fun isLightBar(color: Int?, dark: Boolean): Boolean =
+            if (color == null) !dark else ColorUtils.calculateLuminance(color) > 0.5
 
         override fun setLightBar(light: Boolean) {
             WindowCompat.getInsetsController(activity.window, root()).isAppearanceLightStatusBars = light
         }
 
         override fun setHidden(hidden: Boolean) {
+            swipeHidden = hidden
+            view.alpha = 1f
             view.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
             if (!hidden) update()
         }
+
+        override fun setRevealProgress(progress: Float) {
+            // The existing reveal spring owns the handoff; no extra timer/animator.
+            if (swipeHidden) {
+                swipeHidden = false
+                view.alpha = 0f
+                view.visibility = View.VISIBLE
+                update()
+            }
+            view.alpha = progress.coerceIn(0f, 1f)
+        }
+    }
+
+    private fun thumbnailTopColor(tab: TabManager.Tab?): Int? {
+        val bmp = tab?.thumbnail?.takeUnless { it.isRecycled } ?: return null
+        return runCatching { bmp.getPixel(bmp.width / 2, minOf(1, bmp.height - 1)) }.getOrNull()
     }
 
     /** Tô dải thanh trạng thái theo màu thanh menu của trang; null = dùng lớp mờ mặc định. */

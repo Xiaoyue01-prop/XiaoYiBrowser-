@@ -33,11 +33,13 @@ interface TabSwipeStatusStrip {
     val fadePx: Int
     /** Màu dải của tab; null = lớp mờ dần. [current]: tab đang xem (true) hay tab bên cạnh (false). */
     fun colorFor(tab: TabManager.Tab?, current: Boolean): Int?
-    fun newFade(): Drawable
-    fun isLightBar(color: Int?): Boolean
+    fun isDarkPage(tab: TabManager.Tab?, current: Boolean): Boolean
+    fun newFade(dark: Boolean): Drawable
+    fun isLightBar(color: Int?, dark: Boolean): Boolean
     fun setLightBar(light: Boolean)
     /** Ẩn dải cố định của app trong lúc vuốt; hiện lại (và đồng bộ màu/biểu tượng) khi xong. */
     fun setHidden(hidden: Boolean)
+    fun setRevealProgress(progress: Float)
 }
 
 /**
@@ -93,6 +95,7 @@ class TabSwipeController(
         var spring: AnimationSystem.FloatSpringHandle? = null
         var committed = false
         var holding = false
+        var revealing = false
         var reachedThreshold = false
         /** Viền kính là View riêng phủ lên trang (foreground của WebView vẽ không ổn định). */
         var rimWeb: View? = null
@@ -210,6 +213,8 @@ class TabSwipeController(
         var capped = false
         var curColor: Int? = null
         var tgtColor: Int? = null
+        var curDark = false
+        var tgtDark = false
         if (hasTarget) {
             val thumb: Bitmap? = target?.thumbnail?.takeUnless { it.isRecycled }
             layer = ImageView(context).apply {
@@ -231,8 +236,10 @@ class TabSwipeController(
                 capped = true
                 curColor = strip.colorFor(tabs[activeIndex], true)
                 tgtColor = strip.colorFor(target, false)
-                capLayer = newCap(tgtColor).also { host.addView(it, host.childCount, capLp(web, tgtColor)) }
-                capWeb = newCap(curColor).also { host.addView(it, host.indexOfChild(web) + 1, capLp(web, curColor)) }
+                curDark = strip.isDarkPage(tabs[activeIndex], true)
+                tgtDark = strip.isDarkPage(target, false)
+                capLayer = newCap(tgtColor, tgtDark).also { host.addView(it, host.childCount, capLp(web, tgtColor)) }
+                capWeb = newCap(curColor, curDark).also { host.addView(it, host.indexOfChild(web) + 1, capLp(web, curColor)) }
                 strip.setHidden(true)
             }
             // Viền nằm trên nắp để chạy liền quanh cả thẻ.
@@ -249,8 +256,8 @@ class TabSwipeController(
         r.capLayer = capLayer
         r.capped = capped
         if (capped) {
-            r.curLight = strip.isLightBar(curColor)
-            r.tgtLight = strip.isLightBar(tgtColor)
+            r.curLight = strip.isLightBar(curColor, curDark)
+            r.tgtLight = strip.isLightBar(tgtColor, tgtDark)
             r.barLight = r.curLight
         }
         current = r
@@ -280,8 +287,8 @@ class TabSwipeController(
         }
     }
 
-    private fun newCap(color: Int?): View = View(context).apply {
-        background = if (color != null) ColorDrawable(color) else strip.newFade()
+    private fun newCap(color: Int?, dark: Boolean): View = View(context).apply {
+        background = if (color != null) ColorDrawable(color) else strip.newFade(dark)
         outlineProvider = capOutline
         clipToOutline = true
         isClickable = false
@@ -426,7 +433,7 @@ class TabSwipeController(
 
     /** WebView báo trang đã vẽ khung đầu tiên (onPageCommitVisible / onPageFinished). */
     fun onPageReady() {
-        if (current?.holding == true) scheduleReveal(PAINT_REVEAL_MS)
+        if (current?.let { it.holding && !it.revealing } == true) scheduleReveal(PAINT_REVEAL_MS)
     }
 
     private fun scheduleReveal(delayMs: Long) {
@@ -438,6 +445,8 @@ class TabSwipeController(
     }
 
     private fun reveal(r: Run) {
+        if (r.revealing) return
+        r.revealing = true
         revealAt = Long.MAX_VALUE
         val layer = r.layer
         if (layer == null) {
@@ -445,9 +454,26 @@ class TabSwipeController(
             return
         }
         webProvider()?.let { AnimationSystem.fade(it, 1f, AnimationSystem.QUICK) }
-        AnimationSystem.fade(layer, 0f, AnimationSystem.QUICK) {
-            if (current === r) teardown(r)
-        }
+        // Move thumbnail and status cap out together, while the real strip comes in.
+        // Otherwise the cap remains fully opaque until teardown and flashes for one frame.
+        r.spring = AnimationSystem.springFloat(
+            from = 0f,
+            to = 1f,
+            spec = AnimationSystem.QUICK,
+            minimumVisibleChange = AnimationSystem.NORMALIZED_VALUE_MIN_CHANGE,
+            onUpdate = { raw ->
+                val u = raw.coerceIn(0f, 1f)
+                layer.alpha = 1f - u
+                r.capLayer?.alpha = 1f - u
+                if (r.capped) strip.setRevealProgress(u)
+            },
+            onEnd = { canceled, _, _ ->
+                if (!canceled && current === r) {
+                    r.spring = null
+                    teardown(r)
+                }
+            }
+        )
     }
 
     private fun teardown(r: Run) {

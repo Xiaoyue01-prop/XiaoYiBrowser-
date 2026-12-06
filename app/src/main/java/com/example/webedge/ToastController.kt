@@ -31,16 +31,24 @@ class ToastController(
 ) {
     private var toastView: View? = null
 
+    /** Remove feedback immediately when its window/Reader goes away. */
+    fun clear() {
+        val old = toastView ?: return
+        toastView = null
+        DropletMotion.cancel(old)
+        (old.parent as? ViewGroup)?.removeView(old)
+    }
+
     /**
      * [actionLabel]/[onAction]: nút bấm được ở cuối toast (ví dụ "Hoàn tác"); toast ở lại lâu hơn.
      */
     fun show(msg: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
         val host = root()
-        toastView?.let { DropletMotion.cancel(it); host.removeView(it) }
+        clear()
         val label = TextView(context).apply {
             text = msg
             textSize = 14f
-            setTextColor(foreground())
+            GlassSystem.setGlassTextPalette(this)
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -70,7 +78,7 @@ class ToastController(
                 isFocusable = true
                 contentDescription = actionLabel
                 setOnClickListener {
-                    if (dismissed) return@setOnClickListener
+                    if (dismissed || !DropletMotion.acceptsInput(t)) return@setOnClickListener
                     dismiss()
                     onAction()
                 }
@@ -100,7 +108,7 @@ class ToastController(
         }
         host.addView(t, lp)
         toastView = t
-        DropletMotion.enter(t, offsetDp = 36f)
+        DropletMotion.enter(t, offsetDp = 36f, preset = DropletMotion.Preset.TOAST)
         t.postDelayed({ dismiss() },
             if (actionLabel != null) Constants.TOAST_ACTION_DURATION_MS else Constants.TOAST_DURATION_MS)
     }

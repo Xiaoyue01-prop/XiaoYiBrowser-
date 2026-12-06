@@ -35,8 +35,25 @@ internal object DropletMotionGeometry {
             (h / height - bounce * .3f).coerceAtLeast(.02f),
             q * (1f - p),
             maxOf(smooth(q / .22f), smooth(p / .12f)),
-            smooth((p - .66f) / .34f)
+            smooth((p - .38f) / .46f)
         )
+    }
+
+    /** Physical contour for every transient glass card, inside an unscaled card. */
+    data class Contour(val left: Float, val top: Float, val right: Float, val bottom: Float, val radius: Float)
+
+    fun contour(frame: Frame, width: Float, height: Float, progress: Float,
+                      offset: Offset, endRadius: Float): Contour {
+        val w = (width * frame.scaleX).coerceIn(1f, width)
+        val h = (height * frame.scaleY).coerceIn(1f, height)
+        val roomX = (width - w) / 2f
+        val roomY = (height - h) / 2f
+        val dx = (offset.x * frame.travel).coerceIn(-roomX, roomX)
+        val dy = (offset.y * frame.travel).coerceIn(-roomY, roomY)
+        val maxRadius = minOf(w, h) / 2f
+        val t = ((progress - .35f) / .65f).coerceIn(0f, 1f)
+        val radius = mix(maxRadius, endRadius.coerceIn(0f, maxRadius), t)
+        return Contour(roomX + dx, roomY + dy, roomX + dx + w, roomY + dy + h, radius)
     }
 
     private fun smooth(t: Float): Float = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }

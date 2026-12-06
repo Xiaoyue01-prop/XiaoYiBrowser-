@@ -53,8 +53,8 @@ class DropletMotionGeometryTest {
         val f = frame(.95f, .50f)
         assertTrue(f.scaleX * 360f > f.scaleY * 64f)
         assertTrue(f.travel > 0f && f.travel < .95f)
-        assertEquals(0f, f.contentAlpha, .001f)
-        assertTrue(frame(1f,.85f).contentAlpha in .01f.. .99f)
+        assertTrue(f.contentAlpha in .01f.. .99f)
+        assertEquals(1f, frame(1f,.85f).contentAlpha, .001f)
     }
     @Test fun settlesExactlyRegardlessOfPop() {
         for(q in listOf(0f,.5f,1f,1.1f)) {
@@ -73,6 +73,42 @@ class DropletMotionGeometryTest {
         assertTrue(large.scaleX > small.scaleX && small.scaleX > end.scaleX)
         assertTrue(large.travel > small.travel && small.travel > end.travel)
         assertEquals(0f,end.shellAlpha,.001f)
+    }
+    @Test fun sharedContentAppearsEarlyAndStaysBounded() {
+        assertEquals(0f, frame(1f, .38f).contentAlpha, .001f)
+        assertTrue(frame(1f, .50f).contentAlpha > 0f)
+        assertEquals(1f, frame(1f, .84f).contentAlpha, .001f)
+    }
+    @Test fun shortToastAndTallDialogUseTheSameContour() {
+        for ((w,h) in listOf(360f to 36f, 300f to 600f, 900f to 120f)) {
+            for (p in 0..100) {
+                val progress = p / 100f
+                val f = frame(1f, progress, w, h)
+                val c = DropletMotionGeometry.contour(f, w, h, progress,
+                    DropletMotionGeometry.Offset(0f, 56f), 26f)
+                assertTrue(c.left >= 0f && c.top >= 0f && c.right <= w + .001f && c.bottom <= h + .001f)
+                assertTrue(c.radius <= minOf(c.right - c.left, c.bottom - c.top) / 2f + .001f)
+                if (p == 100) assertEquals(minOf(26f, w / 2f, h / 2f), c.radius, .001f)
+            }
+        }
+    }
+    @Test fun sharedContourStaysWithinCardAndFinishesAtExactBounds() {
+        for (w in listOf(180f, 360f, 900f)) for (h in listOf(64f, 116f, 180f)) {
+            for (q in 0..110 step 5) for (i in -10..120) {
+                val p = i / 100f
+                val f = DropletMotionGeometry.frame(q / 100f, p, w, h, 28f, 1.45f)
+                val c = DropletMotionGeometry.contour(f, w, h, p,
+                    DropletMotionGeometry.Offset(40f, 40f), 22f)
+                assertTrue(c.left >= -.001f && c.top >= -.001f)
+                assertTrue(c.right <= w + .001f && c.bottom <= h + .001f)
+                assertTrue(c.radius in 0f..minOf(c.right - c.left, c.bottom - c.top) / 2f + .001f)
+                if (i == 100) {
+                    assertEquals(0f, c.left, .001f); assertEquals(0f, c.top, .001f)
+                    assertEquals(w, c.right, .001f); assertEquals(h, c.bottom, .001f)
+                    assertEquals(22f, c.radius, .001f)
+                }
+            }
+        }
     }
     @Test fun boundedOvershootAndOpacity() {
         for (w in listOf(150f, 300f, 450f)) for (h in listOf(36f, 64f, 240f)) {

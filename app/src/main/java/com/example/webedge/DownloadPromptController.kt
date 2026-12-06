@@ -65,6 +65,7 @@ class DownloadPromptController(
         finishing = false
         if (view != null) {
             GlassSystem.removePageToneObserver(view)
+            DropletMotion.cancel(view)
             AnimationSystem.cancel(view)
             root.removeView(view)
         }
@@ -125,7 +126,8 @@ class DownloadPromptController(
             textSize = 12f
             GlassSystem.setGlassTextPalette(this, secondary = true)
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            maxLines = 1
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         fileText.addView(subtitleView)
         heading.addView(
@@ -156,7 +158,7 @@ class DownloadPromptController(
                 }
                 isClickable = true
                 isFocusable = true
-                setOnClickListener { onClick() }
+                setOnClickListener { if (DropletMotion.acceptsInput(card)) onClick() }
             }
             AnimationSystem.press(button, Constants.PRESS_SCALE_ROW)
             return button
@@ -165,11 +167,11 @@ class DownloadPromptController(
         val cancelButton = button("Hủy", false) { finish(false) }
         val cancelSurface = cancelButton.background as? GradientDrawable
         val confirmButton = button("Tải xuống", true) { finish(true) }
-        buttons.addView(cancelButton, LinearLayout.LayoutParams(0, dp(42), 1f))
+        buttons.addView(cancelButton, LinearLayout.LayoutParams(0, dp(48), 1f))
         buttons.addView(View(activity), LinearLayout.LayoutParams(dp(10), 1))
-        buttons.addView(confirmButton, LinearLayout.LayoutParams(0, dp(42), 1f))
+        buttons.addView(confirmButton, LinearLayout.LayoutParams(0, dp(48), 1f))
 
-        val buttonParams = LinearLayout.LayoutParams(-1, dp(42)).apply {
+        val buttonParams = LinearLayout.LayoutParams(-1, dp(48)).apply {
             topMargin = dp(12)
         }
         content.addView(buttons, buttonParams)
@@ -194,7 +196,7 @@ class DownloadPromptController(
             cancelButton.invalidate()
         }
 
-        DropletMotion.enter(card, offsetDp = -64f)
+        DropletMotion.enter(card, offsetDp = -40f, preset = DropletMotion.Preset.BANNER)
     }
 
     private fun finish(confirmed: Boolean) {

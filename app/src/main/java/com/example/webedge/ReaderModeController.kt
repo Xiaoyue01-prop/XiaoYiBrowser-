@@ -94,6 +94,9 @@ internal class ReaderModeController(
 
     private var overlay: FrameLayout? = null
     private var speechBanner: FrameLayout? = null
+    private var closingSpeechBanner: FrameLayout? = null
+    private var speechDialog: GlassDialogController? = null
+    private var readerToaster: ToastController? = null
     private var speechBannerLabel: TextView? = null
     private var speechBannerProgress: android.widget.ProgressBar? = null
     private val speechBannerHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -101,7 +104,7 @@ internal class ReaderModeController(
         override fun run() {
             val state = ReaderSpeechService.status
             if (overlay == null || !speechAllowed() || state?.preparing != true || state.url != article?.url) {
-                removeSpeechBanner(); return
+                removeSpeechBanner(animate = overlay != null && !exiting); return
             }
             updateSpeechBanner(state.progress)
             speechBannerHandler.postDelayed(this, 200L)
@@ -345,6 +348,7 @@ internal class ReaderModeController(
     /** Back first closes the open Aa/menu surface; a second Back exits the Reader Module. */
     fun handleBack(): Boolean {
         if (!isActive) return false
+        if (speechDialog?.isShowing == true) { speechDialog?.cancelCurrent(); return true }
         if (readerSelection?.hasActiveSession == true) { closeSelection(); return true }
         if (surface != null) {
             closeSurface()
@@ -392,6 +396,8 @@ internal class ReaderModeController(
         val layer = overlay ?: return
         if (exiting) return
         closeSelection()
+        speechDialog?.cancelAll(); speechDialog = null
+        readerToaster?.clear(); readerToaster = null
         if (surface != null) closeSurface(immediate = true)
         val bar = toolbar
         if (immediate || bar == null || !layer.isLaidOut) {
@@ -416,6 +422,8 @@ internal class ReaderModeController(
 
     fun destroy() {
         closeSelection()
+        speechDialog?.cancelAll(); speechDialog = null
+        readerToaster?.clear(); readerToaster = null
         removeSpeechBanner()
         val layer = overlay ?: return
         surface?.let { OriginTransitionController.cancel(it.card) }
@@ -443,6 +451,8 @@ internal class ReaderModeController(
     private fun clearViews() {
         closeSelection()
         readerSelection = null
+        speechDialog?.cancelAll(); speechDialog = null
+        readerToaster?.clear(); readerToaster = null
         speechBannerHandler.removeCallbacks(syncTick)
         clearSpeechHighlight()
         checkedTitle = null; checkedBody = null; displayedFingerprint = ""; lastAutoScroll = 0L
@@ -1090,11 +1100,11 @@ internal class ReaderModeController(
                 if (sameArticle && speech != null && !speech.preparing) {
                     body.addView(menuRow(Icons.TUNE, "Tốc độ đọc", panelText(ReaderSpeechService.speedLabel(speech.speed), 13f, false, secondary = true)) {
                         closeSurface()
-                        showReaderSpeechSpeedPicker(activity, speech.sessionKey)
+                        readerSpeechDialog()?.let { showReaderSpeechSpeedPicker(activity, it, speech.sessionKey) }
                     }, LinearLayout.LayoutParams(-1, dp(48)))
                     body.addView(menuRow(Icons.TUNE, "Hẹn giờ dừng đọc", null) {
                         closeSurface()
-                        showReaderSpeechTimerPicker(activity, speech.sessionKey)
+                        readerSpeechDialog()?.let { showReaderSpeechTimerPicker(activity, it, speech.sessionKey) }
                     }, LinearLayout.LayoutParams(-1, dp(48)))
                     body.addView(menuRow(Icons.TUNE, if (followSpeech) "Tắt tự cuộn" else "Bật tự cuộn", null) {
                         followSpeech = !followSpeech
@@ -1320,9 +1330,18 @@ internal class ReaderModeController(
     // Giao diện đọc
     // ---------------------------------------------------------------------------------------------
 
-    // A system toast is visible independently of the Reader glass layer and WebView blur target.
+    // Reader feedback samples the Reader paper, rather than the WebView under it.
     private fun speechFeedback(message: String) {
-        Toast.makeText(activity.applicationContext, message, Toast.LENGTH_LONG).show()
+        val layer = overlay
+        val target = readerBlurTarget
+        if (layer == null || target == null || exiting || !layer.isAttachedToWindow) {
+            Toast.makeText(activity.applicationContext, message, Toast.LENGTH_LONG).show()
+            return
+        }
+        val toaster = readerToaster ?: ToastController(activity, { layer }, { target },
+            { primaryColor() }, { density }, { theme == ReaderTheme.DARK }, topInset,
+            { speechBanner?.height?.let { it + dp(8) } ?: 0 }).also { readerToaster = it }
+        toaster.show(message)
     }
 
     private fun watchSpeechBanner() {
@@ -1330,20 +1349,48 @@ internal class ReaderModeController(
         speechBannerHandler.post(speechBannerTick)
     }
 
-    private fun removeSpeechBanner() {
-        speechBannerHandler.removeCallbacks(speechBannerTick)
-        speechBanner?.let { card ->
-            GlassSystem.removePageToneObserver(card)
-            AnimationSystem.cancel(card)
+    private fun readerSpeechDialog(): GlassDialogController? {
+        val layer = overlay ?: return null
+        val target = readerBlurTarget ?: return null
+        return speechDialog ?: GlassDialogController(activity, layer, target, density,
+            { theme == ReaderTheme.DARK }, primaryColor(), Theme.safariButtonBlue(theme == ReaderTheme.DARK))
+            .also { speechDialog = it }
+    }
+
+    private fun clearClosingSpeechBanner() {
+        closingSpeechBanner?.let { card ->
+            closingSpeechBanner = null
+            DropletMotion.cancel(card)
             (card.parent as? ViewGroup)?.removeView(card)
         }
+    }
+
+    private fun removeSpeechBanner(animate: Boolean = false) {
+        speechBannerHandler.removeCallbacks(speechBannerTick)
+        if (!animate) clearClosingSpeechBanner()
+        val card = speechBanner
         speechBanner = null; speechBannerLabel = null; speechBannerProgress = null
+        if (card == null) return
+        GlassSystem.removePageToneObserver(card)
+        val parent = card.parent as? ViewGroup
+        if (animate && card.isAttachedToWindow) {
+            clearClosingSpeechBanner()
+            closingSpeechBanner = card
+            DropletMotion.exit(card) {
+                if (closingSpeechBanner === card) closingSpeechBanner = null
+                parent?.removeView(card)
+            }
+        } else {
+            DropletMotion.cancel(card)
+            parent?.removeView(card)
+        }
     }
 
     private fun updateSpeechBanner(progress: Int) {
         val layer = overlay ?: return
         val target = readerBlurTarget ?: return
         if (speechBanner == null) {
+            clearClosingSpeechBanner()
             val card = GlassSystem.createBannerCard(activity, target, density, theme == ReaderTheme.DARK)
             val content = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1367,7 +1414,10 @@ internal class ReaderModeController(
                 setImageDrawable(PathIcon(Icons.CLOSE, if (theme == ReaderTheme.DARK) Color.WHITE else Color.BLACK))
                 setPadding(dp(13), dp(13), dp(13), dp(13)); contentDescription = "Hủy chuẩn bị bài đọc"
                 isClickable = true; isFocusable = true
-                setOnClickListener { ReaderSpeechService.stop(activity); removeSpeechBanner() }
+                setOnClickListener {
+                    if (!DropletMotion.acceptsInput(card)) return@setOnClickListener
+                    ReaderSpeechService.stop(activity); removeSpeechBanner(animate = true)
+                }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
             content.addView(heading, LinearLayout.LayoutParams(-1, -2))
             val bar = android.widget.ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -1380,7 +1430,7 @@ internal class ReaderModeController(
                 leftMargin = dp(14) + leftInset(); rightMargin = dp(14) + rightInset(); topMargin = topInset() + dp(12)
             })
             speechBanner = card; speechBannerLabel = label; speechBannerProgress = bar
-            DropletMotion.enter(card, offsetDp = -52f)
+            DropletMotion.enter(card, offsetDp = -52f, preset = DropletMotion.Preset.BANNER)
         }
         speechBannerLabel?.text = "$progress%"
         speechBannerProgress?.progress = progress

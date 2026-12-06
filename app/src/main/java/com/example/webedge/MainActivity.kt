@@ -645,7 +645,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         isEdgeMode = { store.edgeMode && adaptiveBottomReserve() == 0 },
         insetTop = { insetTop },
         pageBackground = { pageBg },
-        isNight = { GlassSystem.isDarkPageCanvas() }
+        isNight = { GlassSystem.isDarkPageCanvas() },
+        pageToneForTab = { tab ->
+            tab?.webView?.let { pageBackgrounds[it]?.color }
+                ?: initialPageTone(tab?.url?.ifBlank { store.homeUrl } ?: store.homeUrl)
+        }
     )
 
     private val pageEdge: PageEdgeController = PageEdgeController(
@@ -1307,7 +1311,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
 
             override fun handleOnBackPressed() {
-                if (::menu.isInitialized && menu.dismissTranslationBanner()) return
+                if (::menu.isInitialized && menu.dismissTranslationBanner(animate = true)) return
                 if (screenTranslate?.stop() == true) return
                 if (orbController?.closeLiveCard() == true) return
                 if (readerModeController?.handleBack() == true) return

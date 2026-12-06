@@ -13,7 +13,22 @@ import java.util.WeakHashMap
 internal object DropletMotion {
     private val states = WeakHashMap<View, Motion>()
 
-    private class Motion(val view: ViewGroup, val offsetDp: Float, val radiusDp: Int) {
+    /** One contour renderer; only the spring and material tune differ by role. */
+    enum class Preset(popResponse: Float, popDamping: Float, openResponse: Float,
+                      closeResponse: Float, returnResponse: Float, val delayMs: Long,
+                      val blurDp: Float) {
+        TOAST(.25f, .80f, .40f, .30f, .26f, 85L, 3.5f),
+        BANNER(.34f, .67f, .60f, .46f, .34f, 130L, 5f),
+        DIALOG(.30f, .78f, .54f, .40f, .30f, 100L, 5f);
+
+        val pop = AnimationSystem.SpringSpec(popResponse, popDamping)
+        val open = AnimationSystem.SpringSpec(openResponse, .85f)
+        val close = AnimationSystem.SpringSpec(closeResponse, 1f)
+        val back = AnimationSystem.SpringSpec(returnResponse, .78f)
+    }
+
+    private class Motion(val view: ViewGroup, val offsetDp: Float, val radiusDp: Int,
+                         val preset: Preset) {
         val density = view.resources.displayMetrics.density
         val outline = view.outlineProvider
         val clip = view.clipToOutline
@@ -39,13 +54,18 @@ internal object DropletMotion {
         var preDraw: OneShotPreDrawListener? = null
         var listener: View.OnAttachStateChangeListener? = null
         val path = Path()
-        var rx = 0f
-        var ry = 0f
+        var contour: DropletMotionGeometry.Contour? = null
+        val blurClip = blur?.view?.clipToOutline
         val morphOutline = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 if (view.width <= 0 || view.height <= 0) return
                 path.rewind()
-                path.addRoundRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), rx, ry, Path.Direction.CW)
+                val c = contour
+                if (c != null) {
+                    path.addRoundRect(c.left, c.top, c.right, c.bottom, c.radius, c.radius, Path.Direction.CW)
+                } else {
+                    path.addRoundRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), radiusDp * density, radiusDp * density, Path.Direction.CW)
+                }
                 outline.setPath(path)
             }
         }
@@ -67,11 +87,13 @@ internal object DropletMotion {
         }
     }
 
-    fun enter(view: ViewGroup, offsetDp: Float, radiusDp: Int = GlassSystem.Preset.TOAST.radiusDp) {
+    fun enter(view: ViewGroup, offsetDp: Float, radiusDp: Int = GlassSystem.Preset.TOAST.radiusDp,
+              preset: Preset = Preset.BANNER) {
         cancel(view)
         AnimationSystem.cancel(view)
-        val m = Motion(view, offsetDp, radiusDp)
+        val m = Motion(view, offsetDp, radiusDp, preset)
         states[view] = m
+        (m.blur?.view as? LiquidGlassBlurView)?.configureTransientMaterial(preset.blurDp)
         view.alpha = 0f
         view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         m.listener = object : View.OnAttachStateChangeListener {
@@ -89,21 +111,25 @@ internal object DropletMotion {
             prepare(m)
             render(m)
             AnimationSystem.boostFrameRate(view)
-            drivePop(m, 1f, AnimationSystem.MENU_POP)
+            drivePop(m, 1f, m.preset.pop)
             // The same overlap and timing as the three-dot menu: launch first, then
             // begin spreading while the pop spring is still travelling.
             val begin = Runnable {
                 m.delayedMorph = null
                 if (states[view] !== m || m.closing) return@Runnable
-                driveMorph(m, 1f, AnimationSystem.MENU_MORPH) {
+                driveMorph(m, 1f, m.preset.open) {
                     stopSprings(m)
                     settle(m)
                 }
             }
             m.delayedMorph = begin
-            view.postDelayed(begin, Constants.MENU_POP_DELAY_MS)
+            view.postDelayed(begin, m.preset.delayMs)
         }
     }
+
+    fun acceptsInput(view: View): Boolean = states[view]?.let {
+        !it.closing && (it.settled || it.progress >= .90f)
+    } ?: true
 
     /** Called before handing a suggestion banner to OriginTransitionController. */
     fun finish(view: View) {
@@ -141,7 +167,7 @@ internal object DropletMotion {
             m.morphCloseDone = true
             startPopBack(m)
         } else {
-            driveMorph(m, 0f, AnimationSystem.MENU_MORPH_CLOSE) {
+            driveMorph(m, 0f, m.preset.close) {
                 m.morphCloseDone = true
                 startPopBack(m)
                 finishCloseIfReady(m)
@@ -186,6 +212,7 @@ internal object DropletMotion {
         v.pivotX = v.width / 2f; v.pivotY = v.height / 2f
         v.outlineProvider = m.morphOutline
         v.clipToOutline = true
+        m.blur?.view?.clipToOutline = false
         m.prepared = true
         m.settled = false
     }
@@ -235,7 +262,7 @@ internal object DropletMotion {
     private fun startPopBack(m: Motion) {
         if (m.popBackStarted) return
         m.popBackStarted = true
-        drivePop(m, 0f, AnimationSystem.MENU_POP_BACK) {
+        drivePop(m, 0f, m.preset.back) {
             m.popBackDone = true
             finishCloseIfReady(m)
         }
@@ -254,30 +281,31 @@ internal object DropletMotion {
         val p = m.progress
         val f = DropletMotionGeometry.frame(m.popProgress, p, v.width.toFloat().coerceAtLeast(1f),
             v.height.toFloat().coerceAtLeast(1f), 28f * m.density, Constants.MENU_POP_SCALE)
-        v.scaleX = f.scaleX; v.scaleY = f.scaleY
-        v.translationX = m.popOffset.x * f.travel
-        v.translationY = m.popOffset.y * f.travel
+        renderContour(m, f)
+    }
+
+    /** One moving contour for clip, rim and optics; blur stays at its real window position. */
+    private fun renderContour(m: Motion, f: DropletMotionGeometry.Frame) {
+        val v = m.view
+        val w = v.width.toFloat().coerceAtLeast(1f)
+        val h = v.height.toFloat().coerceAtLeast(1f)
+        val c = DropletMotionGeometry.contour(f, w, h, m.progress, m.popOffset, m.radiusDp * m.density)
+        m.contour = c
         v.alpha = f.shellAlpha
-        val visibleRadius = minOf(v.width * f.scaleX, v.height * f.scaleY) / 2f
-        val t = ((p - .35f) / .65f).coerceIn(0f, 1f)
-        val radius = visibleRadius + (minOf(m.radiusDp * m.density, visibleRadius) - visibleRadius) * t
-        m.rx = radius / f.scaleX; m.ry = radius / f.scaleY
         v.invalidateOutline()
-        (v.foreground as? GlassSystem.MorphCornerRadiusTarget)
-            ?.setMorphCornerRadiiPx(m.rx, m.ry)
-        // Keep the blur sample fixed in window space, as in the existing Origin morph.
-        m.blur?.let { b ->
-            b.view.pivotX = v.pivotX - b.view.left; b.view.pivotY = v.pivotY - b.view.top
-            b.view.scaleX = b.sx / f.scaleX; b.view.scaleY = b.sy / f.scaleY
-            b.view.translationX = b.tx - v.translationX / f.scaleX
-            b.view.translationY = b.ty - v.translationY / f.scaleY
-        }
-        // Content remains proportional and only becomes visible once the shell is wide enough.
-        m.children.forEach { c ->
-            val uniform = minOf(f.scaleX, f.scaleY)
-            c.view.pivotX = v.pivotX - c.view.left; c.view.pivotY = v.pivotY - c.view.top
-            c.view.scaleX = c.sx * uniform / f.scaleX; c.view.scaleY = c.sy * uniform / f.scaleY
-            c.view.alpha = c.alpha * f.contentAlpha
+        (v.foreground as? GlassSystem.MorphBoundsTarget)?.setMorphBounds(c.left, c.top, c.right, c.bottom, c.radius)
+        (m.blur?.view as? LiquidGlassBlurView)?.setMovingContour(c)
+        val uniform = minOf((c.right - c.left) / w, (c.bottom - c.top) / h)
+        val dx = (c.left + c.right - w) / 2f
+        val dy = (c.top + c.bottom - h) / 2f
+        m.children.forEach { child ->
+            child.view.pivotX = w / 2f - child.view.left
+            child.view.pivotY = h / 2f - child.view.top
+            child.view.scaleX = child.sx * uniform
+            child.view.scaleY = child.sy * uniform
+            child.view.translationX = child.tx + dx
+            child.view.translationY = child.ty + dy
+            child.view.alpha = child.alpha * f.contentAlpha
         }
     }
 
@@ -286,6 +314,10 @@ internal object DropletMotion {
         v.scaleX = 1f; v.scaleY = 1f; v.translationX = 0f; v.translationY = 0f; v.alpha = 1f
         v.outlineProvider = m.outline; v.clipToOutline = m.clip
         if (m.pivotSet) { v.pivotX = m.pivotX; v.pivotY = m.pivotY } else v.resetPivot()
+        m.contour = null
+        (v.foreground as? GlassSystem.MorphBoundsTarget)?.clearMorphBounds()
+        (m.blur?.view as? LiquidGlassBlurView)?.setMovingContour(null)
+        m.blurClip?.let { m.blur?.view?.clipToOutline = it }
         m.blur?.reset(); m.children.forEach { it.reset() }
         v.importantForAccessibility = m.accessibility
         (v.foreground as? GlassSystem.MorphCornerRadiusTarget)

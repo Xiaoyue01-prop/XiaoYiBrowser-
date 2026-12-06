@@ -58,6 +58,12 @@ object GlassSystem {
             setMorphCornerRadiusPx(minOf(radiusX, radiusY))
     }
 
+    /** Optional moving physical bounds, without scaling the drawable or the backdrop. */
+    internal interface MorphBoundsTarget {
+        fun setMorphBounds(left: Float, top: Float, right: Float, bottom: Float, radius: Float)
+        fun clearMorphBounds()
+    }
+
     internal const val GLASS_BLUR_RADIUS_DP = 2f
     // Frosted tint for panels and for controls when refraction is unavailable.
     private const val LIGHT_GLASS_TINT = 0xAAF2F2F2.toInt()
@@ -540,7 +546,7 @@ object GlassSystem {
     }
 
     /** Viền kính trung tính đi theo góc bo của bề mặt trong lúc chuyển động. */
-    private class GlassRimDrawable(radiusPx: Float, density: Float) : Drawable(), MorphCornerRadiusTarget {
+    private class GlassRimDrawable(radiusPx: Float, density: Float) : Drawable(), MorphCornerRadiusTarget, MorphBoundsTarget {
         private var radiusPx: Float = radiusPx
         private var morphRadiusX: Float? = null
         private var morphRadiusY: Float? = null
@@ -550,6 +556,24 @@ object GlassSystem {
             strokeWidth = RIM_STROKE_DP * density
         }
         private val rect = RectF()
+        private val movingBounds = RectF()
+        private var moving = false
+
+        override fun setMorphBounds(left: Float, top: Float, right: Float, bottom: Float, radius: Float) {
+            movingBounds.set(left, top, right, bottom)
+            morphRadiusX = radius
+            morphRadiusY = radius
+            moving = true
+            invalidateSelf()
+        }
+
+        override fun clearMorphBounds() {
+            if (!moving) return
+            moving = false
+            morphRadiusX = null
+            morphRadiusY = null
+            invalidateSelf()
+        }
 
         override fun setMorphCornerRadiusPx(radiusPx: Float) {
             if (this.radiusPx == radiusPx && morphRadiusX == null) return
@@ -573,9 +597,12 @@ object GlassSystem {
             paint.color = rim
             paint.alpha = (drawableAlpha * Color.alpha(rim) + 127) / 255
             val inset = paint.strokeWidth / 2f
-            rect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset)
-            val rx = ((morphRadiusX ?: effectiveRadius()).coerceIn(0f, b.width() / 2f) - inset).coerceAtLeast(0f)
-            val ry = ((morphRadiusY ?: effectiveRadius()).coerceIn(0f, b.height() / 2f) - inset).coerceAtLeast(0f)
+            if (moving) rect.set(movingBounds) else rect.set(b)
+            val halfW = rect.width() / 2f
+            val halfH = rect.height() / 2f
+            rect.inset(inset, inset)
+            val rx = ((morphRadiusX ?: effectiveRadius()).coerceIn(0f, halfW) - inset).coerceAtLeast(0f)
+            val ry = ((morphRadiusY ?: effectiveRadius()).coerceIn(0f, halfH) - inset).coerceAtLeast(0f)
             canvas.drawRoundRect(rect, rx, ry, paint)
         }
 

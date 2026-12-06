@@ -24,6 +24,21 @@ internal open class LiquidGlassBlurView(
     private var opticalFailed = false
     private var effectWidth = 0
     private var effectHeight = 0
+    private var transientBlurDp: Float? = null
+    private var movingContour: DropletMotionGeometry.Contour? = null
+
+    /** Readable local material for transient cards, never changes toolbar or menu glass. */
+    fun configureTransientMaterial(blurDp: Float) {
+        transientBlurDp = blurDp
+        setBlurRadius((if (opticalActive) blurDp else TRANSIENT_FALLBACK_BLUR_DP) * density)
+        applyMaterialTint()
+    }
+
+    fun setMovingContour(contour: DropletMotionGeometry.Contour?) {
+        if (movingContour == contour) return
+        movingContour = contour
+        if (opticalActive) updateOpticalEffect(force = true)
+    }
 
     fun setMaterialTint(color: Int) {
         tint = color
@@ -32,7 +47,11 @@ internal open class LiquidGlassBlurView(
 
     private fun applyMaterialTint() {
         // Retain the adaptive RGB palette on both paths.
-        val alpha = if (opticalActive) (Color.alpha(tint) * (0.85f / 3f)).roundToInt() else Color.alpha(tint)
+        val alpha = when {
+            transientBlurDp != null && opticalActive -> (Color.alpha(tint) * .78f).roundToInt()
+            opticalActive -> (Color.alpha(tint) * (0.85f / 3f)).roundToInt()
+            else -> Color.alpha(tint)
+        }
         setOverlayColor((tint and 0x00ffffff) or (alpha shl 24))
     }
 
@@ -48,13 +67,14 @@ internal open class LiquidGlassBlurView(
 
     override fun onDetachedFromWindow() {
         clearOpticalEffect()
+        movingContour = null
         super.onDetachedFromWindow()
     }
 
     private fun clearOpticalEffect() {
         if (opticalActive) {
             setRenderEffect(null)
-            setBlurRadius(GlassSystem.GLASS_BLUR_RADIUS_DP * density)
+            setBlurRadius((if (transientBlurDp != null) TRANSIENT_FALLBACK_BLUR_DP else GlassSystem.GLASS_BLUR_RADIUS_DP) * density)
             opticalActive = false
             applyMaterialTint()
         }
@@ -62,27 +82,34 @@ internal open class LiquidGlassBlurView(
         effectHeight = 0
     }
 
-    private fun updateOpticalEffect() {
+    private fun updateOpticalEffect(force: Boolean = false) {
         if (!OpticalRenderConfig.ENABLED || opticalFailed || !isHardwareAccelerated ||
             width <= 0 || height <= 0) {
             clearOpticalEffect()
             return
         }
-        if (opticalActive && effectWidth == width && effectHeight == height) return
+        if (!force && opticalActive && effectWidth == width && effectHeight == height) return
         try {
             val program = program ?: RuntimeShader(REFRACTION_AGSL).also { this.program = it }
             program.setFloatUniform("density", density)
-            program.setFloatUniform("viewSize", width.toFloat(), height.toFloat())
-            program.setFloatUniform("corner", presetRadius.coerceIn(0f, minOf(width, height) * 0.5f))
+            val contour = movingContour
+            val w = contour?.let { it.right - it.left } ?: width.toFloat()
+            val h = contour?.let { it.bottom - it.top } ?: height.toFloat()
+            program.setFloatUniform("viewSize", w, h)
+            program.setFloatUniform("surfaceCenter", (contour?.left ?: 0f) + w / 2f,
+                (contour?.top ?: 0f) + h / 2f)
+            program.setFloatUniform("corner", (contour?.radius ?: presetRadius).coerceIn(0f, minOf(w, h) * .5f))
             // Apply the effect to BlurView's already-composited local pixels.
             // No custom draw(), nested RenderNode, source display-list access or frame listener.
             setRenderEffect(RenderEffect.createRuntimeShaderEffect(program, "backdrop"))
             val newlyInstalled = !opticalActive
             opticalActive = true
-            if (newlyInstalled) setBlurRadius(OPTICAL_BLUR_RADIUS_DP * density)
+            if (newlyInstalled) {
+                setBlurRadius((transientBlurDp ?: OPTICAL_BLUR_RADIUS_DP) * density)
+                applyMaterialTint()
+            }
             effectWidth = width
             effectHeight = height
-            applyMaterialTint()
         } catch (error: RuntimeException) {
             opticalFailed = true
             clearOpticalEffect()
@@ -92,15 +119,17 @@ internal open class LiquidGlassBlurView(
 
     private companion object {
         const val OPTICAL_BLUR_RADIUS_DP = 1.1f
+        const val TRANSIENT_FALLBACK_BLUR_DP = 8f
         const val REFRACTION_AGSL = """
 uniform shader backdrop;
 uniform float2 viewSize;
+uniform float2 surfaceCenter;
 uniform float density;
 uniform float corner;
 
 half4 main(float2 p) {
     float2 h = viewSize * 0.5;
-    float2 v = p - h;
+    float2 v = p - surfaceCenter;
     float2 q = abs(v) - (h - corner);
     float2 arc = max(q, 0.0);
     float arcLength = length(arc);

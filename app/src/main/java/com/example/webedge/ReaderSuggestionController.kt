@@ -139,9 +139,10 @@ internal class ReaderSuggestionController(
 
         val c = GlassSystem.createBannerCard(context, blurTarget(), density(), isNight())
         c.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        c.setOnClickListener { openFrom(c) }
+        c.setOnClickListener { if (DropletMotion.acceptsInput(c)) openFrom(c) }
         AnimationSystem.press(c, Constants.PRESS_SCALE_CARD)
         close.setOnClickListener {
+            if (!DropletMotion.acceptsInput(c)) return@setOnClickListener
             // Tab riêng tư không ghi lại tên miền nào vào bộ nhớ.
             if (!isPrivate) store.noteReaderHintDismissed(host)
             dismiss(animate = true)
@@ -158,7 +159,7 @@ internal class ReaderSuggestionController(
         }
         parent.addView(c, lp)
         card = c
-        DropletMotion.enter(c, offsetDp = 44f)
+        DropletMotion.enter(c, offsetDp = 44f, preset = DropletMotion.Preset.BANNER)
         val hide = Runnable { if (card === c && !opening) dismiss(animate = true) }
         hideRunnable = hide
         c.postDelayed(hide, AUTO_HIDE_MS)

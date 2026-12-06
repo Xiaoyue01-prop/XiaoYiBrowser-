@@ -332,7 +332,7 @@ class GlassDialogController(
             b.setTextColor(if (destructive) Theme.DANGER_RED else accent)
             b.gravity = Gravity.CENTER
             b.background = ripple()
-            b.setOnClickListener { onClick() }
+            b.setOnClickListener { if (DropletMotion.acceptsInput(card)) onClick() }
             AnimationSystem.press(b, Constants.PRESS_SCALE_ROW)
             return b
         }
@@ -389,9 +389,8 @@ class GlassDialogController(
 
         AnimationSystem.fade(scrim, 1f, AnimationSystem.SETTLE)
         card.alpha = 0f
-        if (req.permissionPrompt) {
-            DropletMotion.enter(card, offsetDp = -56f, radiusDp = GlassSystem.Preset.MENU_CARD.radiusDp)
-        } else card.post { AnimationSystem.enter(card) }
+        DropletMotion.enter(card, offsetDp = -56f, radiusDp = GlassSystem.Preset.MENU_CARD.radiusDp,
+            preset = DropletMotion.Preset.DIALOG)
 
         activeInput?.let { input ->
             input.post {
@@ -452,9 +451,8 @@ class GlassDialogController(
         val scrim = layer.getChildAt(0)
         AnimationSystem.fade(scrim, 0f)
         if (card == null) complete()
-        else if (req.permissionPrompt) DropletMotion.exit(card) { complete() }
-        else AnimationSystem.exit(card) { complete() }
+        else DropletMotion.exit(card) { complete() }
         // Phòng hờ: nếu animation không báo kết thúc thì vẫn dọn để hàng đợi không bị kẹt.
-        layer.postDelayed({ complete() }, 1000L)
+        layer.postDelayed({ complete() }, 1800L)
     }
 }

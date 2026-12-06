@@ -116,7 +116,8 @@ class MenuController(
     private var menuBackAction: (() -> Unit)? = null
     private var translationBannerLayer: FrameLayout? = null
     private var translationBannerCard: FrameLayout? = null
-    val isTranslationBannerShowing: Boolean get() = translationBannerLayer != null
+    private var closingTranslationBanner: FrameLayout? = null
+    val isTranslationBannerShowing: Boolean get() = translationBannerLayer != null || closingTranslationBanner != null
     /** Bề rộng (px) của trang menu đang hiển thị; [relayout] dùng để thẻ không tràn ra ngoài lề trái. */
     private var pageWidthPx = 0
     private var menuAnimationStarted = false
@@ -925,7 +926,7 @@ class MenuController(
         val url = target.url
         val layer = FrameLayout(activity).apply {
             elevation = dp(24).toFloat()
-            setOnClickListener { dismissTranslationBanner() }
+            setOnClickListener { dismissTranslationBanner(animate = true) }
         }
         val card = GlassSystem.createBannerCard(activity, blurTarget, d, GlassSystem.isDarkPage()).apply {
             // Chạm vào khoảng trống trong banner không được xuyên qua hoặc đóng banner.
@@ -958,7 +959,7 @@ class MenuController(
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = ripple()
             isFocusable = true
-            setOnClickListener { dismissTranslationBanner() }
+            setOnClickListener { dismissTranslationBanner(animate = true) }
         }
         AnimationSystem.press(cancel, Constants.PRESS_SCALE_CELL)
         heading.addView(cancel, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -984,7 +985,7 @@ class MenuController(
             }
             isFocusable = true
             setOnClickListener {
-                if (translationBannerLayer !== layer) return@setOnClickListener
+                if (translationBannerLayer !== layer || !DropletMotion.acceptsInput(card)) return@setOnClickListener
                 dismissTranslationBanner()
                 // Không chạy lựa chọn cũ sau khi đổi tab, điều hướng hoặc rời Activity.
                 if (!activity.isFinishing && !activity.isDestroyed && activity.hasWindowFocus() &&
@@ -1010,7 +1011,7 @@ class MenuController(
             icon.setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(color)))
             cancel.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(color)))
         }
-        DropletMotion.enter(card, offsetDp = -64f)
+        DropletMotion.enter(card, offsetDp = -64f, preset = DropletMotion.Preset.BANNER)
     }
 
     private fun relayoutTranslationBanner() {
@@ -1024,17 +1025,29 @@ class MenuController(
         card.layoutParams = lp
     }
 
-    fun dismissTranslationBanner(): Boolean {
-        val layer = translationBannerLayer ?: return false
+    fun dismissTranslationBanner(animate: Boolean = false): Boolean {
+        // Lifecycle changes and PixelCopy must also clear a previously closing layer.
+        val wasClosing = closingTranslationBanner != null
+        closingTranslationBanner?.let { old ->
+            closingTranslationBanner = null
+            root.removeView(old)
+        }
+        val layer = translationBannerLayer ?: return wasClosing
         val card = translationBannerCard
         translationBannerLayer = null
         translationBannerCard = null
-        if (card != null) {
-            GlassSystem.removePageToneObserver(card)
-            AnimationSystem.cancel(card)
+        if (card != null) GlassSystem.removePageToneObserver(card)
+        if (animate && card != null && card.isAttachedToWindow) {
+            closingTranslationBanner = layer
+            DropletMotion.exit(card) {
+                if (closingTranslationBanner === layer) closingTranslationBanner = null
+                root.removeView(layer)
+            }
+        } else {
+            // Remove before translation callback so PixelCopy never samples this banner.
+            card?.let(DropletMotion::cancel)
+            root.removeView(layer)
         }
-        // Gỡ ngay trước callback dịch để PixelCopy không chụp chính banner.
-        root.removeView(layer)
         return true
     }
 
