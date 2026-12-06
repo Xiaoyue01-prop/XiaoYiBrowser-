@@ -253,4 +253,20 @@ class LiquidGeometryTest {
             assertTrue(kotlin.math.abs(before-after) < maxOf(before, after) * .08f + 1f)
         }
     }
+    @Test
+    fun togglingWarpOnlyChangesContourWarp() {
+        for (deg in 0..359 step 5) {
+            val a = deg * Math.PI / 180
+            val v = LiquidGeometry.Offset((40 * kotlin.math.cos(a)).toFloat(), (40 * kotlin.math.sin(a)).toFloat())
+            for (i in 0..100) {
+                val p = i / 100f
+                fun at(soft: Boolean) = LiquidGeometry.frame(208f, 248f, 37f, 37f, 50f, -100f,
+                    v, .8f, p, 1.45f, 24f, false, softDeformation = soft)
+                val on = at(true)
+                val off = at(false)
+                assertEquals(off, on.copy(contour = on.contour.copy(warpX = 0f, warpY = 0f)))
+                assertTrue(hypot(on.contour.warpX, on.contour.warpY) <= .100001f)
+            }
+        }
+    }
 }

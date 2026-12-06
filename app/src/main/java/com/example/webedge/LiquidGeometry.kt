@@ -62,16 +62,16 @@ internal object LiquidGeometry {
     fun contentTranslation(base: Float, pivotInParent: Float, center: Float, scale: Float): Float =
         base * scale + (center - pivotInParent) * (1f - scale)
 
-    // The first Canvas concept's seven stages, normalized to source/destination size.
+    // Seven concept stages, redistributed for a gentler expansion and corner transition.
     // Progress is still supplied by the existing two springs; this is not a second clock.
     private data class Key(val p: Float, val travel: Float, val w: Float, val h: Float, val rounding: Float)
     private val keys = arrayOf(
         Key(0f, 0f, 0f, 0f, 0f),
-        Key(.16f, 0f, 6f/171f, 6f/211f, 0f),
-        Key(.32f, .21f, 14f/171f, 18f/211f, .025f),
-        Key(.52f, .65f, 74f/171f, 109f/211f, .012f),
-        Key(.72f, .90f, 148f/171f, 212f/211f, .19f),
-        Key(.88f, .99f, 176f/171f, 221f/211f, .934f),
+        Key(.16f, .025f, .065f, .070f, 0f),
+        Key(.32f, .24f, .20f, .24f, .025f),
+        Key(.52f, .59f, .50f, .55f, .012f),
+        Key(.72f, .85f, .85f, .91f, .30f),
+        Key(.88f, .98f, 1.015f, 1.025f, .85f),
         Key(1f, 1f, 1f, 1f, 1f),
     )
 

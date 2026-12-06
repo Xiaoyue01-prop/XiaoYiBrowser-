@@ -418,12 +418,14 @@ internal object LiquidMotionEngine {
         // geometry. Callers can still request a slower spring; leave shared press,
         // gesture, toast/banner and dialog timing unchanged.
         val paced = s.preset == Preset.MENU || s.preset == Preset.CAPSULE
+        // Symmetric response and damping for menu/capsule open and close.
+        // Keep the existing pop/morph phase order and real-source handoff.
         val morphSpec = if (paced) AnimationSystem.SpringSpec(
-            maxOf(spec.response, if (to == 1f) .58f else .48f), spec.dampingRatio,
+            .64f, .90f,
         ) else spec
         val basePopSpec = if (to == 1f) s.preset.pop else AnimationSystem.MENU_POP_BACK
         val popSpec = if (paced) AnimationSystem.SpringSpec(
-            maxOf(basePopSpec.response, if (to == 1f) .30f else .32f), basePopSpec.dampingRatio,
+            .32f, .67f,
         ) else basePopSpec
         var popStarted = false
         fun startPop() {

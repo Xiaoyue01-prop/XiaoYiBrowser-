@@ -4,5 +4,5 @@ internal object OpticalRenderConfig {
     /** Independent of backdrop optics. The content pass only runs while the contour is moving. */
     const val REFRACT_CONTENT = false
     /** A single switch to isolate outline/shader compatibility on a device. */
-    const val SOFT_MORPH = false
+    const val SOFT_MORPH = true
 }
