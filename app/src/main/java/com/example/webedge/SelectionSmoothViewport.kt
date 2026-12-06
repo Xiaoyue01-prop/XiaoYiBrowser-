@@ -35,8 +35,7 @@ internal class SelectionSmoothViewport(private val allow: (WebView) -> Boolean,
                 if ((result == "1" || result == "2") && view.url == session.url && allow(view)) {
                     pending = null
                     active = session
-                    // A/B: retain native Smooth selection but do not forward a synthetic IME inset.
-                    allowVirtual = false
+                    allowVirtual = result == "1"
                     if (allowVirtual) insetsChanged()
                 } else if (result == "0") {
                     view.postDelayed({ tryStart() }, 48L)
