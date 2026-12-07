@@ -163,8 +163,6 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
         fun dp(value: Int) = (value * density).toInt()
         fun pill(color: Int, radius: Int = 32) = GradientDrawable().apply { cornerRadius = dp(radius).toFloat(); setColor(color) }
         window.setBackgroundDrawable(ColorDrawable(bg))
-        window.insetsController?.setSystemBarsAppearance(0,
-            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
 
         fun pillButton(value: String, fill: Int, textColor: Int, size: Float, click: () -> Unit) = Button(this).apply {
             text = value; textSize = size; isAllCaps = false; isSaveEnabled = false
@@ -259,6 +257,14 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
             addView(column)
         }
         setContentView(scroll)
+        // The view must be attached before querying the insets controller (MagicOS).
+        scroll.post {
+            if (scroll.isAttachedToWindow && !isFinishing && !isDestroyed) {
+                scroll.windowInsetsController?.setSystemBarsAppearance(0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+            }
+        }
         scroll.requestApplyInsets()
     }
 
