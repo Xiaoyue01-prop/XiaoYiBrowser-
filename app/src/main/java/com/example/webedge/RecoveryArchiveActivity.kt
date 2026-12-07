@@ -6,13 +6,21 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.provider.DocumentsContract
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
@@ -38,6 +46,8 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
     private lateinit var action: Button
     private lateinit var exit: Button
     private lateinit var keyInput: EditText
+    private lateinit var google: Button
+    private lateinit var restoreToggle: Button
     private val createDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         acceptPickerResult(uri)
     }
@@ -75,6 +85,7 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
     }
 
     private fun render() {
+        if (restoreMode) { renderWelcome(); return }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val padding = (24 * resources.displayMetrics.density).toInt()
@@ -97,7 +108,7 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
             text = value; isAllCaps = false; isSaveEnabled = false
             setOnClickListener { if (!deferBrowserAction() && !busy && !pickerOpen && pendingUri == null) click() }
         }.also { page.addView(it) }
-        label(if (restoreMode) getString(R.string.recovery_restore_title) else getString(R.string.recovery_export_title), 25f)
+        label(getString(R.string.recovery_export_title), 25f)
         fun keyField() = EditText(this).apply {
             hint = getString(R.string.recovery_key_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -105,48 +116,168 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         }.also { page.addView(it) }
-        if (restoreMode) {
-            label(getString(R.string.recovery_restore_intro), 15f)
-            keyInput = keyField()
-            action = button(getString(R.string.recovery_select_file)) {
-                if (keyInput.text.toString().trim().length != 43) { status.text = getString(R.string.recovery_invalid_key); return@button }
-                pickerOpen = true
-                try { openDocument.launch(arrayOf("*/*")) }
-                catch (_: Exception) { pickerOpen = false; status.text = getString(R.string.recovery_picker_error) }
+        label(getString(R.string.recovery_export_intro), 15f)
+        val generated = RecoveryArchive.newKey()
+        recoveryKey = generated
+        label(getString(R.string.recovery_key_warning), 15f)
+        label(generated, 18f)
+        button(getString(R.string.recovery_copy_key)) {
+            val clip = ClipData.newPlainText("Summit recovery key", generated)
+            clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+            try {
+                checkNotNull(getSystemService(ClipboardManager::class.java)).setPrimaryClip(clip)
+                status.text = getString(R.string.recovery_key_copied)
+            } catch (_: Exception) { status.text = getString(R.string.recovery_copy_error) }
+        }
+        label(getString(R.string.recovery_confirm_key), 15f)
+        keyInput = keyField()
+        action = button(getString(R.string.recovery_create_file)) {
+            if (keyInput.text.toString().trim() != generated) {
+                status.text = getString(R.string.recovery_confirm_mismatch)
+                return@button
             }
-        } else {
-            label(getString(R.string.recovery_export_intro), 15f)
-            val generated = RecoveryArchive.newKey()
-            recoveryKey = generated
-            label(getString(R.string.recovery_key_warning), 15f)
-            label(generated, 18f)
-            button(getString(R.string.recovery_copy_key)) {
-                val clip = ClipData.newPlainText("Summit recovery key", generated)
-                clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-                try {
-                    checkNotNull(getSystemService(ClipboardManager::class.java)).setPrimaryClip(clip)
-                    status.text = getString(R.string.recovery_key_copied)
-                } catch (_: Exception) { status.text = getString(R.string.recovery_copy_error) }
-            }
-            label(getString(R.string.recovery_confirm_key), 15f)
-            keyInput = keyField()
-            action = button(getString(R.string.recovery_create_file)) {
-                if (keyInput.text.toString().trim() != generated) {
-                    status.text = getString(R.string.recovery_confirm_mismatch)
-                    return@button
-                }
-                keyInput.text.clear()
-                pickerOpen = true
-                try { createDocument.launch("Summit-recovery-${System.currentTimeMillis()}.summit") }
-                catch (_: Exception) { pickerOpen = false; status.text = getString(R.string.recovery_picker_error) }
-            }
+            keyInput.text.clear()
+            pickerOpen = true
+            try { createDocument.launch("Summit-recovery-${System.currentTimeMillis()}.summit") }
+            catch (_: Exception) { pickerOpen = false; status.text = getString(R.string.recovery_picker_error) }
         }
         status = label("", 14f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        exit = button(if (restoreMode) getString(R.string.recovery_skip) else getString(R.string.recovery_close)) {
-            if (restoreMode) continueToBrowser() else finish()
+        exit = button(getString(R.string.recovery_close)) { finish() }
+        setContentView(scroll)
+        scroll.requestApplyInsets()
+    }
+
+    private fun setWelcomeButtons(enabled: Boolean) {
+        if (!::google.isInitialized) return
+        google.isEnabled = enabled
+        restoreToggle.isEnabled = enabled
+    }
+
+    /** Màn hình đầu tiên: animation anh đào + 3 nút (Đăng nhập Google; Khôi phục bằng key, Bỏ qua). */
+    private fun renderWelcome() {
+        val ink = 0xFFF4F1EE.toInt()
+        val bg = 0xFF131313.toInt()
+        val soft = 0xFF2A2A2A.toInt()
+        val muted = 0xFFA6A29E.toInt()
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        fun pill(color: Int, radius: Int = 32) = GradientDrawable().apply { cornerRadius = dp(radius).toFloat(); setColor(color) }
+        window.setBackgroundDrawable(ColorDrawable(bg))
+        window.insetsController?.setSystemBarsAppearance(0,
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+
+        fun pillButton(value: String, fill: Int, textColor: Int, size: Float, click: () -> Unit) = Button(this).apply {
+            text = value; textSize = size; isAllCaps = false; isSaveEnabled = false
+            setTextColor(textColor); typeface = Typeface.SERIF
+            stateListAnimator = null; minHeight = 0; minimumHeight = 0
+            setPadding(dp(12), 0, dp(12), 0)
+            background = RippleDrawable(ColorStateList.valueOf(0x33808080), pill(fill), null)
+            setOnClickListener { if (!deferBrowserAction() && !busy && !pickerOpen && pendingUri == null) click() }
+        }
+        fun params(width: Int, height: Int, top: Int = 0) =
+            LinearLayout.LayoutParams(width, height).apply { topMargin = dp(top) }
+
+        val welcome = SakuraWelcomeView(this).apply {
+            contentDescription = "Xin chào"
+            minimumHeight = dp(280)
+        }
+        status = TextView(this).apply {
+            textSize = 13f; setTextColor(muted); gravity = Gravity.CENTER; isSaveEnabled = false
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        keyInput = EditText(this).apply {
+            hint = getString(R.string.recovery_key_hint)
+            setHintTextColor(0xFF77736F.toInt()); setTextColor(ink); textSize = 15f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true; isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            background = pill(0xFF222222.toInt(), 16)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        action = pillButton(getString(R.string.recovery_select_file), soft, ink, 14f) {
+            if (keyInput.text.toString().trim().length != 43) { status.text = getString(R.string.recovery_invalid_key); return@pillButton }
+            pickerOpen = true
+            try { openDocument.launch(arrayOf("*/*")) }
+            catch (_: Exception) { pickerOpen = false; status.text = getString(R.string.recovery_picker_error) }
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(TextView(context).apply {
+                text = getString(R.string.recovery_restore_intro); textSize = 12.5f; setTextColor(muted)
+            })
+            addView(keyInput, params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 12))
+            addView(action, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 12))
+        }
+
+        google = pillButton(getString(R.string.welcome_google), ink, bg, 16f) { signInWithGoogle() }.apply {
+            this@RecoveryArchiveActivity.getDrawable(R.drawable.google_sign_in_icon)?.let {
+                it.setBounds(0, 0, dp(20), dp(20))
+                setCompoundDrawablesRelative(it, null, null, null)
+                compoundDrawablePadding = dp(10)
+            }
+        }
+        var restoring = false
+        restoreToggle = pillButton(getString(R.string.welcome_restore_key), soft, ink, 14f) {
+            restoring = !restoring
+            panel.visibility = if (restoring) View.VISIBLE else View.GONE
+            welcome.visibility = if (restoring) View.GONE else View.VISIBLE
+            restoreToggle.text = getString(if (restoring) R.string.welcome_back else R.string.welcome_restore_key)
+            status.text = ""
+            if (restoring) {
+                keyInput.requestFocus()
+                window.insetsController?.show(WindowInsets.Type.ime())
+            }
+        }
+        exit = pillButton(getString(R.string.welcome_skip), soft, ink, 14f) { continueToBrowser() }
+
+        // Hai nút nhỏ + khoảng trống giữa dài đúng bằng nút Google ở trên (cùng chiều ngang cột).
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(restoreToggle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            addView(exit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(12) })
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(24))
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            addView(welcome, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(panel, params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(status, params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 12))
+            addView(google, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(56), 8))
+            addView(row, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(52), 12))
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(bg)
+            setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+            addView(column)
         }
         setContentView(scroll)
         scroll.requestApplyInsets()
+    }
+
+    private fun signInWithGoogle() {
+        busy = true
+        setWelcomeButtons(false); exit.isEnabled = false
+        status.text = ""
+        lifecycleScope.launch {
+            try {
+                AuthManager.signIn(this@RecoveryArchiveActivity)
+                continueToBrowser()
+            } catch (e: CancellationException) { throw e }
+            catch (e: SummitCloud.Failure) { status.text = SummitCloud.message(e) }
+            catch (_: Exception) { status.text = getString(R.string.welcome_google_error) }
+            finally {
+                busy = false
+                setWelcomeButtons(true); exit.isEnabled = true
+            }
+        }
     }
 
     private fun drainResult() {
@@ -157,7 +288,7 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
         val key = if (restoreMode) keyInput.text.toString().trim() else recoveryKey
         if (key.isNullOrBlank()) { status.text = getString(R.string.recovery_session_expired); return }
         busy = true
-        action.isEnabled = false; exit.isEnabled = false
+        action.isEnabled = false; exit.isEnabled = false; setWelcomeButtons(false)
         status.text = if (restoreMode) getString(R.string.recovery_restoring) else getString(R.string.recovery_exporting)
         lifecycleScope.launch {
             try {
@@ -194,6 +325,7 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
                 busy = false
                 action.isEnabled = !restored
                 exit.isEnabled = true
+                setWelcomeButtons(true)
             }
         }
     }

@@ -17,7 +17,11 @@
     <string name="recovery_key_hint">Khóa phục hồi (43 ký tự)</string>
     <string name="recovery_restore_title">Khôi phục Summit</string>
     <string name="recovery_export_title">Bản sao phục hồi Summit</string>
-    <string name="recovery_skip">Tiếp tục không phục hồi</string>
+    <string name="welcome_google">Đăng nhập Google</string>
+    <string name="welcome_restore_key">Khôi phục bằng key</string>
+    <string name="welcome_skip">Bỏ qua</string>
+    <string name="welcome_back">Quay lại</string>
+    <string name="welcome_google_error">Chưa đăng nhập được Google. Hãy thử lại hoặc chọn Bỏ qua.</string>
     <string name="recovery_close">Đóng</string>
     <string name="recovery_restoring">Đang kiểm tra và phục hồi…</string>
     <string name="recovery_exporting">Đang tạo và đọc lại bản sao…</string>
