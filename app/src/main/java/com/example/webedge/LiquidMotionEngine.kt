@@ -311,9 +311,16 @@ internal object LiquidMotionEngine {
             src.scaleX = base[2] * (1f + (s.growth - 1f) * s.q)
             src.scaleY = base[3] * (1f + (s.growth - 1f) * s.q)
         }
+        // Only transient surfaces with no real source hide their virtual seed.
+        // Use the morph progress, not a separate animator, so reversal retraces the fade.
+        val virtualTransient = s.source == null && when (s.preset) {
+            Preset.BANNER, Preset.TOAST, Preset.DIALOG -> true
+            Preset.MENU, Preset.CAPSULE -> false
+        }
         v.alpha = when {
             earlyClose -> 1f - iconAlpha
             atSource -> 0f
+            virtualTransient -> LiquidGeometry.virtualTransientAlpha(s.p)
             else -> 1f
         }
     }

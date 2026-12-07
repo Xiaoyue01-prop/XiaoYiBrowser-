@@ -77,6 +77,9 @@ internal object LiquidGeometry {
 
     private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
     private fun smooth(t: Float): Float = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+    /** Virtual transient anchors are geometry only: hide the dot, then reveal the growing card. */
+    fun virtualTransientAlpha(progress: Float): Float = smooth((progress - .16f) / .24f)
+
     /** Fade a closing menu into its real source before the content becomes a miniature. */
     fun sourceHandoffStart(progress: Float): Float = progress.coerceIn(0f, .48f)
 

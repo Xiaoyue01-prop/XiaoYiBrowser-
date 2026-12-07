@@ -6,6 +6,18 @@ import org.junit.Test
 
 class LiquidGeometryTest {
     @Test
+    fun virtualTransientDotIsInvisibleAndCardFadesSmoothly() {
+        for (p in listOf(-.1f, 0f, .05f, .16f))
+            assertEquals(0f, LiquidGeometry.virtualTransientAlpha(p), 0f)
+        assertEquals(.5f, LiquidGeometry.virtualTransientAlpha(.28f), .0001f)
+        for (p in listOf(.4f, .8f, 1f, 1.1f))
+            assertEquals(1f, LiquidGeometry.virtualTransientAlpha(p), .0001f)
+        val samples = (0..1000).map { LiquidGeometry.virtualTransientAlpha(it / 1000f) }
+        assertTrue(samples.zipWithNext().all { (a, b) -> b >= a - .000001f })
+        assertTrue(samples.zipWithNext().all { (a, b) -> b - a < .007f })
+    }
+
+    @Test
     fun popPointsInwardAndIsBoundedAcrossViewports() {
         for ((w, h) in listOf(360 to 800, 800 to 360, 1200 to 1600, 1600 to 1200)) {
             for (x in 0..w step 13) for (y in 0..h step 19) {
