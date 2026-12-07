@@ -171,7 +171,7 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
                 .setFontVariationSettings("'wght' $weight")
                 .setWeight(weight)
                 .build()
-        }.getOrNull() ?: Typeface.create("sans-serif", weight, false)
+        }.getOrNull() ?: Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), weight, false)
         val buttonFont = nunito(800)
         val primaryFont = nunito(1000)
         val inputFont = nunito(500)

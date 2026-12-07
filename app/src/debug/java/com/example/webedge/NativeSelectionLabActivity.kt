@@ -208,7 +208,7 @@ class NativeSelectionLabActivity : Activity() {
             selection = SelectionPillController(
                 activity = this, root = { root }, blurTarget = { host }, density = density,
                 allowed = { it === web && !isFinishing },
-                translate = { Toast.makeText(this, "Dịch (đối chứng)", Toast.LENGTH_SHORT).show() },
+                translate = { _, _ -> Toast.makeText(this, "Dịch (đối chứng)", Toast.LENGTH_SHORT).show() },
                 search = { Toast.makeText(this, "Tìm kiếm (đối chứng)", Toast.LENGTH_SHORT).show() },
                 message = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
                 toolbarOptions = mode.toolbarOptions { event ->

@@ -716,8 +716,9 @@ internal class SelectionPillController(
                     val b = maxOf(source.selectionStart, source.selectionEnd)
                     if (a >= 0 && b > a && b <= source.text.length && b-a <= SmartActionDetector.MAX_SELECTION)
                         perform(source.text.subSequence(a, b).toString())
-                } else if (source is WebView) {
-                    runCatching { source.evaluateJavascript("""(function(){var e=document.activeElement;if(e&&(e.isContentEditable||/^(INPUT|TEXTAREA|IFRAME)$/i.test(e.tagName)))return null;var s=window.getSelection();return s&&!s.isCollapsed&&s.rangeCount===1?String(s).slice(0,501):null;})()""") { raw ->
+                } else {
+                    val web = source as? WebView ?: return
+                    runCatching { web.evaluateJavascript("""(function(){var e=document.activeElement;if(e&&(e.isContentEditable||/^(INPUT|TEXTAREA|IFRAME)$/i.test(e.tagName)))return null;var s=window.getSelection();return s&&!s.isCollapsed&&s.rangeCount===1?String(s).slice(0,501):null;})()""") { raw ->
                         val actual = runCatching { JSONTokener(raw).nextValue() }.getOrNull() as? String
                         if (actual != null) perform(actual)
                     } }.onFailure { invalidateSmartAction() }
