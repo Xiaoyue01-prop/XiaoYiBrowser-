@@ -1220,8 +1220,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onReopenClosedTab = ::reopenClosedTab,
             onCloseTabs = ::closeBrowserTabs,
             dialogs = glassDialog,
-            toast = { message -> toast(message) },
-            webViewport = { if (::web.isInitialized) web else null }
+            toast = { message -> toast(message) }
         )
         menu.originView = menuBtn
         menu.pageOriginView = toolbar.pageMenuBtn
