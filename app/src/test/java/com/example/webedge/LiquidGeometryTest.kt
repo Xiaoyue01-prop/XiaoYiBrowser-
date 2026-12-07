@@ -157,13 +157,30 @@ class LiquidGeometryTest {
         gate.arrived(abandoned)
     }
     @Test
+    fun morphPeaksAtTwentyPercentAndResetsAtBothEnds() {
+        val v = LiquidGeometry.Offset(40f, 0f)
+        assertEquals(.20f, LiquidGeometry.deformation(v, 40f, 40f, .5f).x, .000001f)
+        assertEquals(.10f, LiquidGeometry.deformation(LiquidGeometry.Offset(10f, 0f), 40f, 40f, .5f).x, .000001f)
+        for (p in listOf(0f, 1f)) {
+            assertEquals(LiquidGeometry.Offset(0f, 0f), LiquidGeometry.deformation(v, 40f, 40f, p))
+        }
+        for (i in 0..100) {
+            val p = i / 100f
+            val a = LiquidGeometry.deformation(v, 40f, 40f, p)
+            val b = LiquidGeometry.deformation(v, 40f, 40f, 1f - p)
+            assertEquals(a.x, b.x, .000001f)
+            assertTrue(1f - 2f * kotlin.math.abs(a.x) >= .599999f)
+        }
+    }
+
+    @Test
     fun directionalWarpIsBoundedAndReversibleAtEveryAngle() {
         for (deg in 0..359) {
             val a = deg * Math.PI / 180
             val v = LiquidGeometry.Offset((40 * kotlin.math.cos(a)).toFloat(), (40 * kotlin.math.sin(a)).toFloat())
             for (i in 0..100) {
                 val d = LiquidGeometry.deformation(v, 40f, 40f, i / 100f)
-                assertTrue(hypot(d.x, d.y) <= .100001f)
+                assertTrue(hypot(d.x, d.y) <= .200001f)
                 assertEquals(0f, v.x * d.y - v.y * d.x, .001f)
                 assertTrue(v.x * d.x + v.y * d.y >= 0f)
                 for (k in listOf(d.x, d.y)) {
@@ -174,7 +191,7 @@ class LiquidGeometryTest {
                         val x = -1f + j / 10f
                         val warped = LiquidGeometry.warpAxis(x, k)
                         assertTrue(warped > prev)
-                        assertTrue(kotlin.math.abs(warped - x) <= .100001f)
+                        assertTrue(kotlin.math.abs(warped - x) <= .200001f)
                         assertEquals(x, LiquidGeometry.unwarpAxis(warped, k), .00001f)
                         prev = warped
                     }
@@ -277,7 +294,7 @@ class LiquidGeometryTest {
                 val on = at(true)
                 val off = at(false)
                 assertEquals(off, on.copy(contour = on.contour.copy(warpX = 0f, warpY = 0f)))
-                assertTrue(hypot(on.contour.warpX, on.contour.warpY) <= .100001f)
+                assertTrue(hypot(on.contour.warpX, on.contour.warpY) <= .200001f)
             }
         }
     }

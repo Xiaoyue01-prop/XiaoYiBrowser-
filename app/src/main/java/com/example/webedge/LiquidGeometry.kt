@@ -133,7 +133,7 @@ internal object LiquidGeometry {
             heightCurve.at(i, t, h), roundingCurve.at(i, t, h))
     }
 
-    const val MAX_DEFORMATION = .10f
+    const val MAX_DEFORMATION = .20f
 
     /** A reversible bounded warp, zero at the outline extrema and at settle. */
     fun warpAxis(x: Float, k: Float): Float = x + k * (1f - x * x)
