@@ -1102,6 +1102,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             input = urlBar,
             container = suggestBox,
             surface = suggestionSurface,
+            searchPill = urlPillFrame,
             searchEngine = { store.searchEngine },
             repository = SuggestionRepository(),
             mutedColor = sub,

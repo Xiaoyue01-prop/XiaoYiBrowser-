@@ -22,6 +22,7 @@ internal class SuggestionController(
     private val input: EditText,
     private val container: LinearLayout,
     private val surface: android.widget.FrameLayout,
+    private val searchPill: View,
     private val searchEngine: () -> Int,
     private val repository: SuggestionRepository,
     private val mutedColor: Int,
@@ -108,7 +109,11 @@ internal class SuggestionController(
         if (!isShown) {
             isShown = true
             surface.visibility = View.VISIBLE
-            LiquidMotionEngine.enter(surface, 24f, GlassSystem.Preset.SUGGESTIONS.radiusDp, LiquidMotionEngine.Preset.CAPSULE)
+            LiquidMotionEngine.enter(
+                surface, 24f, GlassSystem.Preset.SUGGESTIONS.radiusDp,
+                LiquidMotionEngine.Preset.CAPSULE,
+                upperEdgeAnchor = searchPill,
+            )
         }
     }
 }

@@ -70,6 +70,8 @@ internal object LiquidMotionEngine {
         val cap: Float,
         val start: Float,
         val span: Float,
+        // A geometric seed, never a real source: the search pill must stay visible.
+        val upperEdgeAnchor: WeakReference<View>?,
     ) : View.OnAttachStateChangeListener {
         var originRadius = minOf(anchor.width(), anchor.height()) / 2
         var dirty = false
@@ -77,6 +79,8 @@ internal object LiquidMotionEngine {
             android.view.ViewTreeObserver.OnPreDrawListener {
                 if (dirty) {
                     dirty = false
+                    // The IME can move the pill during the same morph.
+                    if (upperEdgeAnchor != null) refresh(this)
                     draw(this)
                 }
                 true
@@ -133,6 +137,21 @@ internal object LiquidMotionEngine {
         return RectF(x, y, x + view.width, y + view.height)
     }
 
+    private fun upperEdgeSeed(source: View, target: RectF): RectF? {
+        val pill = boundsOnScreen(source) ?: return null
+        val half = minOf(
+            14f * source.resources.displayMetrics.density,
+            pill.width() / 2f,
+            pill.height() / 2f,
+            target.width() / 2f,
+            target.height() / 2f,
+        )
+        if (half <= 0f) return null
+        // The bottom of the invisible seed touches the upper edge of Search Pill.
+        return RectF(pill.centerX() - half, pill.top - 2f * half,
+            pill.centerX() + half, pill.top)
+    }
+
     fun open(
         view: View,
         origin: View?,
@@ -152,6 +171,7 @@ internal object LiquidMotionEngine {
         preset: Preset = Preset.MENU,
         fillContent: Boolean = false,
         proportionalContentViews: (() -> List<View>)? = null,
+        upperEdgeAnchor: View? = null,
     ): Boolean {
         val target = boundsOnScreen(view) ?: return false
         sessions[view]?.let {
@@ -166,6 +186,7 @@ internal object LiquidMotionEngine {
             )
         val anchor =
             origin?.let(::boundsOnScreen)
+                ?: upperEdgeAnchor?.let { upperEdgeSeed(it, target) }
                 ?: originRect
                 ?: RectF(
                     target.centerX() - half,
@@ -195,8 +216,9 @@ internal object LiquidMotionEngine {
                 popMaxDistancePx,
                 contentStart,
                 contentSpan,
+                upperEdgeAnchor?.let { WeakReference(it) },
             )
-        s.followsCenter = originRect == null && origin == null
+        s.followsCenter = originRect == null && origin == null && upperEdgeAnchor == null
         sessions[view] = s
         view.addOnLayoutChangeListener(s.layoutListener)
         view.addOnAttachStateChangeListener(s)
@@ -214,6 +236,12 @@ internal object LiquidMotionEngine {
                 target.centerX() - s.anchor.centerX(),
                 target.centerY() - s.anchor.centerY(),
             )
+        s.upperEdgeAnchor?.get()?.let { source ->
+            upperEdgeSeed(source, target)?.let {
+                s.anchor = it
+                s.originRadius = minOf(it.width(), it.height()) / 2f
+            }
+        }
         s.source?.get()?.let { source ->
             boundsOnScreen(source)?.let {
                 it.inset(
@@ -243,7 +271,12 @@ internal object LiquidMotionEngine {
                 minOf(a.width(), a.height()) * 1.6f,
                 minOf(safe.width(), safe.height()) * .16f,
             )
-        s.offset =
+        s.offset = if (s.upperEdgeAnchor != null) {
+            // Search suggestions always pop upwards, even when the keyboard puts
+            // the pill above the screen's centre. Keep the existing pop limits.
+            val travel = (a.centerY() - target.centerY()).coerceAtLeast(0f)
+            LiquidGeometry.Offset(0f, -minOf(limit, travel * s.fraction.coerceIn(0f, 1f)))
+        } else {
             LiquidGeometry.inwardOffset(
                 a.centerX(),
                 a.centerY(),
@@ -253,6 +286,7 @@ internal object LiquidMotionEngine {
                 s.fraction,
                 2f * v.resources.displayMetrics.density,
             )
+        }
     }
 
     private fun draw(s: Session) {
@@ -311,12 +345,12 @@ internal object LiquidMotionEngine {
             src.scaleX = base[2] * (1f + (s.growth - 1f) * s.q)
             src.scaleY = base[3] * (1f + (s.growth - 1f) * s.q)
         }
-        // Only transient surfaces with no real source hide their virtual seed.
+        // Transients and Search Pill suggestions hide their virtual seed.
         // Use the morph progress, not a separate animator, so reversal retraces the fade.
-        val virtualTransient = s.source == null && when (s.preset) {
+        val virtualTransient = s.source == null && (s.upperEdgeAnchor != null || when (s.preset) {
             Preset.BANNER, Preset.TOAST, Preset.DIALOG -> true
             Preset.MENU, Preset.CAPSULE -> false
-        }
+        })
         v.alpha = when {
             earlyClose -> 1f - iconAlpha
             atSource -> 0f
@@ -486,6 +520,7 @@ internal object LiquidMotionEngine {
         offsetDp: Float,
         radiusDp: Int = GlassSystem.Preset.TOAST.radiusDp,
         preset: Preset = Preset.BANNER,
+        upperEdgeAnchor: View? = null,
     ) {
         if (expandFromSource(view, preset.open)) return
         cancel(view)
@@ -505,6 +540,7 @@ internal object LiquidMotionEngine {
                         glass = glass,
                         preset = preset,
                         popMaxDistancePx = abs(offsetDp) * d,
+                        upperEdgeAnchor = upperEdgeAnchor,
                         contentViews = {
                             (0 until view.childCount)
                                 .map { view.getChildAt(it) }
