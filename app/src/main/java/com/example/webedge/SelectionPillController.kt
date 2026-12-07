@@ -3,6 +3,7 @@ package com.example.webedge
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Rect
+import android.graphics.RectF
 import android.view.ActionMode
 import android.view.Gravity
 import android.view.Menu
@@ -45,18 +46,25 @@ internal class SelectionPillController(
     private var active: Session? = null
     private var pointerDown = false
     private var pillGesture = false
+    private val morphAnchor = SelectionMorphAnchor()
 
     // The Activity sees ordinary touches. Chromium can hold the toolbar via ActionMode while a
     // handle PopupWindow owns the stream, even with no content-rect or scroll changes.
     fun observeTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                morphAnchor.clear()
                 pillGesture = active?.containsPill(event.rawX, event.rawY) == true
                 pointerDown = !pillGesture
                 if (pointerDown) active?.movement()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val wasDown = pointerDown
+                if (wasDown && event.actionMasked == MotionEvent.ACTION_UP) {
+                    morphAnchor.release(event.rawX, event.rawY, event.eventTime)
+                } else if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    morphAnchor.clear()
+                }
                 pointerDown = false; pillGesture = false
                 if (wasDown) active?.movement()
             }
@@ -135,6 +143,7 @@ internal class SelectionPillController(
     fun close() {
         active?.endSession()
         pointerDown = false; pillGesture = false
+        morphAnchor.clear()
         clearRetiring()
     }
 
@@ -174,6 +183,7 @@ internal class SelectionPillController(
         private var generation = 0
         private val stability = SelectionStability()
         private var geometry: List<Int>? = null
+        private var lastShownSelection: SelectionMorphAnchor.Bounds? = null
         private var nextNativeHide = 0L
         private fun now() = android.os.SystemClock.uptimeMillis()
         private val settle = Runnable { if (!stopped && active === this) refresh() }
@@ -395,7 +405,19 @@ internal class SelectionPillController(
             if (changed || reappearing) {
                 toolbarOptions.trace?.invoke("pill shown")
                 surface.visibility = View.VISIBLE
-                LiquidMotionEngine.enter(surface, 18f, 23, LiquidMotionEngine.Preset.CAPSULE)
+                // Only the animation origin follows the release; final placement still follows
+                // SelectionPlacement. Chromium handle PopupWindows may bypass Activity touch.
+                fun Rect.anchorBounds() = SelectionMorphAnchor.Bounds(left, top, right, bottom)
+                val selectionBounds = selection.anchorBounds()
+                val seed = morphAnchor.consume(
+                    now(), sourceBounds.anchorBounds(), visible.anchorBounds(),
+                    selectionBounds, lastShownSelection, dp(24),
+                )
+                lastShownSelection = selectionBounds
+                val half = minOf(dp(14).toFloat(), w / 2f, h / 2f)
+                val origin = RectF(seed.x - half, seed.y - half, seed.x + half, seed.y + half)
+                LiquidMotionEngine.enter(surface, 18f, 23, LiquidMotionEngine.Preset.CAPSULE,
+                    originRect = origin)
             }
         }
 

@@ -56,3 +56,47 @@ internal object SelectionScrollChromePolicy {
     fun allowAutomaticChange(currentTab: Boolean, urlFocused: Boolean, selectionActive: Boolean): Boolean =
         currentTab && !urlFocused && !selectionActive
 }
+
+/** One-shot screen-space origin for the selection morph. No changes to handle/toolbar placement. */
+internal class SelectionMorphAnchor(private val maxAgeMs: Long = 2000L) {
+    data class Point(val x: Float, val y: Float)
+    data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        fun contains(p: Point, slop: Int): Boolean =
+            p.x >= left - slop && p.x <= right + slop &&
+                p.y >= top - slop && p.y <= bottom + slop
+
+        fun clamp(p: Point) = Point(p.x.coerceIn(left.toFloat(), right.toFloat()),
+            p.y.coerceIn(top.toFloat(), bottom.toFloat()))
+        fun start() = Point(left.toFloat(), top.toFloat())
+        fun end() = Point(right.toFloat(), bottom.toFloat())
+    }
+    private data class Release(val point: Point, val time: Long)
+    private var pending: Release? = null
+
+    fun release(x: Float, y: Float, time: Long) {
+        pending = if (x.isFinite() && y.isFinite()) Release(Point(x, y), time) else null
+    }
+    fun clear() { pending = null }
+
+    fun consume(now: Long, owner: Bounds, visible: Bounds, selection: Bounds,
+                previous: Bounds?, slop: Int): Point {
+        val release = pending
+        clear()
+        if (release != null && now - release.time in 0L..maxAgeMs &&
+            owner.contains(release.point, slop) && visible.contains(release.point, 0)) {
+            return release.point
+        }
+        // Native handle popups may not dispatch ACTION_UP to Activity. Estimate the moved
+        // end from changes to the selection bounds, rather than reuse an old touch or pill centre.
+        val start = selection.start()
+        val end = selection.end()
+        val fallback = if (previous != null &&
+            distanceSquared(start, previous.start()) > distanceSquared(end, previous.end())) start else end
+        return visible.clamp(fallback)
+    }
+
+    private fun distanceSquared(a: Point, b: Point): Float {
+        val dx = a.x - b.x; val dy = a.y - b.y
+        return dx * dx + dy * dy
+    }
+}

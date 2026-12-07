@@ -72,6 +72,7 @@ internal object LiquidMotionEngine {
         val span: Float,
         // A geometric seed, never a real source: the search pill must stay visible.
         val upperEdgeAnchor: WeakReference<View>?,
+        val hideVirtualSeed: Boolean,
     ) : View.OnAttachStateChangeListener {
         var originRadius = minOf(anchor.width(), anchor.height()) / 2
         var dirty = false
@@ -172,6 +173,7 @@ internal object LiquidMotionEngine {
         fillContent: Boolean = false,
         proportionalContentViews: (() -> List<View>)? = null,
         upperEdgeAnchor: View? = null,
+        hideVirtualSeed: Boolean = false,
     ): Boolean {
         val target = boundsOnScreen(view) ?: return false
         sessions[view]?.let {
@@ -217,6 +219,7 @@ internal object LiquidMotionEngine {
                 contentStart,
                 contentSpan,
                 upperEdgeAnchor?.let { WeakReference(it) },
+                hideVirtualSeed,
             )
         s.followsCenter = originRect == null && origin == null && upperEdgeAnchor == null
         sessions[view] = s
@@ -345,9 +348,9 @@ internal object LiquidMotionEngine {
             src.scaleX = base[2] * (1f + (s.growth - 1f) * s.q)
             src.scaleY = base[3] * (1f + (s.growth - 1f) * s.q)
         }
-        // Transients and Search Pill suggestions hide their virtual seed.
+        // Transients, Search Pill suggestions and touch-anchored selection hide their virtual seed.
         // Use the morph progress, not a separate animator, so reversal retraces the fade.
-        val virtualTransient = s.source == null && (s.upperEdgeAnchor != null || when (s.preset) {
+        val virtualTransient = s.source == null && (s.hideVirtualSeed || s.upperEdgeAnchor != null || when (s.preset) {
             Preset.BANNER, Preset.TOAST, Preset.DIALOG -> true
             Preset.MENU, Preset.CAPSULE -> false
         })
@@ -521,6 +524,7 @@ internal object LiquidMotionEngine {
         radiusDp: Int = GlassSystem.Preset.TOAST.radiusDp,
         preset: Preset = Preset.BANNER,
         upperEdgeAnchor: View? = null,
+        originRect: RectF? = null,
     ) {
         if (expandFromSource(view, preset.open)) return
         cancel(view)
@@ -541,6 +545,8 @@ internal object LiquidMotionEngine {
                         preset = preset,
                         popMaxDistancePx = abs(offsetDp) * d,
                         upperEdgeAnchor = upperEdgeAnchor,
+                        originRect = originRect?.let { RectF(it) },
+                        hideVirtualSeed = originRect != null,
                         contentViews = {
                             (0 until view.childCount)
                                 .map { view.getChildAt(it) }
