@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Rect
 import android.graphics.RectF
+import android.text.TextUtils
 import android.view.ActionMode
 import android.view.Gravity
 import android.view.Menu
@@ -108,8 +109,8 @@ internal class SelectionPillController(
         }
     }
     private enum class Action(val title: String) {
-        COPY("Sao chép"), PASTE("Dán"), ALL("Chọn tất cả"), SHARE("Chia sẻ"),
-        TRANSLATE("Dịch"), SEARCH("Tìm kiếm")
+        SMART_ACTION("SA"), COPY("Sao chép"), PASTE("Dán"), ALL("Chọn tất cả"),
+        SEARCH("Tìm kiếm"), SHARE("Chia sẻ"), TRANSLATE("Dịch")
     }
     private val webResources by lazy {
         runCatching { WebView.getCurrentWebViewPackage()?.packageName?.let {
@@ -179,6 +180,22 @@ internal class SelectionPillController(
         private var pill: FrameLayout? = null
         private var keys = emptyList<Action>()
         private var items = emptyMap<Action, MenuItem>()
+        private var primaryScroll: PullScroll? = null
+        private var demoScroll: PullScroll? = null
+        private var primaryRow: LinearLayout? = null
+        private var demoRow: LinearLayout? = null
+        private var pasteLabel: TextView? = null
+        private var appliedSlotWidth = 0
+
+        private fun showDemo(show: Boolean) {
+            val primary = primaryScroll ?: return
+            val demo = demoScroll ?: return
+            if ((demo.visibility == View.VISIBLE) == show) return
+            primary.visibility = if (show) View.INVISIBLE else View.VISIBLE
+            demo.visibility = if (show) View.VISIBLE else View.INVISIBLE
+            if (show) demo.scrollTo(0, 0) else primary.scrollTo(0, 0)
+            pill?.contentDescription = if (show) "Smart Action, thử nghiệm" else "Menu văn bản"
+        }
         private var stopped = false
         private var generation = 0
         private val stability = SelectionStability()
@@ -213,6 +230,8 @@ internal class SelectionPillController(
             val v = pill ?: return
             if (v.visibility != View.VISIBLE) return
             toolbarOptions.trace?.invoke("pill hidden")
+            showDemo(false)
+            primaryScroll?.scrollTo(0, 0)
             LiquidMotionEngine.cancel(v)
             AnimationSystem.cancel(v)
             v.visibility = View.INVISIBLE
@@ -304,6 +323,9 @@ internal class SelectionPillController(
             source.removeCallbacks(tick); source.removeCallbacks(update); source.removeCallbacks(settle)
             val view = pill
             pill = null; items = emptyMap()
+            primaryScroll = null; demoScroll = null
+            primaryRow = null; demoRow = null; pasteLabel = null
+            appliedSlotWidth = 0
             if (active === this) {
                 active = null
                 if (source is WebView) onWebSelection(source, false)
@@ -352,9 +374,17 @@ internal class SelectionPillController(
                 hideSurface(); return
             }
             items = available
-            val actions = Action.entries.filter { it in available ||
-                ((it == Action.TRANSLATE || it == Action.SEARCH || (it == Action.SHARE && source is TextView)) &&
-                    Action.COPY in available && Action.PASTE !in available) }
+            // COPY is the native provider's signal that text is selected (not just a caret).
+            // SA V0.1 is UI only: never read or classify selected text to display the button.
+            val hasSelection = Action.COPY in available
+            val actions = if (hasSelection) buildList {
+                add(Action.SMART_ACTION)
+                add(Action.COPY)
+                add(Action.PASTE) // Reserved slot; disabled when native paste is unavailable.
+                if (Action.ALL in available) add(Action.ALL)
+                if (Action.PASTE !in available) add(Action.SEARCH)
+            } else listOf(Action.PASTE, Action.ALL).filter { it in available }
+
             val host = root()
             val visible = Rect(); host.getWindowVisibleDisplayFrame(visible)
             val base = IntArray(2); host.getLocationOnScreen(base)
@@ -387,6 +417,15 @@ internal class SelectionPillController(
                 build(actions, host)
             }
             val surface = pill ?: return
+            pasteLabel?.let { label ->
+                val enabled = Action.PASTE in available
+                if (label.isEnabled != enabled) {
+                    label.isEnabled = enabled
+                    label.isClickable = enabled
+                    label.alpha = if (enabled) 1f else .38f
+                }
+            }
+            if (hasSelection) sizeThreeSlots(maxWidth)
             surface.measure(View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(dp(46), View.MeasureSpec.EXACTLY))
             val w = surface.measuredWidth.coerceIn(1, maxWidth)
@@ -421,44 +460,98 @@ internal class SelectionPillController(
             }
         }
 
+        // Exactly three complete labels fit at the leading edge; remaining actions stay
+        // in the existing native HorizontalScrollView. No per-frame layout/animation changes.
+        private fun sizeThreeSlots(maxWidth: Int) {
+            val divider = dp(1)
+            val slot = ((minOf(maxWidth, dp(300)) - 2 * divider) / 3).coerceAtLeast(1)
+            if (appliedSlotWidth == slot) return
+            appliedSlotWidth = slot
+            val viewport = 3 * slot + 2 * divider
+            for (row in listOfNotNull(primaryRow, demoRow)) {
+                for (i in 0 until row.childCount) {
+                    val label = row.getChildAt(i) as? TextView ?: continue
+                    label.layoutParams = LinearLayout.LayoutParams(slot, -1)
+                }
+            }
+            for (scroll in listOfNotNull(primaryScroll, demoScroll)) {
+                scroll.layoutParams = FrameLayout.LayoutParams(viewport, -1)
+            }
+        }
+
         private fun build(actions: List<Action>, host: FrameLayout) {
             val surface = GlassSystem.createGlassPill(activity, blurTarget(), density, GlassSystem.isDarkPage()).apply {
                 visibility = View.INVISIBLE
                 isFocusable = false; elevation = dp(16).toFloat()
                 contentDescription = "Menu văn bản"
             }
-            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            for ((index, action) in actions.withIndex()) {
-                if (index > 0) row.addView(View(activity).apply {
+            appliedSlotWidth = 0
+            pasteLabel = null
+            demoRow = null; demoScroll = null
+            fun newRow() = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            }
+            fun append(row: LinearLayout, title: String, fixedSlots: Boolean, enabled: Boolean = true,
+                       click: () -> Unit): TextView {
+                if (row.childCount > 0) row.addView(View(activity).apply {
                     setBackgroundColor(GlassSystem.pageDividerColor())
                 }, LinearLayout.LayoutParams(dp(1), dp(20)))
                 val label = TextView(activity).apply {
-                    text = action.title; textSize = 14f; gravity = Gravity.CENTER
-                    setSingleLine(); setPadding(dp(14), 0, dp(14), 0)
+                    text = title; textSize = 14f; gravity = Gravity.CENTER
+                    setSingleLine(); ellipsize = TextUtils.TruncateAt.END
+                    val padding = dp(if (fixedSlots) 4 else 14)
+                    setPadding(padding, 0, padding, 0)
                     GlassSystem.setGlassTextPalette(this)
-                    isClickable = true; isFocusable = false
-                    setOnClickListener { choose(action) }
-                    // Text stands in for the usual icon press animation.
+                    isFocusable = false
+                    setOnClickListener { click() }
                     setOnTouchListener { v, e ->
                         when (e.actionMasked) {
                             MotionEvent.ACTION_DOWN -> AnimationSystem.pressDown(v, AnimationSystem.GLASS_PRESS_SCALE)
                             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> AnimationSystem.pressUp(v)
                         }; false
                     }
+                    isEnabled = enabled; isClickable = enabled
+                    alpha = if (enabled) 1f else .38f
                 }
                 row.addView(label, LinearLayout.LayoutParams(-2, -1))
+                return label
             }
-            val scroll = PullScroll(surface).apply {
+            val pull = ElasticPull.observer(surface)
+            fun newScroll(row: LinearLayout) = PullScroll(pull).apply {
                 isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
                 isFillViewport = false; isFocusable = false
                 addView(row, FrameLayout.LayoutParams(-2, -1))
             }
+            val fixedSlots = Action.SMART_ACTION in actions
+            val row = newRow()
+            for (action in actions) {
+                val label = append(row, action.title, fixedSlots,
+                    action != Action.PASTE || action in items) { choose(action) }
+                if (action == Action.SMART_ACTION) label.contentDescription = "Smart Action"
+                if (action == Action.PASTE) pasteLabel = label
+            }
+            primaryRow = row
+            val scroll = newScroll(row)
+            primaryScroll = scroll
             surface.addView(scroll, FrameLayout.LayoutParams(-2, -1))
+            if (fixedSlots) {
+                // A second page within the SAME glass shell; no PopupWindow or focus loss.
+                val preview = newRow()
+                append(preview, "‹ Quay lại", true) { showDemo(false) }
+                append(preview, "Dịch", true, enabled = false) {}.contentDescription = "Dịch, chưa triển khai"
+                append(preview, "Quy đổi", true, enabled = false) {}.contentDescription = "Quy đổi, chưa triển khai"
+                demoRow = preview
+                val secondary = newScroll(preview).apply { visibility = View.INVISIBLE }
+                demoScroll = secondary
+                surface.addView(secondary, FrameLayout.LayoutParams(-2, -1))
+            }
             host.addView(surface, FrameLayout.LayoutParams(-2, dp(46), Gravity.TOP or Gravity.LEFT))
             GlassSystem.bindGlassForegroundHost(surface)
             GlassSystem.observePageTone(surface) { color ->
-                for (i in 0 until row.childCount) if (row.getChildAt(i) !is TextView)
-                    row.getChildAt(i).setBackgroundColor(GlassSystem.pageDividerColor(color))
+                for (r in listOfNotNull(row, demoRow)) {
+                    for (i in 0 until r.childCount) if (r.getChildAt(i) !is TextView)
+                        r.getChildAt(i).setBackgroundColor(GlassSystem.pageDividerColor(color))
+                }
             }
             pill = surface
         }
@@ -466,6 +559,11 @@ internal class SelectionPillController(
         private fun choose(action: Action) {
             val current = mode ?: return
             if (stopped || !allowed(source)) { endSession(); return }
+            if (action == Action.SMART_ACTION) {
+                if (Action.COPY in items && pill?.visibility == View.VISIBLE) showDemo(true)
+                return
+            }
+            if (action == Action.PASTE && action !in items) return
             items[action]?.let { item ->
                 if (!runCatching { native.onActionItemClicked(current, item) }.getOrDefault(false)) endSession()
                 return
@@ -507,8 +605,7 @@ internal class SelectionPillController(
     }
 
     /** Horizontal scroll remains native; independent observer bends the outer glass in any direction. */
-    private inner class PullScroll(surface: View) : HorizontalScrollView(activity) {
-        private val pull = ElasticPull.observer(surface)
+    private inner class PullScroll(private val pull: (MotionEvent) -> Unit) : HorizontalScrollView(activity) {
         private val slop = ViewConfiguration.get(activity).scaledTouchSlop
         private var x = 0f; private var y = 0f; private var vertical = false
         fun retireInput() {
