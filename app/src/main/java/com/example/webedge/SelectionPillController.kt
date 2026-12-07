@@ -3,6 +3,10 @@ package com.example.webedge
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Rect
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.Animatable
+import android.animation.ValueAnimator
 import android.graphics.RectF
 import android.text.TextUtils
 import android.view.ActionMode
@@ -18,7 +22,9 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import eightbitlab.com.blurview.BlurTarget
+import org.json.JSONObject
 import org.json.JSONTokener
+import kotlinx.coroutines.*
 import kotlin.math.abs
 
 /** Defaults preserve the V1.2 native-toolbar suppression. Debug probes can isolate each part. */
@@ -37,7 +43,7 @@ internal class SelectionPillController(
     private val blurTarget: () -> BlurTarget,
     private val density: Float,
     private val allowed: (View) -> Boolean,
-    private val translate: (String) -> Unit,
+    private val translate: (String, String?) -> Unit,
     private val search: (String) -> Unit,
     private val message: (String) -> Unit,
     private val toolbarOptions: SelectionToolbarOptions = SelectionToolbarOptions(),
@@ -109,7 +115,7 @@ internal class SelectionPillController(
         }
     }
     private enum class Action(val title: String) {
-        SMART_ACTION("SA"), COPY("Sao chép"), PASTE("Dán"), ALL("Chọn tất cả"),
+        SMART_ACTION(""), COPY("Sao chép"), PASTE("Dán"), ALL("Chọn tất cả"),
         SEARCH("Tìm kiếm"), SHARE("Chia sẻ"), TRANSLATE("Dịch")
     }
     private val webResources by lazy {
@@ -181,20 +187,142 @@ internal class SelectionPillController(
         private var keys = emptyList<Action>()
         private var items = emptyMap<Action, MenuItem>()
         private var primaryScroll: PullScroll? = null
-        private var demoScroll: PullScroll? = null
         private var primaryRow: LinearLayout? = null
-        private var demoRow: LinearLayout? = null
         private var pasteLabel: TextView? = null
+        private var smartLabel: TextView? = null
+        private var smartDivider: View? = null
         private var appliedSlotWidth = 0
+        private var smartEpoch = 0L
+        private var smartRequested = false
+        private var smartKind: SmartActionDetector.Kind? = null
+        private var smartPage: String? = null
+        private var readerRange: Pair<Int, Int>? = null
 
-        private fun showDemo(show: Boolean) {
-            val primary = primaryScroll ?: return
-            val demo = demoScroll ?: return
-            if ((demo.visibility == View.VISIBLE) == show) return
-            primary.visibility = if (show) View.INVISIBLE else View.VISIBLE
-            demo.visibility = if (show) View.VISIBLE else View.INVISIBLE
-            if (show) demo.scrollTo(0, 0) else primary.scrollTo(0, 0)
-            pill?.contentDescription = if (show) "Smart Action, thử nghiệm" else "Menu văn bản"
+        private var smartJob: Job? = null
+        private var smartThinking = false
+        private var smartLanguage: String? = null
+        private var smartText: String? = null
+        private var renderedThinking = false
+
+        private fun syncSmartAction() {
+            val label = smartLabel ?: return
+            val show = smartThinking || smartKind != null
+            val visibility = if (show) View.VISIBLE else View.GONE
+            if (label.visibility != visibility) {
+                label.visibility = visibility
+                smartDivider?.visibility = visibility
+            }
+            val thinking = smartThinking
+            if (thinking && !renderedThinking) {
+                (label as NebulaLabel).setThinking(true)
+                label.contentDescription = "Nebula đang nhận diện"
+            } else if (!thinking) {
+                stopNebula(label)
+                val title = when (smartKind) {
+                    SmartActionDetector.Kind.CURRENCY -> "Quy đổi"
+                    SmartActionDetector.Kind.TRANSLATE -> "Dịch"
+                    null -> ""
+                }
+                if (label.text.toString() != title) label.text = title
+                label.contentDescription = if (show) title else null
+            }
+            renderedThinking = thinking
+            label.isEnabled = !thinking && smartKind != null
+            label.isClickable = label.isEnabled
+            // Keep thinking artwork at full opacity, not a disabled-action tint.
+            label.alpha = 1f
+        }
+
+        private fun stopNebula(label: TextView? = smartLabel) {
+            (label as? NebulaLabel)?.setThinking(false)
+            renderedThinking = false
+        }
+
+        private fun invalidateSmartAction() {
+            if (!smartRequested && !smartThinking && smartKind == null) return
+            smartEpoch++
+            smartJob?.cancel(); smartJob = null
+            smartRequested = false; smartThinking = false
+            smartKind = null; smartLanguage = null; smartText = null
+            smartPage = null; readerRange = null
+            syncSmartAction()
+        }
+
+        private fun validSmart(ticket: Long): Boolean = !stopped && active === this &&
+            smartEpoch == ticket && smartRequested && allowed(source) && source.hasWindowFocus() &&
+            stability.canShow(now(), pointerDown) && Action.COPY in items && pill?.visibility == View.VISIBLE &&
+            (source !is WebView || source.url == smartPage) &&
+            (source !is TextView || readerRange == (source.selectionStart to source.selectionEnd))
+
+        private fun classify(ticket: Long, raw: String?, context: String?) {
+            if (!validSmart(ticket)) return
+            val text = raw?.trim().orEmpty()
+            val currency = SmartActionDetector.isCurrency(text)
+            if (!currency && !SmartActionDetector.canIdentify(text)) {
+                smartThinking = false; syncSmartAction(); return
+            }
+            smartText = text
+            smartThinking = true; syncSmartAction()
+            smartJob = CoroutineScope(Dispatchers.Main).launch {
+                val began = now()
+                val language = try {
+                    if (currency) null else withTimeoutOrNull(2500L) {
+                        LinguaLanguageIdentifier.identifySelection(text, context)
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+                catch (_: LinkageError) { null }
+                delay((260L - (now() - began)).coerceAtLeast(0L))
+                if (!validSmart(ticket)) {
+                    if (smartEpoch == ticket) invalidateSmartAction()
+                    return@launch
+                }
+                smartLanguage = language
+                smartKind = when {
+                    currency -> SmartActionDetector.Kind.CURRENCY
+                    language != null -> SmartActionDetector.Kind.TRANSLATE
+                    else -> null
+                }
+                smartThinking = false; syncSmartAction()
+            }
+        }
+
+        /** One bounded local snapshot per settled selection; no DOM polling while dragging. */
+        private fun requestSmartAction() {
+            if (source is TextView) {
+                val range = source.selectionStart to source.selectionEnd
+                if (smartRequested && readerRange != range) invalidateSmartAction()
+                if (smartRequested) return
+                smartRequested = true; readerRange = range
+                val ticket = ++smartEpoch
+                val start = minOf(range.first, range.second)
+                val end = maxOf(range.first, range.second)
+                if (!source.onCheckIsTextEditor() && start >= 0 && end > start &&
+                    end <= source.text.length && end - start <= SmartActionDetector.MAX_SELECTION) {
+                    val context = if (end - start <= 32) source.text.subSequence(
+                        (start - 96).coerceAtLeast(0), (end + 96).coerceAtMost(source.text.length)).toString() else null
+                    classify(ticket, source.text.subSequence(start, end).toString(), context)
+                }
+                return
+            }
+            val web = source as? WebView ?: return
+            if (smartRequested && smartPage != web.url) invalidateSmartAction()
+            if (smartRequested) return
+            smartRequested = true
+            val ticket = ++smartEpoch
+            smartPage = web.url
+            val limit = SmartActionDetector.MAX_SELECTION
+            val script = """(function(){var e=document.activeElement;if(e&&(e.isContentEditable||/^(INPUT|TEXTAREA|IFRAME)$/i.test(e.tagName)))return null;var s=window.getSelection();if(!s||s.isCollapsed||s.rangeCount!==1)return null;function editable(n){var p=n&&(n.nodeType===1?n:n.parentElement);return p&&(p.isContentEditable||p.closest('input,textarea,iframe'));}if(editable(s.anchorNode)||editable(s.focusNode))return null;var t=String(s);if(t.length>$limit)return null;var c='';var r=s.getRangeAt(0);if(t.length<=32&&r.startContainer===r.endContainer&&r.startContainer.nodeType===3){var n=r.startContainer;c=n.substringData(Math.max(0,r.startOffset-96),Math.min(n.length,r.endOffset+96)-Math.max(0,r.startOffset-96));}return {text:t,context:c};})()"""
+            runCatching {
+                web.evaluateJavascript(script) { raw ->
+                    if (!validSmart(ticket)) {
+                        if (smartEpoch == ticket) invalidateSmartAction()
+                        return@evaluateJavascript
+                    }
+                    val result = runCatching { JSONObject(raw) }.getOrNull()
+                    classify(ticket, result?.optString("text"), result?.optString("context"))
+                }
+            }.onFailure { if (smartEpoch == ticket) invalidateSmartAction() }
         }
         private var stopped = false
         private var generation = 0
@@ -227,10 +355,10 @@ internal class SelectionPillController(
         }
 
         private fun hideSurface() {
+            invalidateSmartAction()
             val v = pill ?: return
             if (v.visibility != View.VISIBLE) return
             toolbarOptions.trace?.invoke("pill hidden")
-            showDemo(false)
             primaryScroll?.scrollTo(0, 0)
             LiquidMotionEngine.cancel(v)
             AnimationSystem.cancel(v)
@@ -278,6 +406,8 @@ internal class SelectionPillController(
         }
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
             val result = native.onPrepareActionMode(mode, menu)
+            // A provider may change selected text without changing the bounding rectangle.
+            invalidateSmartAction()
             suppressNative(mode)
             source.removeCallbacks(update); source.post(update)
             return result
@@ -320,11 +450,13 @@ internal class SelectionPillController(
 
         private fun dispose(animate: Boolean = false) {
             stopped = true
+            invalidateSmartAction()
             source.removeCallbacks(tick); source.removeCallbacks(update); source.removeCallbacks(settle)
             val view = pill
             pill = null; items = emptyMap()
-            primaryScroll = null; demoScroll = null
-            primaryRow = null; demoRow = null; pasteLabel = null
+            primaryScroll = null
+            primaryRow = null; pasteLabel = null
+            smartLabel = null; smartDivider = null
             appliedSlotWidth = 0
             if (active === this) {
                 active = null
@@ -375,8 +507,9 @@ internal class SelectionPillController(
             }
             items = available
             // COPY is the native provider's signal that text is selected (not just a caret).
-            // SA V0.1 is UI only: never read or classify selected text to display the button.
+            // Keep the underlying primary row stable; the SA slot itself is toggled in place.
             val hasSelection = Action.COPY in available
+            if (!hasSelection) invalidateSmartAction()
             val actions = if (hasSelection) buildList {
                 add(Action.SMART_ACTION)
                 add(Action.COPY)
@@ -412,6 +545,7 @@ internal class SelectionPillController(
             val maxWidth = minOf(host.width, visible.width()) - dp(24)
             val changed = pill == null || keys != actions
             if (changed) {
+                stopNebula()
                 pill?.let(::removeSurface)
                 keys = actions
                 build(actions, host)
@@ -458,6 +592,7 @@ internal class SelectionPillController(
                 LiquidMotionEngine.enter(surface, 18f, 23, LiquidMotionEngine.Preset.CAPSULE,
                     originRect = origin)
             }
+            if (hasSelection) requestSmartAction()
         }
 
         // Exactly three complete labels fit at the leading edge; remaining actions stay
@@ -468,13 +603,13 @@ internal class SelectionPillController(
             if (appliedSlotWidth == slot) return
             appliedSlotWidth = slot
             val viewport = 3 * slot + 2 * divider
-            for (row in listOfNotNull(primaryRow, demoRow)) {
+            for (row in listOfNotNull(primaryRow)) {
                 for (i in 0 until row.childCount) {
                     val label = row.getChildAt(i) as? TextView ?: continue
                     label.layoutParams = LinearLayout.LayoutParams(slot, -1)
                 }
             }
-            for (scroll in listOfNotNull(primaryScroll, demoScroll)) {
+            for (scroll in listOfNotNull(primaryScroll)) {
                 scroll.layoutParams = FrameLayout.LayoutParams(viewport, -1)
             }
         }
@@ -487,16 +622,16 @@ internal class SelectionPillController(
             }
             appliedSlotWidth = 0
             pasteLabel = null
-            demoRow = null; demoScroll = null
+            smartLabel = null; smartDivider = null
             fun newRow() = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             }
             fun append(row: LinearLayout, title: String, fixedSlots: Boolean, enabled: Boolean = true,
-                       click: () -> Unit): TextView {
+                       nebula: Boolean = false, click: () -> Unit): TextView {
                 if (row.childCount > 0) row.addView(View(activity).apply {
                     setBackgroundColor(GlassSystem.pageDividerColor())
                 }, LinearLayout.LayoutParams(dp(1), dp(20)))
-                val label = TextView(activity).apply {
+                val label = (if (nebula) NebulaLabel() else TextView(activity)).apply {
                     text = title; textSize = 14f; gravity = Gravity.CENTER
                     setSingleLine(); ellipsize = TextUtils.TruncateAt.END
                     val padding = dp(if (fixedSlots) 4 else 14)
@@ -526,41 +661,67 @@ internal class SelectionPillController(
             val row = newRow()
             for (action in actions) {
                 val label = append(row, action.title, fixedSlots,
-                    action != Action.PASTE || action in items) { choose(action) }
-                if (action == Action.SMART_ACTION) label.contentDescription = "Smart Action"
+                    action != Action.PASTE || action in items, nebula = action == Action.SMART_ACTION) { choose(action) }
+                if (action == Action.SMART_ACTION) {
+                    label.contentDescription = "Smart Action"
+                    smartLabel = label
+                    label.visibility = View.GONE
+                }
                 if (action == Action.PASTE) pasteLabel = label
+            }
+            if (fixedSlots) {
+                smartDivider = row.getChildAt(1)
+                smartDivider?.visibility = View.GONE
             }
             primaryRow = row
             val scroll = newScroll(row)
             primaryScroll = scroll
             surface.addView(scroll, FrameLayout.LayoutParams(-2, -1))
-            if (fixedSlots) {
-                // A second page within the SAME glass shell; no PopupWindow or focus loss.
-                val preview = newRow()
-                append(preview, "‹ Quay lại", true) { showDemo(false) }
-                append(preview, "Dịch", true, enabled = false) {}.contentDescription = "Dịch, chưa triển khai"
-                append(preview, "Quy đổi", true, enabled = false) {}.contentDescription = "Quy đổi, chưa triển khai"
-                demoRow = preview
-                val secondary = newScroll(preview).apply { visibility = View.INVISIBLE }
-                demoScroll = secondary
-                surface.addView(secondary, FrameLayout.LayoutParams(-2, -1))
-            }
             host.addView(surface, FrameLayout.LayoutParams(-2, dp(46), Gravity.TOP or Gravity.LEFT))
             GlassSystem.bindGlassForegroundHost(surface)
             GlassSystem.observePageTone(surface) { color ->
-                for (r in listOfNotNull(row, demoRow)) {
+                for (r in listOf(row)) {
                     for (i in 0 until r.childCount) if (r.getChildAt(i) !is TextView)
                         r.getChildAt(i).setBackgroundColor(GlassSystem.pageDividerColor(color))
                 }
             }
             pill = surface
+            syncSmartAction()
         }
 
         private fun choose(action: Action) {
             val current = mode ?: return
             if (stopped || !allowed(source)) { endSession(); return }
             if (action == Action.SMART_ACTION) {
-                if (Action.COPY in items && pill?.visibility == View.VISIBLE) showDemo(true)
+                val ticket = smartEpoch
+                if (!validSmart(ticket) || smartThinking || smartKind == null) return
+                val expected = smartText ?: return
+                val lang = smartLanguage
+                val kind = smartKind
+                fun perform(actual: String) {
+                    if (!validSmart(ticket)) return
+                    if (actual.trim() != expected) { invalidateSmartAction(); return }
+                    when (kind) {
+                        SmartActionDetector.Kind.TRANSLATE -> {
+                            if (lang == null) return
+                            current.finish()
+                            translate(expected, lang)
+                        }
+                        SmartActionDetector.Kind.CURRENCY -> message("Quy đổi tiền tệ sẽ có ở phiên bản tiếp theo")
+                        null -> Unit
+                    }
+                }
+                if (source is TextView) {
+                    val a = minOf(source.selectionStart, source.selectionEnd)
+                    val b = maxOf(source.selectionStart, source.selectionEnd)
+                    if (a >= 0 && b > a && b <= source.text.length && b-a <= SmartActionDetector.MAX_SELECTION)
+                        perform(source.text.subSequence(a, b).toString())
+                } else if (source is WebView) {
+                    runCatching { source.evaluateJavascript("""(function(){var e=document.activeElement;if(e&&(e.isContentEditable||/^(INPUT|TEXTAREA|IFRAME)$/i.test(e.tagName)))return null;var s=window.getSelection();return s&&!s.isCollapsed&&s.rangeCount===1?String(s).slice(0,501):null;})()""") { raw ->
+                        val actual = runCatching { JSONTokener(raw).nextValue() }.getOrNull() as? String
+                        if (actual != null) perform(actual)
+                    } }.onFailure { invalidateSmartAction() }
+                }
                 return
             }
             if (action == Action.PASTE && action !in items) return
@@ -578,7 +739,7 @@ internal class SelectionPillController(
                 if (selected.isBlank()) { message("Không lấy được văn bản đã chọn"); endSession(); return }
                 current.finish()
                 when (action) {
-                    Action.TRANSLATE -> translate(selected)
+                    Action.TRANSLATE -> translate(selected, null)
                     Action.SEARCH -> search(selected)
                     Action.SHARE -> runCatching {
                         activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
@@ -591,7 +752,8 @@ internal class SelectionPillController(
                 return
             }
             val web = source as? WebView ?: run { endSession(); return }
-            // Only user-initiated actions read the DOM selection. No clipboard harvesting, logs, JS bridge or persistence.
+            // Explicit action reads its own selection; the SA detector uses a separate bounded snapshot.
+            // No clipboard harvesting, logs, JS bridge or persistence.
             val ticket = ++generation
             val page = web.url
             web.evaluateJavascript("""(function(){var e=document.activeElement;if(e&&(e.isContentEditable||/^(INPUT|TEXTAREA|IFRAME)$/i.test(e.tagName)))return '';return String(window.getSelection()||'').slice(0,5000);})()""") { raw ->
@@ -599,8 +761,54 @@ internal class SelectionPillController(
                 val text = (runCatching { JSONTokener(raw).nextValue() }.getOrNull() as? String)?.trim().orEmpty()
                 if (text.isBlank()) { message("Không lấy được văn bản đã chọn"); endSession(); return@evaluateJavascript }
                 current.finish()
-                if (action == Action.TRANSLATE) translate(text) else if (action == Action.SEARCH) search(text)
+                if (action == Action.TRANSLATE) translate(text, null) else if (action == Action.SEARCH) search(text)
             }
+        }
+    }
+
+    /** Reuse the existing Nebula vector, not a new glass surface or animation engine. */
+    private inner class NebulaLabel : TextView(activity) {
+        private var orbit: Drawable? = null
+        fun setThinking(thinking: Boolean) {
+            if (!thinking) {
+                val old = orbit ?: return
+                (old as? Animatable)?.stop()
+                old.callback = null
+                orbit = null
+                invalidate()
+                return
+            }
+            if (orbit != null) return
+            text = ""
+            val drawable = activity.getDrawable(if (ValueAnimator.areAnimatorsEnabled())
+                R.drawable.ic_visual_sense_nebula_active else R.drawable.ic_visual_sense_nebula_orbits)?.mutate() ?: return
+            drawable.setTint(0xFFAA94E8.toInt())
+            drawable.setBounds(0, 0, dp(24), dp(24))
+            orbit = drawable
+            drawable.callback = this
+            if (isAttachedToWindow) (drawable as? Animatable)?.start()
+            invalidate()
+        }
+        override fun verifyDrawable(who: Drawable): Boolean = who === orbit || super.verifyDrawable(who)
+        override fun invalidateDrawable(drawable: Drawable) {
+            if (drawable === orbit) invalidate() else super.invalidateDrawable(drawable)
+        }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            orbit?.let { drawable ->
+                canvas.save()
+                canvas.translate((width - drawable.bounds.width()) / 2f, (height - drawable.bounds.height()) / 2f)
+                drawable.draw(canvas)
+                canvas.restore()
+            }
+        }
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            (orbit as? Animatable)?.start()
+        }
+        override fun onDetachedFromWindow() {
+            (orbit as? Animatable)?.stop()
+            super.onDetachedFromWindow()
         }
     }
 

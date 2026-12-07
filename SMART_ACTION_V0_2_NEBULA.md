@@ -1,0 +1,13 @@
+# Smart Action V0.2 Rebuild — Nebula + LinguaSense
+
+Based on Summit-Smart-Action-V0.2.zip (V5.9 lineage). Supersedes the manual SA submenu and tiny foreign-word lexicon. The welcome/login patch remains separate.
+
+- Settled read-only WebView and Reader selections: one bounded snapshot (500 UTF-16 units), no DOM polling while dragging. Nearby text only for short selections (up to 32 units; up to 96 units on each side, same text node in WebView).
+- Nebula Active artwork occupies the first pill slot during recognition, minimum display 260 ms. Respect system reduced motion. Reuse existing glass surface and scroll; no SA intermediary. Cancel work/animation on selection invalidation, hide, or disposal. Check session, URL, range and text before execution.
+- Use bundled ML Kit language-id 17.0.6 instead of Play Services unbundled 17.0.0. This changes language ID backend for existing consumers too; no new translation model or server endpoint. APK size impact not measured.
+- Direct candidate confidence >= 0.60 and margin >= 0.15; short ambiguous selection can use a matching context language with direct top candidate >= 0.20. No override of confident direct result. Suppress Vietnamese, unsupported languages, romanized-language IDs, unknowns. Timeout 2.5 s. These thresholds are experimental, not empirical accuracy guarantees.
+- On tapping Dịch, pass original text and detected source into existing LinguaSense sheet; start local translation to Vietnamese. Existing model consent, Wi-Fi, private-mode and lifecycle checks remain. Missing translation models still require user consent. No automatic translation just for selecting text.
+- Currency matching remains a preview: direct Quy đổi label, tap shows a message; no live rates/conversion yet. Multiple currency amounts and URL/email are rejected from language detection. Language ID does not guarantee perfect multi-language or proper-name classification.
+- Pure Kotlin policy smoke checks: 43 assertions passed (candidate scores simulated, not actual ML Kit). Android build and device tests not verified.
+
+Device checklist: select Hello, Good morning, 你好, 早安, 我喜欢这个浏览器。, a foreign sentence and a short paragraph; check Vietnamese and numeric-only selections; 10 TWD, 10 TWD 20 USD. Drag selection/scroll/switch tabs while recognition runs; test Reader, offline language ID, missing translation models, private mode, dark/light pages, reduced motion; regression check Reader speech, page and screen translation after dependency change. Verify Nebula animates without re-opening the glass and direct Dịch opens the correctly configured sheet.

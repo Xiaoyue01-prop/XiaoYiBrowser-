@@ -70,7 +70,7 @@ internal class ReaderModeController(
     private val onVisibilityChanged: (Boolean) -> Unit,
     private val speechAllowed: () -> Boolean = { false },
     private val selectionAllowed: () -> Boolean = { false },
-    private val translateSelection: (String) -> Unit = {},
+    private val translateSelection: (String, String?) -> Unit = { _, _ -> },
     private val searchSelection: (String) -> Unit = {},
     /** Gọi khi thoát Reader (chỉ khi bài còn đang mở): tiến độ đã đọc lúc thoát, để orb hiện lại cho tới khi rời trang. */
     private val onExited: (snapshot: ReadingSnapshot, articleUrl: String) -> Unit = { _, _ -> }

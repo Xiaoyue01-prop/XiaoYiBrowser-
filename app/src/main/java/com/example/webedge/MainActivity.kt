@@ -527,7 +527,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                     !isFullscreenVideoShowing() && !(::menu.isInitialized && menu.isOpen) &&
                     !urlBar.hasFocus() && readerModeController?.isActive != true
             },
-            translate = { value -> if (::menu.isInitialized) menu.showSelectedTranslation(value) },
+            translate = { value, language -> if (::menu.isInitialized) menu.showSelectedTranslation(value, language) },
             search = { value -> openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value)) },
             message = ::toast,
             onWebSelection = { owner, started ->
@@ -1138,7 +1138,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             speechAllowed = { !isActiveTabPrivate() && !BrowserLockPolicy.enabled(this) && !isLockUiActive() &&
                 (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) == 0 },
             selectionAllowed = { !isActivityDestroyed && !isLockUiActive() && !isFullscreenVideoShowing() },
-            translateSelection = { value -> if (::menu.isInitialized) menu.showSelectedTranslation(value) },
+            translateSelection = { value, language -> if (::menu.isInitialized) menu.showSelectedTranslation(value, language) },
             searchSelection = { value ->
                 readerModeController?.exit(immediate = true)
                 openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value))

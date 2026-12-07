@@ -126,7 +126,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2")
     implementation("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.2")
     implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1")
-    implementation("com.google.android.gms:play-services-mlkit-language-id:17.0.0")
+    implementation("com.google.mlkit:language-id:17.0.6")
     // Translation has no equivalent unbundled engine; language packs are already dynamic.
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("androidx.work:work-runtime-ktx:2.10.1")

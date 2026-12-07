@@ -49,7 +49,7 @@ internal class LinguaSenseSheetController(
         old?.dismiss(immediate = true)
     }
 
-    fun show(initialText: String = "") {
+    fun show(initialText: String = "", initialSource: String? = null) {
         dismiss()
         if (activity.isFinishing || activity.isDestroyed || !BrowserLockPolicy.allowBrowserWindow(activity)) return
         val privateTab = isPrivate()
@@ -101,7 +101,7 @@ internal class LinguaSenseSheetController(
                 else -> " · Chưa tải"
             }
         }
-        var source = TranslateLanguage.ENGLISH
+        var source = initialSource?.takeIf { it in languages && it != TranslateLanguage.VIETNAMESE } ?: TranslateLanguage.ENGLISH
         var target = TranslateLanguage.VIETNAMESE
         val from = button("Từ: ${name(source)}  ▾")
         val to = button("Sang: ${name(target)}  ▾")
@@ -346,7 +346,11 @@ internal class LinguaSenseSheetController(
             work.cancel(); tones.clear(); input.text.clear(); result.text = ""
             if (sheet === owner) { sheet = null; scope = null }
         }, onPageToneChanged = { color -> tones.toList().forEach { it(color) } })
-        if (!owner.isShowing) dismiss() else { renderModels(); refreshModelList() }
+        if (!owner.isShowing) dismiss() else {
+            renderModels()
+            if (initialSource == source && initialText.isNotBlank()) translate(initialText.take(5000), source, target)
+            else refreshModelList()
+        }
     }
 }
 
