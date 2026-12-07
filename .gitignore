@@ -15,3 +15,6 @@ node_modules/
 
 *.jks
 *.keystore
+
+# Official Nunito is fetched at build preparation; see tools/fetch-welcome-font.py.
+/app/src/main/assets/home/fonts/welcome-nunito.ttf

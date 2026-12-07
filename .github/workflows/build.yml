@@ -15,6 +15,9 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
+      - name: Prepare Welcome Nunito font
+        run: python3 tools/fetch-welcome-font.py
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:

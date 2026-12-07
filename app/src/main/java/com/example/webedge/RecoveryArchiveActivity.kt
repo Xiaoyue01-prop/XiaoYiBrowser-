@@ -27,6 +27,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
@@ -164,9 +165,23 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
         fun pill(color: Int, radius: Int = 32) = GradientDrawable().apply { cornerRadius = dp(radius).toFloat(); setColor(color) }
         window.setBackgroundDrawable(ColorDrawable(bg))
 
+        // The clock.ttf asset is intentionally digits-only; use the full variable Nunito.
+        fun nunito(weight: Int): Typeface = runCatching {
+            Typeface.Builder(assets, "home/fonts/welcome-nunito.ttf")
+                .setFontVariationSettings("'wght' $weight")
+                .setWeight(weight)
+                .build()
+        }.getOrNull() ?: Typeface.create("sans-serif", weight, false)
+        val buttonFont = nunito(800)
+        val primaryFont = nunito(1000)
+        val inputFont = nunito(500)
+        val captionFont = nunito(400)
+
         fun pillButton(value: String, fill: Int, textColor: Int, size: Float, click: () -> Unit) = Button(this).apply {
             text = value; textSize = size; isAllCaps = false; isSaveEnabled = false
-            setTextColor(textColor); typeface = Typeface.SERIF
+            setTextColor(textColor); typeface = buttonFont
+            letterSpacing = 0f
+            maxLines = 2
             stateListAnimator = null; minHeight = 0; minimumHeight = 0
             setPadding(dp(12), 0, dp(12), 0)
             background = RippleDrawable(ColorStateList.valueOf(0x33808080), pill(fill), null)
@@ -181,6 +196,7 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
         }
         status = TextView(this).apply {
             textSize = 13f; setTextColor(muted); gravity = Gravity.CENTER; isSaveEnabled = false
+            typeface = captionFont
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         keyInput = EditText(this).apply {
@@ -190,6 +206,7 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
             isSingleLine = true; isSaveEnabled = false
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            typeface = inputFont
             background = pill(0xFF222222.toInt(), 16)
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
@@ -204,12 +221,14 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
             visibility = View.GONE
             addView(TextView(context).apply {
                 text = getString(R.string.recovery_restore_intro); textSize = 12.5f; setTextColor(muted)
+                typeface = captionFont
             })
             addView(keyInput, params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 12))
             addView(action, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 12))
         }
 
         google = pillButton(getString(R.string.welcome_google), ink, bg, 16f) { signInWithGoogle() }.apply {
+            typeface = primaryFont
             this@RecoveryArchiveActivity.getDrawable(R.drawable.google_sign_in_icon)?.let {
                 it.setBounds(0, 0, dp(20), dp(20))
                 setCompoundDrawablesRelative(it, null, null, null)
@@ -217,15 +236,41 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
             }
         }
         var restoring = false
+        var welcomeFocusRoot: View? = null
+        fun hideRecoveryIme() {
+            // Use the attached input's controller; do not query PhoneWindow before decor exists.
+            keyInput.windowInsetsController?.hide(WindowInsets.Type.ime())
+            welcomeFocusRoot?.requestFocus()
+            keyInput.clearFocus()
+        }
+        val restoreBack = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                // Never bypass the biometric gate or an in-flight restore.
+                if (deferBrowserAction() || busy || pickerOpen || pendingUri != null) return
+                if (keyInput.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true) {
+                    hideRecoveryIme()
+                } else {
+                    restoreToggle.performClick()
+                }
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, restoreBack)
         restoreToggle = pillButton(getString(R.string.welcome_restore_key), soft, ink, 14f) {
             restoring = !restoring
+            restoreBack.isEnabled = restoring
+            if (!restoring) hideRecoveryIme()
             panel.visibility = if (restoring) View.VISIBLE else View.GONE
             welcome.visibility = if (restoring) View.GONE else View.VISIBLE
             restoreToggle.text = getString(if (restoring) R.string.welcome_back else R.string.welcome_restore_key)
             status.text = ""
             if (restoring) {
                 keyInput.requestFocus()
-                window.insetsController?.show(WindowInsets.Type.ime())
+                keyInput.post {
+                    if (restoring && keyInput.isAttachedToWindow && keyInput.hasFocus() &&
+                        !isFinishing && !isDestroyed && !deferBrowserAction()) {
+                        keyInput.windowInsetsController?.show(WindowInsets.Type.ime())
+                    }
+                }
             }
         }
         exit = pillButton(getString(R.string.welcome_skip), soft, ink, 14f) { continueToBrowser() }
@@ -239,6 +284,7 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(8), dp(24), dp(24))
+            isFocusableInTouchMode = true
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             addView(welcome, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(panel, params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -246,6 +292,7 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
             addView(google, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(56), 8))
             addView(row, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(52), 12))
         }
+        welcomeFocusRoot = column
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(bg)
