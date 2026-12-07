@@ -212,8 +212,8 @@ half4 main(float2 p) {
     float grazing = 1.0 - normal.z;
     float light = dot(n, float2(-0.48,-0.877));
     float rim = exp(-depth / max(0.85 * density, 0.01));
-    float glint = grazing * (0.14 + 0.34 * max(light,0.0))
-                + rim * (0.12 + 0.18 * abs(light));
+    // V5.4 diagnostic: disable broad grazing highlight only; preserve rim.
+    float glint = rim * (0.12 + 0.18 * abs(light));
     float shade = 0.10 * t * (1.0-rim) * max(-light,0.0);
     c.rgb = mix(c.rgb * half(1.0-shade), half3(c.a), half(glint));
     return c;
