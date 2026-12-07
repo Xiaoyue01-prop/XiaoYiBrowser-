@@ -297,6 +297,7 @@ class TabSwitcherController(
             elevation = dp(12).toFloat()
         }
         var closing = false
+        var pendingActivation: TabManager.Tab? = null
         // Chế độ chọn (nhiều tab). Các hàm thật nằm ở khối "Chế độ chọn" phía dưới; khai báo hook ở đây vì
         // thẻ tab, nút ⋯ và pill tìm kiếm được dựng trước đó.
         var selectMode = false
@@ -310,6 +311,24 @@ class TabSwitcherController(
         fun finishDismiss() {
             LiquidMotionEngine.cancel(container)
             GlassSystem.removePageToneObserver(container)
+            // Commit the selected WebView only after the last morph frame. Switching earlier
+            // can attach/load a WebView, change page tone and rebuild the grid mid-transition.
+            val selected = pendingActivation
+            pendingActivation = null
+            if (activeContainer === container && container.parent === hostRoot) {
+                activeBackdrop = null // Do not capture a new backdrop for a disappearing grid.
+                if (selected != null && selected.isPrivate == tabManager.isPrivateMode &&
+                    tabManager.getAll().any { it === selected }) {
+                    // Restore the old overlay's status-bar lease before the new page sets its tone.
+                    previousLightStatusBars?.let { wasLight ->
+                        WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                            .isAppearanceLightStatusBars = wasLight
+                    }
+                    previousLightStatusBars = null
+                    onActivateTab(selected)
+                }
+                tabManager.syncGroupToActive()
+            }
             if (container.parent === hostRoot) hostRoot.removeView(container)
             activeContainer = null
             activeClose = null
@@ -527,6 +546,8 @@ class TabSwitcherController(
         val cardViews = HashMap<Long, LinearLayout>()
         val closeViews = HashMap<Long, View>()
         val closingIds = HashSet<Long>()
+        val finishedExits = LinkedHashMap<Long, TabManager.Tab>()
+        val packingHeights = HashMap<Long, Int>()
         val selectDots = HashMap<Long, FrameLayout>()
 
         // Viền thẻ: chế độ thường = tab đang xem; chế độ chọn = các tab đã chọn.
@@ -559,10 +580,83 @@ class TabSwitcherController(
             countLabel?.text = "${tabManager.count()} tab"
         }
 
+        // Keep the existing staggered sizing, but repack both columns in tab order.
+        // Reparent only cards that actually change slot; preserve their thumbnail and view state.
+        fun placeCards(tabs: List<TabManager.Tab>) {
+            val ids = tabs.map { it.id }.filter { it in cardViews && it in packingHeights }
+            val sides = TabGridPacking.columns(ids.map { packingHeights.getValue(it) })
+            val offsets = intArrayOf(0, 0)
+            ids.forEachIndexed { index, id ->
+                val card = cardViews.getValue(id)
+                val side = sides[index]
+                val column = if (side == 0) leftColumn else rightColumn
+                val slot = offsets[side]++
+                if (column.getChildAt(slot) !== card) {
+                    (card.parent as? ViewGroup)?.removeView(card)
+                    column.addView(card, slot, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        setMargins(dp(4), dp(4), dp(4), dp(7))
+                    })
+                }
+            }
+        }
+
+        fun showEmptyCards() {
+            leftColumn.addView(TextView(activity).apply {
+                text = if (tabQuery.trim().isNotEmpty()) "Không tìm thấy tab nào" else "Nhóm này chưa có tab nào.\nBấm + để tạo tab mới."
+                textSize = 15f
+                setTextColor(GlassSystem.pageSecondaryText())
+                setPadding(dp(8), dp(24), dp(8), dp(8))
+            })
+        }
+
+        fun releaseClosedThumbnail(tab: TabManager.Tab) {
+            tab.thumbnail?.takeUnless { it.isRecycled }?.recycle()
+            tab.thumbnail = null
+            tab.thumbnailUrl = null
+        }
+
+        // Wait for all in-flight exits before one FLIP repack. A search/group/tone rebuild
+        // may replace the grid meanwhile; an old callback must never mutate the new grid.
+        fun finishCardExit(tab: TabManager.Tab, card: View) {
+            if (cardViews[tab.id] !== card || tab.id !in closingIds) {
+                releaseClosedThumbnail(tab)
+                return
+            }
+            finishedExits[tab.id] = tab
+            if (!finishedExits.keys.containsAll(closingIds)) return
+            val survivors = tabManager.getCurrentTabs().filter { it.id !in closingIds && it.id in cardViews }
+            val views = survivors.mapNotNull { cardViews[it.id] }
+            AnimationSystem.reflow(columns, views) {
+                finishedExits.forEach { (id, removed) ->
+                    cardViews.remove(id)?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                    closeViews.remove(id)
+                    selectDots.remove(id)
+                    packingHeights.remove(id)
+                    releaseClosedThumbnail(removed)
+                }
+                finishedExits.clear()
+                closingIds.clear()
+                placeCards(survivors)
+                if (leftColumn.childCount == 0 && rightColumn.childCount == 0) showEmptyCards()
+            }
+        }
+
+        fun animateCardExit(tab: TabManager.Tab, card: View) {
+            if (cardViews[tab.id] !== card || tab.id !in closingIds) {
+                releaseClosedThumbnail(tab)
+                return
+            }
+            card.isClickable = false
+            closeViews[tab.id]?.isEnabled = false
+            card.pivotX = card.width / 2f
+            card.pivotY = card.height / 2f
+            AnimationSystem.exit(card) { finishCardExit(tab, card) }
+        }
+
         // Thẻ co lại + mờ dần, rồi các thẻ còn lại trượt lấp chỗ trống (không dựng lại cả bảng).
         fun closeTabAnimated(tab: TabManager.Tab) {
             val card = cardViews[tab.id] ?: return
-            if (!closingIds.add(tab.id)) return
+            if (closing || tab.id in closingIds) return
             if (tabManager.count() <= 1) {
                 if (tab.isPrivate) {
                     // Đóng private tab cuối cùng sẽ kết thúc phiên và quay về nhóm tab thường.
@@ -580,39 +674,28 @@ class TabSwitcherController(
                 dismissAnimated()
                 return
             }
+            closingIds.add(tab.id)
             onCloseTab(tab)
             backdrop.syncOwner()
             refreshCards()
-            card.isClickable = false
-            card.pivotX = card.width / 2f
-            card.pivotY = card.height / 2f
-            AnimationSystem.exit(card) {
-                // Các thẻ còn lại trượt lấp chỗ trống bằng spring (không dùng Transition của Android).
-                val others = cardViews.values.filter { it !== card }
-                AnimationSystem.reflow(columns, others) {
-                    (card.parent as? ViewGroup)?.removeView(card)
-                    cardViews.remove(tab.id)
-                    closeViews.remove(tab.id)
-                    tab.thumbnail?.recycle()
-                    tab.thumbnail = null
-                    tab.thumbnailUrl = null
-                }
-            }
+            animateCardExit(tab, card)
         }
 
         var gridPrivate = tabManager.isPrivateMode
+        var firstGridRender = true
         lateinit var renderCards: () -> Unit
         renderCards = {
             gridPrivate = tabManager.isPrivateMode
             backdrop.syncOwner()
+            leftColumn.removeAllViews()
+            rightColumn.removeAllViews()
+            finishedExits.values.forEach { releaseClosedThumbnail(it) }
+            finishedExits.clear()
             cardViews.clear()
             closeViews.clear()
             selectDots.clear()
             closingIds.clear()
-            leftColumn.removeAllViews()
-            rightColumn.removeAllViews()
-            var leftHeight = 0
-            var rightHeight = 0
+            packingHeights.clear()
             // Lọc theo tiêu đề / URL; chiều cao xem trước tính theo vị trí trong danh sách đầy đủ để thẻ
             // không nhảy chiều cao khi đang gõ.
             val allTabs = tabManager.getCurrentTabs()
@@ -620,14 +703,7 @@ class TabSwitcherController(
             val visibleTabs = if (q.isEmpty()) allTabs else allTabs.filter {
                 it.title.contains(q, ignoreCase = true) || it.url.contains(q, ignoreCase = true)
             }
-            if (visibleTabs.isEmpty()) {
-                leftColumn.addView(TextView(activity).apply {
-                    text = if (q.isNotEmpty()) "Không tìm thấy tab nào" else "Nhóm này chưa có tab nào.\nBấm + để tạo tab mới."
-                    textSize = 15f
-                    setTextColor(GlassSystem.pageSecondaryText())
-                    setPadding(dp(8), dp(24), dp(8), dp(8))
-                })
-            }
+            if (visibleTabs.isEmpty()) showEmptyCards()
             for (tab in visibleTabs) {
                 val thisIndex = allTabs.indexOfFirst { it.id == tab.id }
                 val previewHeight = previewHeights[thisIndex % previewHeights.size]
@@ -752,30 +828,28 @@ class TabSwitcherController(
 
                 cardViews[tab.id] = card
                 card.setOnClickListener {
-                    if (tab.id in closingIds) return@setOnClickListener
+                    if (closing || tab.id in closingIds) return@setOnClickListener
                     if (selectMode) {
                         onCardToggle(tab)
                         return@setOnClickListener
                     }
-                    if (!tab.isActive) onActivateTab(tab)
+                    if (!tab.isActive) pendingActivation = tab
                     dismissAnimated()
                 }
                 AnimationSystem.press(card, Constants.PRESS_SCALE_CARD)
-                card.alpha = 0f
-                val delay = 35L + (thisIndex * 28L).coerceAtMost(240L)
-                card.postDelayed({ AnimationSystem.enter(card) }, delay)
-
-                val params = LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    setMargins(dp(4), dp(4), dp(4), dp(7))
+                // The full grid already morphs from the Tab button. Avoid N extra alpha/scale
+                // springs during that morph; keep staggered entry for later search/group changes.
+                if (!firstGridRender && !closing) {
+                    card.alpha = 0f
+                    val delay = 35L + (thisIndex * 28L).coerceAtMost(240L)
+                    card.postDelayed({
+                        if (!closing && cardViews[tab.id] === card && tab.id !in closingIds) AnimationSystem.enter(card)
+                    }, delay)
                 }
-                if (leftHeight <= rightHeight) {
-                    leftColumn.addView(card, params)
-                    leftHeight += previewHeight + 68
-                } else {
-                    rightColumn.addView(card, params)
-                    rightHeight += previewHeight + 68
-                }
+                packingHeights[tab.id] = previewHeight + 68
             }
+            placeCards(visibleTabs)
+            firstGridRender = false
         }
         onQueryChanged = { renderCards() }
 
@@ -1402,38 +1476,13 @@ class TabSwitcherController(
                 dismissAnimated()
                 return
             }
-            val doomedIds = tabs.map { it.id }
-            val doomed = tabs.mapNotNull { cardViews[it.id] }
-            doomedIds.forEach { closingIds.add(it) }
+            val doomed = tabs.mapNotNull { t -> cardViews[t.id]?.let { t to it } }
+            doomed.forEach { (t, _) -> closingIds.add(t.id) }
             onCloseTabs(tabs)
             exitSelectMode()
-            if (doomed.isEmpty()) {
-                renderCards()
-                return
-            }
-            var remaining = doomed.size
-            doomed.forEach { card ->
-                card.isClickable = false
-                card.pivotX = card.width / 2f
-                card.pivotY = card.height / 2f
-                AnimationSystem.exit(card) {
-                    remaining -= 1
-                    if (remaining == 0) {
-                        val others = cardViews.filterKeys { it !in doomedIds }.values
-                        AnimationSystem.reflow(columns, others) {
-                            doomed.forEach { (it.parent as? ViewGroup)?.removeView(it) }
-                            tabs.forEach { t ->
-                                cardViews.remove(t.id)
-                                closeViews.remove(t.id)
-                                selectDots.remove(t.id)
-                                t.thumbnail?.recycle()
-                                t.thumbnail = null
-                                t.thumbnailUrl = null
-                            }
-                        }
-                    }
-                }
-            }
+            val visibleIds = doomed.mapTo(HashSet<Long>()) { (t, _) -> t.id }
+            tabs.filter { it.id !in visibleIds }.forEach { releaseClosedThumbnail(it) }
+            doomed.forEach { (t, card) -> animateCardExit(t, card) }
         }
 
         fun moveSelectedToGroup(groupId: Long) {
@@ -1532,7 +1581,6 @@ class TabSwitcherController(
             searchPill.hideKeyboard()
             dismissGroupMenu(false)
             dismissPopup(false)
-            tabManager.syncGroupToActive()
         }
         renderCards()
 
@@ -1653,6 +1701,13 @@ class TabSwitcherController(
             }
             (addButton.getChildAt(0) as? BlurView)?.background = ovalDrawable(addFill)
             cardViews.values.forEach { card ->
+                // Recolor in place, including the placeholder behind a missing thumbnail.
+                val preview = card.getChildAt(0) as? FrameLayout
+                val previewContent = preview?.getChildAt(0) as? FrameLayout
+                (previewContent?.background as? GradientDrawable)?.setColors(
+                    if (dark) intArrayOf(Color.rgb(45, 47, 54), Color.rgb(29, 31, 37))
+                    else intArrayOf(Color.rgb(250, 247, 250), Color.rgb(231, 227, 235))
+                )
                 (card.background as? GradientDrawable)?.setColor(GlassSystem.pageCardColor())
                 (card.background as? GradientDrawable)?.setStroke(
                     dp(1), GlassSystem.tabCardStrokeColor(if (dark) Color.BLACK else Color.WHITE)
@@ -1669,10 +1724,10 @@ class TabSwitcherController(
         applyPageTone(isNight())
         GlassSystem.observePageTone(container) { color ->
             val dark = GlassSystem.isDarkPage(color)
-            if (dark != appliedDarkTone) {
+            if (!closing && dark != appliedDarkTone) {
                 applyPageTone(dark)
-                // Cards may have been created in the opposite tone before the page finished reporting.
-                if (cardViews.isNotEmpty()) renderCards()
+                // Keep the active/selected border and current grid/FLIP state intact.
+                refreshCards()
             }
         }
 
