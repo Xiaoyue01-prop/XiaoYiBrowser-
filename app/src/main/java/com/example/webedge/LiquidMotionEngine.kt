@@ -119,6 +119,8 @@ internal object LiquidMotionEngine {
         var sourceScaleY = 1f
         var clips: List<ViewGroup> = emptyList()
         var completion: (() -> Unit)? = null
+        // Optional observer driven by the same morph clock (e.g. tab thumbnail flight).
+        var progressObserver: ((Float) -> Unit)? = null
 
         override fun onViewAttachedToWindow(v: View) = Unit
 
@@ -174,6 +176,7 @@ internal object LiquidMotionEngine {
         proportionalContentViews: (() -> List<View>)? = null,
         upperEdgeAnchor: View? = null,
         hideVirtualSeed: Boolean = false,
+        onProgress: ((Float) -> Unit)? = null,
     ): Boolean {
         val target = boundsOnScreen(view) ?: return false
         sessions[view]?.let {
@@ -221,6 +224,7 @@ internal object LiquidMotionEngine {
                 upperEdgeAnchor?.let { WeakReference(it) },
                 hideVirtualSeed,
             )
+        s.progressObserver = onProgress
         s.followsCenter = originRect == null && origin == null && upperEdgeAnchor == null
         sessions[view] = s
         view.addOnLayoutChangeListener(s.layoutListener)
@@ -314,6 +318,7 @@ internal object LiquidMotionEngine {
             )
         val content = ((s.p - s.start) / s.span.coerceAtLeast(.001f)).coerceIn(0f, 1f)
         s.renderer.draw(f, content * content * (3f - 2f * content), s.p)
+        s.progressObserver?.invoke(s.p.coerceIn(0f, 1f))
         val src = s.source?.get()
         val othersHolding = (hidden[src]?.owners ?: 0) > (if (s.held) 1 else 0)
         val sourceAlpha = s.sourceBase?.get(4) ?: hidden[src]?.alpha ?: src?.alpha ?: 0f
@@ -448,6 +453,7 @@ internal object LiquidMotionEngine {
                 s.clips = emptyList()
                 AnimationSystem.releaseFrameRate(s.view)
                 s.completion = null
+                s.progressObserver = null
                 end?.invoke()
             }
         if (!ValueAnimator.areAnimatorsEnabled()) {
@@ -606,6 +612,7 @@ internal object LiquidMotionEngine {
         }
         if (s.dismissing) return
         s.dismissing = true
+        s.progressObserver = null
         drive(s, 0f, springSpec ?: s.preset.close, 0) {
             cancel(view)
             onEnd?.invoke()

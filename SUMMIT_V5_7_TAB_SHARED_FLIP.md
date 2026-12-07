@@ -1,0 +1,10 @@
+# Summit V5.7 — Shared thumbnail + simultaneous FLIP
+
+Baseline: Summit-V5.6-Tab-Morph-Smooth.zip.
+
+- TabGridMotion: remove closed cards from column layout immediately, retain outgoing card views in a transient overlay, repack existing surviving views once, and apply inverse translations before drawing. A single 320 ms eased progress clock animates survivors and outgoing cards together. Consecutive deletions preserve current visual anchors and re-use the current outgoing overlays. Group/search rebuilds and detachment clear transient state. No changes to packing heights or the tab model.
+- Opening from the Tab button keeps the existing liquid-glass contour, optics and spring. If the active thumbnail was freshly captured and its card is fully visible, the thumbnail travels from the page viewport to the card using the same morph progress. Otherwise the original morph is used.
+- Selecting a visible card with a valid cached thumbnail and an existing WebView uses a 330 ms shared bitmap transition. The actual WebView is activated behind it after the first pre-draw; the grid fades on the same clock. The snapshot crossfades for 90 ms after visual-state readiness, or after a bounded 220 ms wait at the destination. Missing/stale snapshots, partially clipped cards, cold WebViews, disabled animation and incompatible mode use the existing dismissal path. The Done button retains its original morph.
+- Re-use existing frame metrics probes (debug opt-in). No changes to refraction, selection anchors, persistence or private-tab storage.
+
+Verification in this environment: Kotlin PSI parsing of all 5 modified/new Kotlin sources: zero syntax errors. Compiled and ran the unchanged pure Kotlin packing algorithm against the existing seven assertions and all 64 deletion subsets of a six-card example. These are packing checks, not Android runtime tests. No Android SDK/Gradle Android dependencies available; APK compile, instrumented transitions, GPU/frame-time measurements and device visuals remain unverified.

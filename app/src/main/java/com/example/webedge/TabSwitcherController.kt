@@ -46,7 +46,8 @@ class TabSwitcherController(
     private val onCloseTabs: (List<TabManager.Tab>) -> Unit = { tabs -> tabs.forEach(onCloseTab) },
     /** Hộp thoại kính dùng chung (đặt tên / xóa nhóm thẻ) và toast của Activity. */
     private val dialogs: GlassDialogController? = null,
-    private val toast: (String) -> Unit = {}
+    private val toast: (String) -> Unit = {},
+    private val webViewport: () -> android.webkit.WebView? = { null }
 ) {
     // TextView hiển thị "N tab"; cập nhật khi đóng tab mà không dựng lại bảng.
     private var countLabel: TextView? = null
@@ -297,7 +298,16 @@ class TabSwitcherController(
             elevation = dp(12).toFloat()
         }
         var closing = false
+        var gridReady = !animate
         var pendingActivation: TabManager.Tab? = null
+        var openingFlight: TabThumbnailFlight? = null
+        var openingPreview: View? = null
+        fun clearOpeningFlight() {
+            openingFlight?.let { hostRoot.overlay.remove(it) }
+            openingFlight = null
+            openingPreview?.alpha = 1f
+            openingPreview = null
+        }
         // Chế độ chọn (nhiều tab). Các hàm thật nằm ở khối "Chế độ chọn" phía dưới; khai báo hook ở đây vì
         // thẻ tab, nút ⋯ và pill tìm kiếm được dựng trước đó.
         var selectMode = false
@@ -309,6 +319,7 @@ class TabSwitcherController(
         var morphAddButton: (Boolean) -> Unit = {}
 
         fun finishDismiss() {
+            clearOpeningFlight()
             LiquidMotionEngine.cancel(container)
             GlassSystem.removePageToneObserver(container)
             // Commit the selected WebView only after the last morph frame. Switching earlier
@@ -345,6 +356,7 @@ class TabSwitcherController(
         fun dismissAnimated() {
             if (closing) return
             closing = true
+            clearOpeningFlight()
             beforeDismiss()
 
             if (animate) {
@@ -379,6 +391,7 @@ class TabSwitcherController(
         container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
+                clearOpeningFlight()
                 backdrop.clear()
                 if (samplingTarget === target) {
                     samplingTarget = null
@@ -546,9 +559,119 @@ class TabSwitcherController(
         val cardViews = HashMap<Long, LinearLayout>()
         val closeViews = HashMap<Long, View>()
         val closingIds = HashSet<Long>()
-        val finishedExits = LinkedHashMap<Long, TabManager.Tab>()
+        val gridMotion = TabGridMotion(cardsTarget)
+        container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) = gridMotion.clear()
+        })
         val packingHeights = HashMap<Long, Int>()
         val selectDots = HashMap<Long, FrameLayout>()
+
+        // The Tab button keeps its liquid-glass open/close morph. Tapping an actual card
+        // instead uses its cached preview as a shared element and prepares the WebView behind it.
+        fun openSelectedCard(tab: TabManager.Tab, preview: FrameLayout, card: View): Boolean {
+            if (!animate || !gridReady || closing || !android.animation.ValueAnimator.areAnimatorsEnabled()) return false
+            if (tab.isPrivate != tabManager.isPrivateMode || tabManager.getAll().none { it === tab }) return false
+            // A cold/evicted WebView or a placeholder has no reliable shared-element destination.
+            if (tab.webView == null || tab.thumbnailUrl != tab.url) return false
+            val bitmap = ((preview.getChildAt(0) as? ImageView)?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                ?.takeUnless { it.isRecycled } ?: return false
+            val web = webViewport() ?: return false
+            val visible = android.graphics.Rect()
+            if (!preview.getGlobalVisibleRect(visible) || preview.width <= 0 || preview.height <= 0 ||
+                visible.width() < preview.width * .85f || visible.height() < preview.height * .85f) return false
+            if (!web.isAttachedToWindow || web.width <= 0 || web.height <= 0) return false
+            val origin = IntArray(2)
+            val loc = IntArray(2)
+            container.getLocationOnScreen(origin)
+            fun bounds(view: View, scaleX: Float = 1f, scaleY: Float = 1f): android.graphics.RectF {
+                view.getLocationOnScreen(loc)
+                val x = (loc[0] - origin[0]).toFloat()
+                val y = (loc[1] - origin[1]).toFloat()
+                return android.graphics.RectF(x, y, x + view.width * scaleX, y + view.height * scaleY)
+            }
+            val source = bounds(preview, card.scaleX, card.scaleY)
+            val destination = bounds(web)
+            closing = true
+            beforeDismiss()
+            gridMotion.clear()
+            LiquidMotionEngine.cancel(container)
+            AnimationSystem.cancel(card)
+            // The flight is a plain bitmap view; no WebView draw or per-frame layout is required.
+            val flight = TabThumbnailFlight(activity, bitmap, source, destination, dp(14).toFloat() * card.scaleX)
+            flight.elevation = dp(24).toFloat()
+            container.addView(flight, FrameLayout.LayoutParams(-1, -1))
+            preview.alpha = 0f
+            var visualReady = tab.isActive
+            var flightDone = false
+            var handoffStarted = false
+            var animator: android.animation.ValueAnimator? = null
+            fun handoff() {
+                if (handoffStarted || !flightDone || activeContainer !== container || !container.isAttachedToWindow) return
+                handoffStarted = true
+                flight.animate().alpha(0f).setDuration(90L).withEndAction {
+                    if (activeContainer === container) finishDismiss()
+                }.start()
+            }
+            container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+                override fun onViewDetachedFromWindow(v: View) {
+                    animator?.removeAllListeners()
+                    animator?.cancel()
+                    flight.animate().cancel()
+                    AnimationSystem.releaseFrameRate(flight)
+                }
+            })
+            // Freeze the old grid's backdrop and tone while activating underneath the snapshot.
+            activeBackdrop = null
+            previousLightStatusBars?.let { wasLight ->
+                WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                    .isAppearanceLightStatusBars = wasLight
+            }
+            previousLightStatusBars = null
+            androidx.core.view.OneShotPreDrawListener.add(flight) {
+                flight.postOnAnimation {
+                    if (activeContainer !== container || !container.isAttachedToWindow) return@postOnAnimation
+                    if (tab.isPrivate != tabManager.isPrivateMode || tabManager.getAll().none { it === tab }) {
+                        finishDismiss()
+                        return@postOnAnimation
+                    }
+                    if (!tab.isActive) onActivateTab(tab)
+                    val selectedWeb = webViewport()
+                    if (selectedWeb != null && selectedWeb === tab.webView) {
+                        selectedWeb.postVisualStateCallback(tab.id, object : android.webkit.WebView.VisualStateCallback() {
+                            override fun onComplete(requestId: Long) {
+                                if (activeContainer !== container || webViewport() !== selectedWeb) return
+                                visualReady = true
+                                handoff()
+                            }
+                        })
+                    }
+                    AnimationSystem.probeFrames(container)
+                    AnimationSystem.boostFrameRate(flight)
+                    animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 330L
+                        interpolator = android.view.animation.PathInterpolator(.22f, .78f, .24f, 1f)
+                        addUpdateListener { a ->
+                            val t = a.animatedValue as Float
+                            flight.progress = t
+                            val opacity = 1f - t
+                            target.alpha = opacity
+                            glassOverlay.alpha = opacity
+                        }
+                        addListener(object : android.animation.AnimatorListenerAdapter() {
+                            override fun onAnimationEnd(animation: android.animation.Animator) {
+                                flightDone = true
+                                if (visualReady) handoff()
+                                else flight.postDelayed({ handoff() }, 220L)
+                            }
+                        })
+                        start()
+                    }
+                }
+            }
+            return true
+        }
 
         // Viền thẻ: chế độ thường = tab đang xem; chế độ chọn = các tab đã chọn.
         fun strokeFor(t: TabManager.Tab): Pair<Int, Int> {
@@ -615,48 +738,28 @@ class TabSwitcherController(
             tab.thumbnailUrl = null
         }
 
-        // Wait for all in-flight exits before one FLIP repack. A search/group/tone rebuild
-        // may replace the grid meanwhile; an old callback must never mutate the new grid.
-        fun finishCardExit(tab: TabManager.Tab, card: View) {
-            if (cardViews[tab.id] !== card || tab.id !in closingIds) {
-                releaseClosedThumbnail(tab)
-                return
+        // Remove from layout immediately, retaining departing views in a transient overlay.
+        // One FLIP clock drives both the fade/scale of removed cards and the surviving cards.
+        fun reflowClosedTabs(tabs: List<TabManager.Tab>) {
+            val removed = tabs.mapNotNull { tab ->
+                val card = cardViews.remove(tab.id) ?: return@mapNotNull null
+                card.isClickable = false
+                closeViews.remove(tab.id)?.isEnabled = false
+                selectDots.remove(tab.id)
+                packingHeights.remove(tab.id)
+                card to { releaseClosedThumbnail(tab) }
             }
-            finishedExits[tab.id] = tab
-            if (!finishedExits.keys.containsAll(closingIds)) return
-            val survivors = tabManager.getCurrentTabs().filter { it.id !in closingIds && it.id in cardViews }
-            val views = survivors.mapNotNull { cardViews[it.id] }
-            AnimationSystem.reflow(columns, views) {
-                finishedExits.forEach { (id, removed) ->
-                    cardViews.remove(id)?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                    closeViews.remove(id)
-                    selectDots.remove(id)
-                    packingHeights.remove(id)
-                    releaseClosedThumbnail(removed)
-                }
-                finishedExits.clear()
-                closingIds.clear()
+            val survivors = tabManager.getCurrentTabs().filter { it.id in cardViews }
+            gridMotion.run(survivors.mapNotNull { cardViews[it.id] }, removed) {
                 placeCards(survivors)
                 if (leftColumn.childCount == 0 && rightColumn.childCount == 0) showEmptyCards()
             }
+            closingIds.removeAll(tabs.map { it.id }.toSet())
         }
 
-        fun animateCardExit(tab: TabManager.Tab, card: View) {
-            if (cardViews[tab.id] !== card || tab.id !in closingIds) {
-                releaseClosedThumbnail(tab)
-                return
-            }
-            card.isClickable = false
-            closeViews[tab.id]?.isEnabled = false
-            card.pivotX = card.width / 2f
-            card.pivotY = card.height / 2f
-            AnimationSystem.exit(card) { finishCardExit(tab, card) }
-        }
-
-        // Thẻ co lại + mờ dần, rồi các thẻ còn lại trượt lấp chỗ trống (không dựng lại cả bảng).
         fun closeTabAnimated(tab: TabManager.Tab) {
             val card = cardViews[tab.id] ?: return
-            if (closing || tab.id in closingIds) return
+            if (closing || !gridReady || tab.id in closingIds) return
             if (tabManager.count() <= 1) {
                 if (tab.isPrivate) {
                     // Đóng private tab cuối cùng sẽ kết thúc phiên và quay về nhóm tab thường.
@@ -678,7 +781,7 @@ class TabSwitcherController(
             onCloseTab(tab)
             backdrop.syncOwner()
             refreshCards()
-            animateCardExit(tab, card)
+            reflowClosedTabs(listOf(tab))
         }
 
         var gridPrivate = tabManager.isPrivateMode
@@ -687,10 +790,10 @@ class TabSwitcherController(
         renderCards = {
             gridPrivate = tabManager.isPrivateMode
             backdrop.syncOwner()
+            clearOpeningFlight()
+            gridMotion.clear()
             leftColumn.removeAllViews()
             rightColumn.removeAllViews()
-            finishedExits.values.forEach { releaseClosedThumbnail(it) }
-            finishedExits.clear()
             cardViews.clear()
             closeViews.clear()
             selectDots.clear()
@@ -828,11 +931,12 @@ class TabSwitcherController(
 
                 cardViews[tab.id] = card
                 card.setOnClickListener {
-                    if (closing || tab.id in closingIds) return@setOnClickListener
+                    if (closing || !gridReady || tab.id in closingIds) return@setOnClickListener
                     if (selectMode) {
                         onCardToggle(tab)
                         return@setOnClickListener
                     }
+                    if (openSelectedCard(tab, previewContent, card)) return@setOnClickListener
                     if (!tab.isActive) pendingActivation = tab
                     dismissAnimated()
                 }
@@ -1455,6 +1559,7 @@ class TabSwitcherController(
         // Xóa các tab đã chọn: xóa hết tab của nhóm thì thay bằng một tab trống mới (như đóng tab cuối); còn lại
         // thì các thẻ co lại rồi lưới trượt lấp chỗ. Toast "Hoàn tác" chung do Activity hiện.
         fun deleteSelected() {
+            if (closing || !gridReady) return
             val ids = selectedIds.toSet()
             val inView = tabManager.getCurrentTabs()
             val tabs = inView.filter { it.id in ids }
@@ -1482,7 +1587,7 @@ class TabSwitcherController(
             exitSelectMode()
             val visibleIds = doomed.mapTo(HashSet<Long>()) { (t, _) -> t.id }
             tabs.filter { it.id !in visibleIds }.forEach { releaseClosedThumbnail(it) }
-            doomed.forEach { (t, card) -> animateCardExit(t, card) }
+            reflowClosedTabs(doomed.map { it.first })
         }
 
         fun moveSelectedToGroup(groupId: Long) {
@@ -1784,16 +1889,60 @@ class TabSwitcherController(
         if (animate) {
             // Chờ overlay có kích thước thực trước khi morph từ nút Tab; giữ nguyên controller gốc.
             var morphStarted = false
+            // Use the same engine progress in reverse: the currently visible page shrinks
+            // into its actual thumbnail, outside the morph's moving outline. No second clock.
+            fun prepareOpeningFlight() {
+                if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return
+                val tab = active ?: return
+                val bitmap = fresh?.takeUnless { it.isRecycled } ?: return
+                if (tab !== tabManager.getActive() || tab.isPrivate != tabManager.isPrivateMode) return
+                val card = cardViews[tab.id] ?: return
+                val preview = (card.getChildAt(0) as? FrameLayout)?.getChildAt(0) as? FrameLayout ?: return
+                val shown = ((preview.getChildAt(0) as? ImageView)?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                if (shown !== bitmap) return
+                val web = webViewport() ?: return
+                if (!web.isAttachedToWindow || web.width <= 0 || web.height <= 0 || preview.width <= 0 || preview.height <= 0) return
+                if (hostRoot.width <= 0 || hostRoot.height <= 0) return
+                // The container is alpha=0 before open, so check geometry rather than isShown.
+                val origin = IntArray(2)
+                val loc = IntArray(2)
+                hostRoot.getLocationOnScreen(origin)
+                fun bounds(view: View): android.graphics.RectF {
+                    view.getLocationOnScreen(loc)
+                    val x = (loc[0] - origin[0]).toFloat()
+                    val y = (loc[1] - origin[1]).toFloat()
+                    return android.graphics.RectF(x, y, x + view.width, y + view.height)
+                }
+                val source = bounds(preview)
+                val destination = bounds(web)
+                val visible = bounds(scroll)
+                visible.top += scroll.paddingTop
+                visible.bottom -= scroll.paddingBottom
+                if (!visible.contains(source)) return
+                val flight = TabThumbnailFlight(activity, bitmap, source, destination, dp(14).toFloat()).apply {
+                    isClickable = false
+                    progress = 1f
+                    measure(View.MeasureSpec.makeMeasureSpec(hostRoot.width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(hostRoot.height, View.MeasureSpec.EXACTLY))
+                    layout(0, 0, hostRoot.width, hostRoot.height)
+                }
+                openingPreview = preview
+                preview.alpha = 0f
+                openingFlight = flight
+                hostRoot.overlay.add(flight)
+            }
             fun startMorph() {
                 if (morphStarted || closing || !container.isAttachedToWindow) return
                 if (container.width <= 0 || container.height <= 0) return
                 morphStarted = true
+                prepareOpeningFlight()
 
                 // Nút Tab nảy lên trước rồi bảng mới nở ra, giống menu ba chấm. Thanh dưới thu gọn (nút ẩn) thì bỏ qua.
                 val canPop = origin != null && origin.isShown && origin.alpha > 0.9f
                 if (!LiquidMotionEngine.open(
                         container,
                         origin,
+                        onEnd = { clearOpeningFlight(); gridReady = true },
                         // Backdrop fills the moving contour. Keep the tab grid and controls
                         // proportional within it, rather than revealing a full-size slice.
                         fillContent = true,
@@ -1802,16 +1951,22 @@ class TabSwitcherController(
                         popScale = if (canPop) Constants.MENU_POP_SCALE else 1f,
                         popTowardTarget = if (canPop) Constants.MENU_POP_TOWARD else 0f,
                         popDelayMs = if (canPop) Constants.MENU_POP_DELAY_MS else 0L,
-                        popMaxDistancePx = dp(Constants.TAB_POP_MAX_DP).toFloat()
+                        popMaxDistancePx = dp(Constants.TAB_POP_MAX_DP).toFloat(),
+                        onProgress = { p -> openingFlight?.progress = 1f - p }
                     )) {
                     // enter tự đặt alpha = 0 rồi fade lên, không cần hiện thủ công.
+                    clearOpeningFlight()
                     AnimationSystem.enter(container)
+                    gridReady = true
                 }
                 // Alpha do morph tự quản (open() đã áp trạng thái đầu); không ép = 1 ở đây vì lúc chờ nút nảy thẻ phải ẩn.
             }
             // Phòng hờ: nếu vì lý do nào đó morph không chạy thì không để bảng ẩn mãi.
             container.postDelayed({
-                if (!morphStarted && !closing && container.isAttachedToWindow) container.alpha = 1f
+                if (!morphStarted && !closing && container.isAttachedToWindow) {
+                    container.alpha = 1f
+                    gridReady = true
+                }
             }, 300L)
             container.post {
                 startMorph()
