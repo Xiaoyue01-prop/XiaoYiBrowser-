@@ -768,7 +768,7 @@ internal class SelectionPillController(
     }
 
     /** Reuse the existing Nebula vector, not a new glass surface or animation engine. */
-    private inner class NebulaLabel : TextView(activity) {
+    private inner class NebulaLabel : androidx.appcompat.widget.AppCompatTextView(activity) {
         private var orbit: Drawable? = null
         fun setThinking(thinking: Boolean) {
             if (!thinking) {
