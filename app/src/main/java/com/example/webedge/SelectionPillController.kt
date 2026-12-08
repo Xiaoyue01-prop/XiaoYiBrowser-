@@ -264,7 +264,6 @@ internal class SelectionPillController(
             smartText = text
             smartThinking = true; syncSmartAction()
             smartJob = CoroutineScope(Dispatchers.Main).launch {
-                val began = now()
                 val language = try {
                     if (currency) null else withTimeoutOrNull(2500L) {
                         LinguaLanguageIdentifier.identifySelection(text, context)
@@ -272,7 +271,13 @@ internal class SelectionPillController(
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
                 catch (_: LinkageError) { null }
-                delay((260L - (now() - began)).coerceAtLeast(0L))
+                // Recognition runs immediately. Hold only the presentation, starting at a
+                // visible Nebula frame rather than at the beginning of the glass morph.
+                if (ValueAnimator.areAnimatorsEnabled() && validSmart(ticket)) {
+                    val label = smartLabel as? NebulaLabel
+                    val visibleAt = withTimeoutOrNull(500L) { label?.awaitVisibleFrame() }
+                    if (visibleAt != null) delay((750L - (now() - visibleAt)).coerceAtLeast(0L))
+                }
                 if (!validSmart(ticket)) {
                     if (smartEpoch == ticket) invalidateSmartAction()
                     return@launch
@@ -770,8 +775,17 @@ internal class SelectionPillController(
     /** Reuse the existing Nebula vector, not a new glass surface or animation engine. */
     private inner class NebulaLabel : androidx.appcompat.widget.AppCompatTextView(activity) {
         private var orbit: Drawable? = null
+        private var visibleFrame: CompletableDeferred<Long>? = null
+        private var spinStartedAt: Long? = null
+        private var spinEnabled = false
+
+        suspend fun awaitVisibleFrame(): Long? = visibleFrame?.await()
+
         fun setThinking(thinking: Boolean) {
             if (!thinking) {
+                visibleFrame = null
+                spinStartedAt = null
+                spinEnabled = false
                 val old = orbit ?: return
                 (old as? Animatable)?.stop()
                 old.callback = null
@@ -781,8 +795,11 @@ internal class SelectionPillController(
             }
             if (orbit != null) return
             text = ""
-            val drawable = activity.getDrawable(if (ValueAnimator.areAnimatorsEnabled())
+            spinEnabled = ValueAnimator.areAnimatorsEnabled()
+            val drawable = activity.getDrawable(if (spinEnabled)
                 R.drawable.ic_visual_sense_nebula_active else R.drawable.ic_visual_sense_nebula_orbits)?.mutate() ?: return
+            visibleFrame = if (spinEnabled) CompletableDeferred() else null
+            spinStartedAt = null
             drawable.setTint(0xFFAA94E8.toInt())
             drawable.setBounds(0, 0, dp(24), dp(24))
             orbit = drawable
@@ -799,8 +816,30 @@ internal class SelectionPillController(
             orbit?.let { drawable ->
                 canvas.save()
                 canvas.translate((width - drawable.bounds.width()) / 2f, (height - drawable.bounds.height()) / 2f)
+                if (spinEnabled) {
+                    val frameTime = android.os.SystemClock.uptimeMillis()
+                    if (spinStartedAt == null && isShown && width > 0 && height > 0) {
+                        // The glass engine fades its parent and content during entry. Do not
+                        // count those nearly invisible frames towards the minimum exposure.
+                        var node: View? = this
+                        var opacity = 1f
+                        while (node != null && opacity >= .55f) {
+                            opacity *= node.alpha
+                            node = node.parent as? View
+                        }
+                        if (opacity >= .55f) {
+                            spinStartedAt = frameTime
+                            visibleFrame?.complete(frameTime)
+                        }
+                    }
+                    spinStartedAt?.let { began ->
+                        val angle = ((frameTime - began) % 900L) * (360f / 900f)
+                        canvas.rotate(angle, drawable.bounds.exactCenterX(), drawable.bounds.exactCenterY())
+                    }
+                }
                 drawable.draw(canvas)
                 canvas.restore()
+                if (spinEnabled && isAttachedToWindow && isShown) postInvalidateOnAnimation()
             }
         }
         override fun onAttachedToWindow() {
