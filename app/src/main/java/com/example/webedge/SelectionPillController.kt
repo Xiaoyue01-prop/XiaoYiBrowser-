@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Rect
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.Animatable
 import android.animation.ValueAnimator
 import android.graphics.RectF
 import android.text.TextUtils
@@ -50,6 +49,11 @@ internal class SelectionPillController(
     private val onWebSelection: (WebView, Boolean) -> Unit = { _, _ -> }
 ) {
     private fun dp(v: Int) = (v * density + .5f).toInt()
+    private fun traceSmart(event: String) {
+        // Debug builds only: never log selected text, context, URLs or translation results.
+        if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+            android.util.Log.d("SummitSA", event)
+    }
     private var active: Session? = null
     private var pointerDown = false
     private var pillGesture = false
@@ -271,12 +275,21 @@ internal class SelectionPillController(
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
                 catch (_: LinkageError) { null }
-                // Recognition runs immediately. Hold only the presentation, starting at a
-                // visible Nebula frame rather than at the beginning of the glass morph.
+                traceSmart("recognition complete; animate=${ValueAnimator.areAnimatorsEnabled()}")
+                // Never publish a result merely because the old 500ms frame wait expired.
+                // Track the current label (the native action menu may rebuild its row).
                 if (ValueAnimator.areAnimatorsEnabled() && validSmart(ticket)) {
-                    val label = smartLabel as? NebulaLabel
-                    val visibleAt = withTimeoutOrNull(500L) { label?.awaitVisibleFrame() }
-                    if (visibleAt != null) delay((750L - (now() - visibleAt)).coerceAtLeast(0L))
+                    val deadline = now() + 1800L
+                    var visibleAt = (smartLabel as? NebulaLabel)?.firstVisibleAt
+                    while (visibleAt == null && now() < deadline && validSmart(ticket)) {
+                        delay(16L)
+                        visibleAt = (smartLabel as? NebulaLabel)?.firstVisibleAt
+                    }
+                    if (validSmart(ticket)) {
+                        if (visibleAt == null) traceSmart("visible frame timeout; keeping presentation hold")
+                        val started = visibleAt ?: now()
+                        delay((750L - (now() - started)).coerceAtLeast(0L))
+                    }
                 }
                 if (!validSmart(ticket)) {
                     if (smartEpoch == ticket) invalidateSmartAction()
@@ -289,6 +302,7 @@ internal class SelectionPillController(
                     else -> null
                 }
                 smartThinking = false; syncSmartAction()
+                traceSmart("result published: ${smartKind != null}")
             }
         }
 
@@ -636,7 +650,7 @@ internal class SelectionPillController(
                 if (row.childCount > 0) row.addView(View(activity).apply {
                     setBackgroundColor(GlassSystem.pageDividerColor())
                 }, LinearLayout.LayoutParams(dp(1), dp(20)))
-                val label = (if (nebula) NebulaLabel() else TextView(activity)).apply {
+                val label = (if (nebula) NebulaLabel { pill?.let { LiquidMotionEngine.acceptsInput(it) } == true } else TextView(activity)).apply {
                     text = title; textSize = 14f; gravity = Gravity.CENTER
                     setSingleLine(); ellipsize = TextUtils.TruncateAt.END
                     val padding = dp(if (fixedSlots) 4 else 14)
@@ -772,23 +786,20 @@ internal class SelectionPillController(
         }
     }
 
-    /** Reuse the existing Nebula vector, not a new glass surface or animation engine. */
-    private inner class NebulaLabel : androidx.appcompat.widget.AppCompatTextView(activity) {
+    /** Reuse the original vector; spin its actual drawing independently of animated-vector callbacks. */
+    private inner class NebulaLabel(private val surfaceReady: () -> Boolean) :
+        androidx.appcompat.widget.AppCompatTextView(activity) {
         private var orbit: Drawable? = null
-        private var visibleFrame: CompletableDeferred<Long>? = null
-        private var spinStartedAt: Long? = null
         private var spinEnabled = false
-
-        suspend fun awaitVisibleFrame(): Long? = visibleFrame?.await()
+        private var spinStartedAt = 0L
+        var firstVisibleAt: Long? = null
+            private set
 
         fun setThinking(thinking: Boolean) {
             if (!thinking) {
-                visibleFrame = null
-                spinStartedAt = null
+                firstVisibleAt = null
                 spinEnabled = false
-                val old = orbit ?: return
-                (old as? Animatable)?.stop()
-                old.callback = null
+                orbit?.callback = null
                 orbit = null
                 invalidate()
                 return
@@ -796,59 +807,59 @@ internal class SelectionPillController(
             if (orbit != null) return
             text = ""
             spinEnabled = ValueAnimator.areAnimatorsEnabled()
-            val drawable = activity.getDrawable(if (spinEnabled)
-                R.drawable.ic_visual_sense_nebula_active else R.drawable.ic_visual_sense_nebula_orbits)?.mutate() ?: return
-            visibleFrame = if (spinEnabled) CompletableDeferred() else null
-            spinStartedAt = null
+            val drawable = activity.getDrawable(R.drawable.ic_visual_sense_nebula_orbits)?.mutate()
+            if (drawable == null) {
+                traceSmart("Nebula vector missing")
+                text = "…"
+                return
+            }
+            firstVisibleAt = null
+            spinStartedAt = android.os.SystemClock.uptimeMillis()
             drawable.setTint(0xFFAA94E8.toInt())
-            drawable.setBounds(0, 0, dp(24), dp(24))
+            drawable.setBounds(0, 0, dp(28), dp(28))
             orbit = drawable
             drawable.callback = this
-            if (isAttachedToWindow) (drawable as? Animatable)?.start()
+            setWillNotDraw(false)
+            traceSmart("Nebula start; animate=$spinEnabled")
             invalidate()
+            if (spinEnabled) postInvalidateOnAnimation()
         }
         override fun verifyDrawable(who: Drawable): Boolean = who === orbit || super.verifyDrawable(who)
         override fun invalidateDrawable(drawable: Drawable) {
             if (drawable === orbit) invalidate() else super.invalidateDrawable(drawable)
         }
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            orbit?.let { drawable ->
-                canvas.save()
-                canvas.translate((width - drawable.bounds.width()) / 2f, (height - drawable.bounds.height()) / 2f)
-                if (spinEnabled) {
-                    val frameTime = android.os.SystemClock.uptimeMillis()
-                    if (spinStartedAt == null && isShown && width > 0 && height > 0) {
-                        // The glass engine fades its parent and content during entry. Do not
-                        // count those nearly invisible frames towards the minimum exposure.
-                        var node: View? = this
-                        var opacity = 1f
-                        while (node != null && opacity >= .55f) {
-                            opacity *= node.alpha
-                            node = node.parent as? View
-                        }
-                        if (opacity >= .55f) {
-                            spinStartedAt = frameTime
-                            visibleFrame?.complete(frameTime)
-                        }
-                    }
-                    spinStartedAt?.let { began ->
-                        val angle = ((frameTime - began) % 900L) * (360f / 900f)
-                        canvas.rotate(angle, drawable.bounds.exactCenterX(), drawable.bounds.exactCenterY())
-                    }
-                }
-                drawable.draw(canvas)
-                canvas.restore()
-                if (spinEnabled && isAttachedToWindow && isShown) postInvalidateOnAnimation()
+        override fun draw(canvas: Canvas) {
+            super.draw(canvas)
+            val drawable = orbit ?: return
+            val frameTime = android.os.SystemClock.uptimeMillis()
+            val saved = canvas.save()
+            canvas.translate((width - drawable.bounds.width()) / 2f, (height - drawable.bounds.height()) / 2f)
+            if (spinEnabled) {
+                val angle = ((frameTime - spinStartedAt) % 900L) * (360f / 900f)
+                canvas.rotate(angle, drawable.bounds.exactCenterX(), drawable.bounds.exactCenterY())
             }
+            drawable.draw(canvas)
+            canvas.restoreToCount(saved)
+            // Count exposure only after the glass has substantially opened and the slot is visible.
+            if (firstVisibleAt == null && isShown && width > 0 && height > 0 && surfaceReady()) {
+                var node: View? = this
+                var opacity = 1f
+                while (node != null && opacity >= .55f) {
+                    opacity *= node.alpha
+                    node = node.parent as? View
+                }
+                val visible = Rect()
+                if (opacity >= .55f && getLocalVisibleRect(visible) &&
+                    visible.width() >= drawable.bounds.width() && visible.height() >= drawable.bounds.height()) {
+                    firstVisibleAt = frameTime
+                    traceSmart("Nebula visible frame")
+                }
+            }
+            if (spinEnabled && isAttachedToWindow && isShown) postInvalidateOnAnimation()
         }
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            (orbit as? Animatable)?.start()
-        }
-        override fun onDetachedFromWindow() {
-            (orbit as? Animatable)?.stop()
-            super.onDetachedFromWindow()
+            if (orbit != null) invalidate()
         }
     }
 
