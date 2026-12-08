@@ -3,7 +3,13 @@ package com.example.webedge
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Rect
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
+import android.view.animation.PathInterpolator
 import android.graphics.RectF
 import android.text.TextUtils
 import android.view.ActionMode
@@ -206,7 +212,61 @@ internal class SelectionPillController(
         private var smartLanguage: String? = null
         private var smartText: String? = null
 
-        private fun syncSmartAction() {
+        private var smartExit: ValueAnimator? = null
+
+        private fun cancelSmartExit() {
+            val old = smartExit ?: return
+            smartExit = null
+            old.cancel()
+            primaryRow?.let { row ->
+                for (i in 0 until row.childCount) row.getChildAt(i).translationX = 0f
+            }
+            smartSlot?.alpha = 1f
+            smartDivider?.alpha = 1f
+        }
+
+        /** On a negative result, slide the remaining row into place without rebuilding the glass. */
+        private fun publishSmartAction() {
+            val slot = smartSlot
+            val row = primaryRow
+            val divider = smartDivider
+            val slide = smartKind == null && slot != null && row != null && divider != null &&
+                slot.isShown && slot.width > 0 && primaryScroll?.scrollX == 0 &&
+                row.childCount >= 3 && ValueAnimator.areAnimatorsEnabled()
+            if (!slide || slot == null || row == null || divider == null) {
+                smartThinking = false
+                syncSmartAction(animateResult = true)
+                return
+            }
+            cancelSmartExit()
+            // Freeze the set of children; the normal invalidation/rebuild path cancels this animator.
+            val distance = (slot.width + divider.width).toFloat()
+            val following = (2 until row.childCount).map { row.getChildAt(it) }
+            val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 200L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    val f = it.animatedValue as Float
+                    slot.alpha = (1f - f * 2f).coerceAtLeast(0f)
+                    divider.alpha = 1f - f
+                    following.forEach { child -> child.translationX = -distance * f }
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (smartExit !== animation) return
+                        smartExit = null
+                        smartThinking = false
+                        syncSmartAction()
+                        slot.alpha = 1f; divider.alpha = 1f
+                        following.forEach { it.translationX = 0f }
+                    }
+                })
+            }
+            smartExit = animator
+            animator.start()
+        }
+
+        private fun syncSmartAction(animateResult: Boolean = false) {
             val label = smartLabel ?: return
             val slot = smartSlot ?: return
             val thinking = smartThinking
@@ -216,7 +276,6 @@ internal class SelectionPillController(
                 slot.visibility = visibility
                 smartDivider?.visibility = visibility
             }
-            slot.setThinking(thinking)
             val title = when (smartKind) {
                 SmartActionDetector.Kind.CURRENCY -> "Quy đổi"
                 SmartActionDetector.Kind.TRANSLATE -> "Dịch"
@@ -227,15 +286,17 @@ internal class SelectionPillController(
             slot.contentDescription = if (thinking) "Nebula đang nhận diện" else null
             label.isEnabled = !thinking && smartKind != null
             label.isClickable = label.isEnabled
-            label.alpha = 1f
+            slot.setThinking(thinking, animateResult && show)
         }
 
         private fun stopNebula() {
+            cancelSmartExit()
             smartSlot?.setThinking(false)
         }
 
         private fun invalidateSmartAction() {
             if (!smartRequested && !smartThinking && smartKind == null) return
+            cancelSmartExit()
             smartEpoch++
             smartJob?.cancel(); smartJob = null
             smartRequested = false; smartThinking = false
@@ -299,12 +360,12 @@ internal class SelectionPillController(
                     val slot = smartSlot
                     val ticks = slot?.diagnosticTicks ?: 0
                     val exposure = slot?.firstVisibleAt?.let { now() - it }
-                    val diagnostic = "SA-D2: ${smartKind?.name ?: "NONE"} ticks=$ticks visible=${exposure ?: "no"}ms\n" +
+                    val diagnostic = "SA-D3: ${smartKind?.name ?: "NONE"} visibilityChecks=$ticks visible=${exposure ?: "no"}ms\n" +
                         "total=${now() - diagnosticStart}ms"
-                    android.widget.Toast.makeText(activity, diagnostic, android.widget.Toast.LENGTH_LONG).show()
+                    traceSmart(diagnostic)
                 }
-                smartThinking = false; syncSmartAction()
-                traceSmart("result published: ${smartKind != null}")
+                publishSmartAction()
+                traceSmart("result resolved: ${smartKind != null}")
             }
         }
 
@@ -809,7 +870,8 @@ internal class SelectionPillController(
         }
         private var thinking = false
         private var spinEnabled = false
-        private var spinStartedAt = 0L
+        private var spinAnimator: ObjectAnimator? = null
+        private var resolveAnimator: ValueAnimator? = null
         private val visibleRect = Rect()
         var firstVisibleAt: Long? = null
             private set
@@ -817,6 +879,9 @@ internal class SelectionPillController(
             private set
 
         init {
+            // Keep the horizontal handoff inside the SA slot, away from adjacent actions.
+            clipChildren = true
+            clipToPadding = true
             addView(label, FrameLayout.LayoutParams(-1, -1))
             addView(image, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
         }
@@ -825,8 +890,7 @@ internal class SelectionPillController(
             override fun run() {
                 if (!thinking || !isAttachedToWindow) return
                 val t = android.os.SystemClock.uptimeMillis()
-                if (spinEnabled) image.rotation = ((t - spinStartedAt) % 900L) * (360f / 900f)
-                diagnosticTicks++ // Animation callbacks, not GPU-presented frame counts.
+                diagnosticTicks++ // Visibility checks, not GPU-presented frame counts.
                 if (firstVisibleAt == null && image.isShown && image.width > 0 &&
                     image.height > 0 && surfaceReady()) {
                     var node: View? = image
@@ -841,43 +905,112 @@ internal class SelectionPillController(
                         traceSmart("Nebula ImageView visible")
                     }
                 }
-                if (spinEnabled || firstVisibleAt == null) postOnAnimation(this)
+                if (firstVisibleAt == null) postOnAnimation(this)
             }
         }
 
-        fun setThinking(value: Boolean) {
-            if (thinking == value) return
-            thinking = value
-            removeCallbacks(frame)
-            if (!value) {
-                image.visibility = View.INVISIBLE
-                image.rotation = 0f
-                label.visibility = View.VISIBLE
-                firstVisibleAt = null
-                spinEnabled = false
+        private fun startSpin() {
+            if (!spinEnabled || spinAnimator != null || !isAttachedToWindow) return
+            spinAnimator = ObjectAnimator.ofFloat(image, View.ROTATION, 0f, 360f).apply {
+                duration = 1200L
+                interpolator = LinearInterpolator()
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.RESTART
+                start()
+            }
+        }
+
+        private fun stopSpin() {
+            spinAnimator?.cancel()
+            spinAnimator = null
+        }
+
+        private fun cancelResolve() {
+            val old = resolveAnimator
+            resolveAnimator = null
+            old?.cancel()
+        }
+
+        private fun showLabel() {
+            stopSpin()
+            image.visibility = View.INVISIBLE
+            image.rotation = 0f; image.alpha = 1f; image.translationX = 0f
+            label.translationX = 0f
+            label.visibility = View.VISIBLE; label.alpha = 1f
+        }
+
+        fun setThinking(value: Boolean, animateResult: Boolean = false) {
+            if (thinking == value) {
+                if (!value && !animateResult) {
+                    cancelResolve(); showLabel()
+                }
                 return
             }
+            thinking = value
+            removeCallbacks(frame)
+            cancelResolve()
+            if (!value) {
+                firstVisibleAt = null
+                spinEnabled = false
+                if (animateResult && image.isShown && width > 0 && ValueAnimator.areAnimatorsEnabled()) {
+                    // Same soft slide as the approved preview: both move left together.
+                    // Scale travel to the slot so small screens keep the same proportions.
+                    val distance = width * .45f
+                    image.translationX = 0f; image.alpha = 1f
+                    label.translationX = distance
+                    label.alpha = 0f; label.visibility = View.VISIBLE
+                    val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 450L
+                        interpolator = PathInterpolator(.25f, .65f, .25f, 1f)
+                        addUpdateListener {
+                            val f = it.animatedValue as Float
+                            image.translationX = -distance * f
+                            image.alpha = 1f - f
+                            label.translationX = distance * (1f - f)
+                            label.alpha = f
+                        }
+                        addListener(object : AnimatorListenerAdapter() {
+                            override fun onAnimationEnd(animation: Animator) {
+                                if (resolveAnimator !== animation) return
+                                resolveAnimator = null
+                                showLabel()
+                            }
+                        })
+                    }
+                    resolveAnimator = animator
+                    animator.start()
+                } else showLabel()
+                return
+            }
+            stopSpin()
             firstVisibleAt = null
             diagnosticTicks = 0
             spinEnabled = ValueAnimator.areAnimatorsEnabled()
-            spinStartedAt = android.os.SystemClock.uptimeMillis()
-            label.visibility = View.INVISIBLE
-            image.rotation = 0f
+            label.translationX = 0f
+            label.alpha = 1f; label.visibility = View.INVISIBLE
+            image.rotation = 0f; image.alpha = 1f; image.translationX = 0f
             image.visibility = View.VISIBLE
             traceSmart("Nebula ImageView start; animate=$spinEnabled")
-            if (isAttachedToWindow) postOnAnimation(frame)
+            if (isAttachedToWindow) {
+                startSpin()
+                postOnAnimation(frame)
+            }
         }
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
             if (thinking) {
                 removeCallbacks(frame)
+                startSpin()
                 postOnAnimation(frame)
             }
         }
 
         override fun onDetachedFromWindow() {
             removeCallbacks(frame)
+            cancelResolve()
+            stopSpin()
+            if (!thinking) showLabel()
             super.onDetachedFromWindow()
         }
     }
