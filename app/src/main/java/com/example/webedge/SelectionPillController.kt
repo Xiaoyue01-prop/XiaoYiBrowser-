@@ -3,8 +3,6 @@ package com.example.webedge
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Rect
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
 import android.animation.ValueAnimator
 import android.graphics.RectF
 import android.text.TextUtils
@@ -194,6 +192,7 @@ internal class SelectionPillController(
         private var primaryRow: LinearLayout? = null
         private var pasteLabel: TextView? = null
         private var smartLabel: TextView? = null
+        private var smartSlot: NebulaSlot? = null
         private var smartDivider: View? = null
         private var appliedSlotWidth = 0
         private var smartEpoch = 0L
@@ -206,40 +205,33 @@ internal class SelectionPillController(
         private var smartThinking = false
         private var smartLanguage: String? = null
         private var smartText: String? = null
-        private var renderedThinking = false
 
         private fun syncSmartAction() {
             val label = smartLabel ?: return
-            val show = smartThinking || smartKind != null
+            val slot = smartSlot ?: return
+            val thinking = smartThinking
+            val show = thinking || smartKind != null
             val visibility = if (show) View.VISIBLE else View.GONE
-            if (label.visibility != visibility) {
-                label.visibility = visibility
+            if (slot.visibility != visibility) {
+                slot.visibility = visibility
                 smartDivider?.visibility = visibility
             }
-            val thinking = smartThinking
-            if (thinking && !renderedThinking) {
-                (label as NebulaLabel).setThinking(true)
-                label.contentDescription = "Nebula đang nhận diện"
-            } else if (!thinking) {
-                stopNebula(label)
-                val title = when (smartKind) {
-                    SmartActionDetector.Kind.CURRENCY -> "Quy đổi"
-                    SmartActionDetector.Kind.TRANSLATE -> "Dịch"
-                    null -> ""
-                }
-                if (label.text.toString() != title) label.text = title
-                label.contentDescription = if (show) title else null
+            slot.setThinking(thinking)
+            val title = when (smartKind) {
+                SmartActionDetector.Kind.CURRENCY -> "Quy đổi"
+                SmartActionDetector.Kind.TRANSLATE -> "Dịch"
+                null -> ""
             }
-            renderedThinking = thinking
+            if (!thinking && label.text.toString() != title) label.text = title
+            label.contentDescription = if (!thinking && show) title else null
+            slot.contentDescription = if (thinking) "Nebula đang nhận diện" else null
             label.isEnabled = !thinking && smartKind != null
             label.isClickable = label.isEnabled
-            // Keep thinking artwork at full opacity, not a disabled-action tint.
             label.alpha = 1f
         }
 
-        private fun stopNebula(label: TextView? = smartLabel) {
-            (label as? NebulaLabel)?.setThinking(false)
-            renderedThinking = false
+        private fun stopNebula() {
+            smartSlot?.setThinking(false)
         }
 
         private fun invalidateSmartAction() {
@@ -281,10 +273,10 @@ internal class SelectionPillController(
                 // Track the current label (the native action menu may rebuild its row).
                 if (ValueAnimator.areAnimatorsEnabled() && validSmart(ticket)) {
                     val deadline = now() + 1800L
-                    var visibleAt = (smartLabel as? NebulaLabel)?.firstVisibleAt
+                    var visibleAt = smartSlot?.firstVisibleAt
                     while (visibleAt == null && now() < deadline && validSmart(ticket)) {
                         delay(16L)
-                        visibleAt = (smartLabel as? NebulaLabel)?.firstVisibleAt
+                        visibleAt = smartSlot?.firstVisibleAt
                     }
                     if (validSmart(ticket)) {
                         if (visibleAt == null) traceSmart("visible frame timeout; keeping presentation hold")
@@ -304,11 +296,11 @@ internal class SelectionPillController(
                 }
                 // Take the snapshot before syncSmartAction stops and clears the spinner.
                 if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-                    val label = smartLabel as? NebulaLabel
-                    val frames = label?.diagnosticFrames ?: 0
-                    val exposure = label?.firstVisibleAt?.let { now() - it }
-                    val diagnostic = "SA-D1: ${smartKind?.name ?: "NONE"} | frames=$frames | visible=${exposure?.toString() ?: "no"}ms\n" +
-                        "total=${now() - diagnosticStart}ms | anim=${ValueAnimator.areAnimatorsEnabled()} | slot=${label?.width ?: 0}x${label?.height ?: 0}"
+                    val slot = smartSlot
+                    val ticks = slot?.diagnosticTicks ?: 0
+                    val exposure = slot?.firstVisibleAt?.let { now() - it }
+                    val diagnostic = "SA-D2: ${smartKind?.name ?: "NONE"} ticks=$ticks visible=${exposure ?: "no"}ms\n" +
+                        "total=${now() - diagnosticStart}ms"
                     android.widget.Toast.makeText(activity, diagnostic, android.widget.Toast.LENGTH_LONG).show()
                 }
                 smartThinking = false; syncSmartAction()
@@ -485,7 +477,7 @@ internal class SelectionPillController(
             pill = null; items = emptyMap()
             primaryScroll = null
             primaryRow = null; pasteLabel = null
-            smartLabel = null; smartDivider = null
+            smartLabel = null; smartSlot = null; smartDivider = null
             appliedSlotWidth = 0
             if (active === this) {
                 active = null
@@ -634,8 +626,9 @@ internal class SelectionPillController(
             val viewport = 3 * slot + 2 * divider
             for (row in listOfNotNull(primaryRow)) {
                 for (i in 0 until row.childCount) {
-                    val label = row.getChildAt(i) as? TextView ?: continue
-                    label.layoutParams = LinearLayout.LayoutParams(slot, -1)
+                    val child = row.getChildAt(i)
+                    if (child !is TextView && child !== smartSlot) continue
+                    child.layoutParams = LinearLayout.LayoutParams(slot, -1)
                 }
             }
             for (scroll in listOfNotNull(primaryScroll)) {
@@ -651,7 +644,7 @@ internal class SelectionPillController(
             }
             appliedSlotWidth = 0
             pasteLabel = null
-            smartLabel = null; smartDivider = null
+            smartLabel = null; smartSlot = null; smartDivider = null
             fun newRow() = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             }
@@ -660,7 +653,7 @@ internal class SelectionPillController(
                 if (row.childCount > 0) row.addView(View(activity).apply {
                     setBackgroundColor(GlassSystem.pageDividerColor())
                 }, LinearLayout.LayoutParams(dp(1), dp(20)))
-                val label = (if (nebula) NebulaLabel { pill?.let { LiquidMotionEngine.acceptsInput(it) } == true } else TextView(activity)).apply {
+                val label = TextView(activity).apply {
                     text = title; textSize = 14f; gravity = Gravity.CENTER
                     setSingleLine(); ellipsize = TextUtils.TruncateAt.END
                     val padding = dp(if (fixedSlots) 4 else 14)
@@ -677,7 +670,11 @@ internal class SelectionPillController(
                     isEnabled = enabled; isClickable = enabled
                     alpha = if (enabled) 1f else .38f
                 }
-                row.addView(label, LinearLayout.LayoutParams(-2, -1))
+                val child = if (nebula) {
+                    NebulaSlot(label) { pill?.let { LiquidMotionEngine.acceptsInput(it) } == true }
+                        .also { smartSlot = it }
+                } else label
+                row.addView(child, LinearLayout.LayoutParams(-2, -1))
                 return label
             }
             val pull = ElasticPull.observer(surface)
@@ -694,7 +691,7 @@ internal class SelectionPillController(
                 if (action == Action.SMART_ACTION) {
                     label.contentDescription = "Smart Action"
                     smartLabel = label
-                    label.visibility = View.GONE
+                    smartSlot?.visibility = View.GONE
                 }
                 if (action == Action.PASTE) pasteLabel = label
             }
@@ -710,7 +707,7 @@ internal class SelectionPillController(
             GlassSystem.bindGlassForegroundHost(surface)
             GlassSystem.observePageTone(surface) { color ->
                 for (r in listOf(row)) {
-                    for (i in 0 until r.childCount) if (r.getChildAt(i) !is TextView)
+                    for (i in 0 until r.childCount) if (r.getChildAt(i) !is TextView && r.getChildAt(i) !== smartSlot)
                         r.getChildAt(i).setBackgroundColor(GlassSystem.pageDividerColor(color))
                 }
             }
@@ -796,84 +793,92 @@ internal class SelectionPillController(
         }
     }
 
-    /** Reuse the original vector; spin its actual drawing independently of animated-vector callbacks. */
-    private inner class NebulaLabel(private val surfaceReady: () -> Boolean) :
-        androidx.appcompat.widget.AppCompatTextView(activity) {
-        private var orbit: Drawable? = null
+    /** Native ImageView in the same action slot; no custom TextView canvas or shared glass changes. */
+    private inner class NebulaSlot(
+        private val label: TextView,
+        private val surfaceReady: () -> Boolean
+    ) : FrameLayout(activity) {
+        private val image = androidx.appcompat.widget.AppCompatImageView(activity).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setImageResource(R.drawable.ic_visual_sense_nebula_orbits)
+            imageTintList = android.content.res.ColorStateList.valueOf(0xFFAA94E8.toInt())
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            isClickable = false
+            isFocusable = false
+            visibility = View.INVISIBLE
+        }
+        private var thinking = false
         private var spinEnabled = false
         private var spinStartedAt = 0L
+        private val visibleRect = Rect()
         var firstVisibleAt: Long? = null
             private set
-        var diagnosticFrames = 0
+        var diagnosticTicks = 0
             private set
 
-        fun setThinking(thinking: Boolean) {
-            if (!thinking) {
+        init {
+            addView(label, FrameLayout.LayoutParams(-1, -1))
+            addView(image, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+        }
+
+        private val frame = object : Runnable {
+            override fun run() {
+                if (!thinking || !isAttachedToWindow) return
+                val t = android.os.SystemClock.uptimeMillis()
+                if (spinEnabled) image.rotation = ((t - spinStartedAt) % 900L) * (360f / 900f)
+                diagnosticTicks++ // Animation callbacks, not GPU-presented frame counts.
+                if (firstVisibleAt == null && image.isShown && image.width > 0 &&
+                    image.height > 0 && surfaceReady()) {
+                    var node: View? = image
+                    var opacity = 1f
+                    while (node != null && opacity >= .55f) {
+                        opacity *= node.alpha
+                        node = node.parent as? View
+                    }
+                    if (opacity >= .55f && getLocalVisibleRect(visibleRect) &&
+                        visibleRect.width() >= image.width && visibleRect.height() >= image.height) {
+                        firstVisibleAt = t
+                        traceSmart("Nebula ImageView visible")
+                    }
+                }
+                if (spinEnabled || firstVisibleAt == null) postOnAnimation(this)
+            }
+        }
+
+        fun setThinking(value: Boolean) {
+            if (thinking == value) return
+            thinking = value
+            removeCallbacks(frame)
+            if (!value) {
+                image.visibility = View.INVISIBLE
+                image.rotation = 0f
+                label.visibility = View.VISIBLE
                 firstVisibleAt = null
                 spinEnabled = false
-                orbit?.callback = null
-                orbit = null
-                invalidate()
-                return
-            }
-            if (orbit != null) return
-            diagnosticFrames = 0
-            text = ""
-            spinEnabled = ValueAnimator.areAnimatorsEnabled()
-            val drawable = activity.getDrawable(R.drawable.ic_visual_sense_nebula_orbits)?.mutate()
-            if (drawable == null) {
-                traceSmart("Nebula vector missing")
-                text = "…"
                 return
             }
             firstVisibleAt = null
+            diagnosticTicks = 0
+            spinEnabled = ValueAnimator.areAnimatorsEnabled()
             spinStartedAt = android.os.SystemClock.uptimeMillis()
-            drawable.setTint(0xFFAA94E8.toInt())
-            drawable.setBounds(0, 0, dp(28), dp(28))
-            orbit = drawable
-            drawable.callback = this
-            setWillNotDraw(false)
-            traceSmart("Nebula start; animate=$spinEnabled")
-            invalidate()
-            if (spinEnabled) postInvalidateOnAnimation()
+            label.visibility = View.INVISIBLE
+            image.rotation = 0f
+            image.visibility = View.VISIBLE
+            traceSmart("Nebula ImageView start; animate=$spinEnabled")
+            if (isAttachedToWindow) postOnAnimation(frame)
         }
-        override fun verifyDrawable(who: Drawable): Boolean = who === orbit || super.verifyDrawable(who)
-        override fun invalidateDrawable(drawable: Drawable) {
-            if (drawable === orbit) invalidate() else super.invalidateDrawable(drawable)
-        }
-        override fun draw(canvas: Canvas) {
-            super.draw(canvas)
-            val drawable = orbit ?: return
-            val frameTime = android.os.SystemClock.uptimeMillis()
-            val saved = canvas.save()
-            canvas.translate((width - drawable.bounds.width()) / 2f, (height - drawable.bounds.height()) / 2f)
-            if (spinEnabled) {
-                val angle = ((frameTime - spinStartedAt) % 900L) * (360f / 900f)
-                canvas.rotate(angle, drawable.bounds.exactCenterX(), drawable.bounds.exactCenterY())
-            }
-            drawable.draw(canvas)
-            diagnosticFrames++
-            canvas.restoreToCount(saved)
-            // Count exposure only after the glass has substantially opened and the slot is visible.
-            if (firstVisibleAt == null && isShown && width > 0 && height > 0 && surfaceReady()) {
-                var node: View? = this
-                var opacity = 1f
-                while (node != null && opacity >= .55f) {
-                    opacity *= node.alpha
-                    node = node.parent as? View
-                }
-                val visible = Rect()
-                if (opacity >= .55f && getLocalVisibleRect(visible) &&
-                    visible.width() >= drawable.bounds.width() && visible.height() >= drawable.bounds.height()) {
-                    firstVisibleAt = frameTime
-                    traceSmart("Nebula visible frame")
-                }
-            }
-            if (spinEnabled && isAttachedToWindow && isShown) postInvalidateOnAnimation()
-        }
+
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            if (orbit != null) invalidate()
+            if (thinking) {
+                removeCallbacks(frame)
+                postOnAnimation(frame)
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            removeCallbacks(frame)
+            super.onDetachedFromWindow()
         }
     }
 
