@@ -52,7 +52,7 @@ internal class SelectionPillController(
     private fun traceSmart(event: String) {
         // Debug builds only: never log selected text, context, URLs or translation results.
         if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
-            android.util.Log.d("SummitSA", event)
+            android.util.Log.e("SummitSA", event)
     }
     private var active: Session? = null
     private var pointerDown = false
