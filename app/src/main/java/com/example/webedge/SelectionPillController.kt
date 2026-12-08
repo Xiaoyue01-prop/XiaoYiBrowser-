@@ -266,6 +266,7 @@ internal class SelectionPillController(
                 smartThinking = false; syncSmartAction(); return
             }
             smartText = text
+            val diagnosticStart = now()
             smartThinking = true; syncSmartAction()
             smartJob = CoroutineScope(Dispatchers.Main).launch {
                 val language = try {
@@ -300,6 +301,15 @@ internal class SelectionPillController(
                     currency -> SmartActionDetector.Kind.CURRENCY
                     language != null -> SmartActionDetector.Kind.TRANSLATE
                     else -> null
+                }
+                // Take the snapshot before syncSmartAction stops and clears the spinner.
+                if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                    val label = smartLabel as? NebulaLabel
+                    val frames = label?.diagnosticFrames ?: 0
+                    val exposure = label?.firstVisibleAt?.let { now() - it }
+                    val diagnostic = "SA-D1: ${smartKind?.name ?: "NONE"} | frames=$frames | visible=${exposure?.toString() ?: "no"}ms\n" +
+                        "total=${now() - diagnosticStart}ms | anim=${ValueAnimator.areAnimatorsEnabled()} | slot=${label?.width ?: 0}x${label?.height ?: 0}"
+                    android.widget.Toast.makeText(activity, diagnostic, android.widget.Toast.LENGTH_LONG).show()
                 }
                 smartThinking = false; syncSmartAction()
                 traceSmart("result published: ${smartKind != null}")
@@ -794,6 +804,8 @@ internal class SelectionPillController(
         private var spinStartedAt = 0L
         var firstVisibleAt: Long? = null
             private set
+        var diagnosticFrames = 0
+            private set
 
         fun setThinking(thinking: Boolean) {
             if (!thinking) {
@@ -805,6 +817,7 @@ internal class SelectionPillController(
                 return
             }
             if (orbit != null) return
+            diagnosticFrames = 0
             text = ""
             spinEnabled = ValueAnimator.areAnimatorsEnabled()
             val drawable = activity.getDrawable(R.drawable.ic_visual_sense_nebula_orbits)?.mutate()
@@ -839,6 +852,7 @@ internal class SelectionPillController(
                 canvas.rotate(angle, drawable.bounds.exactCenterX(), drawable.bounds.exactCenterY())
             }
             drawable.draw(canvas)
+            diagnosticFrames++
             canvas.restoreToCount(saved)
             // Count exposure only after the glass has substantially opened and the slot is visible.
             if (firstVisibleAt == null && isShown && width > 0 && height > 0 && surfaceReady()) {
