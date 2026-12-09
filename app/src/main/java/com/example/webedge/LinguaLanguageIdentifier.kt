@@ -14,9 +14,11 @@ internal object LinguaLanguageIdentifier {
                 SmartActionDetector.Candidate(it.languageTag, it.confidence)
             }
             val direct = SmartActionDetector.choose(candidates)
-            val tag = direct ?: if (text.length <= 32 && !context.isNullOrBlank() && context.length > text.length) {
-                val around = identifier.identifyLanguage(context).awaitLanguage()
-                SmartActionDetector.choose(candidates, around)
+            val tag = direct ?: if (text.length <= 32 && !context.isNullOrBlank() && context.length > text.length && context.count { it.isLetter() } - text.count { it.isLetter() } >= 12) {
+                val around = identifier.identifyPossibleLanguages(context.take(224)).awaitLanguage().map {
+                    SmartActionDetector.Candidate(it.languageTag, it.confidence)
+                }
+                SmartActionDetector.chooseWithContext(candidates, around)
             } else null
             // Do not pretend a romanized-language ID is a supported translation input.
             if (tag == null || tag.contains("-Latn", ignoreCase = true)) return null

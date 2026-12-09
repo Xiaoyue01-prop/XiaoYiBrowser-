@@ -321,16 +321,11 @@ internal class SelectionPillController(
             (source !is WebView || source.url == smartPage) &&
             (source !is TextView || readerRange == (source.selectionStart to source.selectionEnd))
 
-        private fun classify(ticket: Long, raw: String?, context: String?) {
+        private fun classify(ticket: Long, raw: String?, context: String?, before: String = "", after: String = "") {
             if (!validSmart(ticket)) return
             val text = raw?.trim().orEmpty()
-            val currency = SmartActionDetector.isCurrency(text)
-            val unit = !currency && SmartUnits.parse(text) != null
-            val calendar = !currency && !unit && SmartCalendar.parse(text) != null
-            val calculation = !currency && !unit && !calendar && SmartCalculation.evaluate(text) != null
-            val maps = !currency && !unit && !calendar && !calculation && SmartMaps.parse(text) != null
-            val notes = !currency && !unit && !calendar && !calculation && !maps && SmartNotes.parse(text) != null
-            if (!currency && !unit && !calendar && !calculation && !maps && !notes && !SmartActionDetector.canIdentify(text)) {
+            val decision = SmartActionDetector.decide(raw.orEmpty(), before, after)
+            if (decision.kind == null && !decision.identifyLanguage) {
                 smartThinking = false; syncSmartAction(); return
             }
             smartText = text
@@ -338,7 +333,7 @@ internal class SelectionPillController(
             smartThinking = true; syncSmartAction()
             smartJob = CoroutineScope(Dispatchers.Main).launch {
                 val language = try {
-                    if (currency || unit || calendar || calculation || maps || notes) null else withTimeoutOrNull(2500L) {
+                    if (!decision.identifyLanguage) null else withTimeoutOrNull(2500L) {
                         LinguaLanguageIdentifier.identifySelection(text, context)
                     }
                 } catch (e: CancellationException) { throw e }
@@ -365,16 +360,7 @@ internal class SelectionPillController(
                     return@launch
                 }
                 smartLanguage = language
-                smartKind = when {
-                    currency -> SmartActionDetector.Kind.CURRENCY
-                    unit -> SmartActionDetector.Kind.UNIT
-                    calendar -> SmartActionDetector.Kind.CALENDAR
-                    calculation -> SmartActionDetector.Kind.CALCULATE
-                    maps -> SmartActionDetector.Kind.MAPS
-                    notes -> SmartActionDetector.Kind.NOTES
-                    language != null -> SmartActionDetector.Kind.TRANSLATE
-                    else -> null
-                }
+                smartKind = decision.kind ?: language?.let { SmartActionDetector.Kind.TRANSLATE }
                 // Take the snapshot before syncSmartAction stops and clears the spinner.
                 if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                     val slot = smartSlot
@@ -403,7 +389,9 @@ internal class SelectionPillController(
                     end <= source.text.length && end - start <= SmartActionDetector.MAX_SELECTION) {
                     val context = if (end - start <= 32) source.text.subSequence(
                         (start - 96).coerceAtLeast(0), (end + 96).coerceAtMost(source.text.length)).toString() else null
-                    classify(ticket, source.text.subSequence(start, end).toString(), context)
+                    classify(ticket, source.text.subSequence(start, end).toString(), context,
+                        source.text.subSequence((start - 96).coerceAtLeast(0), start).toString(),
+                        source.text.subSequence(end, (end + 96).coerceAtMost(source.text.length)).toString())
                 }
                 return
             }
@@ -414,7 +402,7 @@ internal class SelectionPillController(
             val ticket = ++smartEpoch
             smartPage = web.url
             val limit = SmartActionDetector.MAX_SELECTION
-            val script = """(function(){var e=document.activeElement;if(e&&(e.isContentEditable||/^(INPUT|TEXTAREA|IFRAME)$/i.test(e.tagName)))return null;var s=window.getSelection();if(!s||s.isCollapsed||s.rangeCount!==1)return null;function editable(n){var p=n&&(n.nodeType===1?n:n.parentElement);return p&&(p.isContentEditable||p.closest('input,textarea,iframe'));}if(editable(s.anchorNode)||editable(s.focusNode))return null;var t=String(s);if(t.length>$limit)return null;var c='';var r=s.getRangeAt(0);if(t.length<=32&&r.startContainer===r.endContainer&&r.startContainer.nodeType===3){var n=r.startContainer;c=n.substringData(Math.max(0,r.startOffset-96),Math.min(n.length,r.endOffset+96)-Math.max(0,r.startOffset-96));}return {text:t,context:c};})()"""
+            val script = """(function(){var e=document.activeElement;if(e&&(e.isContentEditable||/^(INPUT|TEXTAREA|IFRAME)$/i.test(e.tagName)))return null;var s=window.getSelection();if(!s||s.isCollapsed||s.rangeCount!==1)return null;function editable(n){var p=n&&(n.nodeType===1?n:n.parentElement);return p&&(p.isContentEditable||p.closest('input,textarea,iframe'));}if(editable(s.anchorNode)||editable(s.focusNode))return null;var t=String(s);if(t.length>$limit)return null;var c='',b='',a='';var r=s.getRangeAt(0);if(r.startContainer.nodeType===3){var n=r.startContainer;b=n.substringData(Math.max(0,r.startOffset-96),Math.min(96,r.startOffset));}if(r.endContainer.nodeType===3){var n=r.endContainer;a=n.substringData(r.endOffset,Math.min(96,n.length-r.endOffset));}if(t.length<=32&&r.startContainer===r.endContainer&&r.startContainer.nodeType===3)c=b+t+a;return {text:t,context:c,before:b,after:a};})()"""
             runCatching {
                 web.evaluateJavascript(script) { raw ->
                     if (!validSmart(ticket)) {
@@ -422,7 +410,8 @@ internal class SelectionPillController(
                         return@evaluateJavascript
                     }
                     val result = runCatching { JSONObject(raw) }.getOrNull()
-                    classify(ticket, result?.optString("text"), result?.optString("context"))
+                    classify(ticket, result?.optString("text"), result?.optString("context"),
+                        result?.optString("before").orEmpty(), result?.optString("after").orEmpty())
                 }
             }.onFailure { if (smartEpoch == ticket) invalidateSmartAction() }
         }
