@@ -617,6 +617,7 @@ class MenuController(
     fun showLiveFootball() = footballSheet.show()
     fun showSelectedTranslation(text: String, language: String? = null) = linguaSheet.showSmartAction(text, language)
     fun showSelectedCurrency(text: String) = linguaSheet.showSmartAction(text, currency = true)
+    fun showSelectedUnit(text: String) = linguaSheet.showUnit(text)
 
     fun close() {
         val layer = menuLayer ?: return

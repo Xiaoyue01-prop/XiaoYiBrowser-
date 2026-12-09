@@ -64,6 +64,11 @@ internal class LinguaSenseSheetController(
         else open("Smart Action", "Dịch văn bản") { buildTranslation(text, source) }
     }
 
+    fun showUnit(text: String) {
+        val quantity = SmartUnits.parse(text) ?: return
+        open("Smart Action", "Quy đổi đơn vị") { buildUnit(quantity) }
+    }
+
     private fun open(title: String, subtitle: String? = null, build: Session.() -> Unit) {
         dismiss()
         if (activity.isFinishing || activity.isDestroyed || !BrowserLockPolicy.allowBrowserWindow(activity)) return
@@ -453,6 +458,49 @@ internal class LinguaSenseSheetController(
             }
             onStart = { translate() }
         }
+        fun buildUnit(quantity: SmartUnits.Quantity) {
+            var target = SmartUnits.defaultTarget(quantity.unit)
+            val choices = SmartUnits.targets(quantity.unit)
+            fun format(number: BigDecimal): String {
+                val rounded = SmartUnits.rounded(number)
+                return if (rounded.signum() != 0 && rounded.abs() < BigDecimal("0.000001")) {
+                    rounded.toEngineeringString().replace('.', ',')
+                } else NumberFormat.getNumberInstance(languageLocale).apply {
+                    maximumFractionDigits = 18
+                }.format(rounded)
+            }
+            val sourceValue = value("${format(quantity.amount)} ${quantity.unit.symbol}", 24f)
+            val targetPicker = button("")
+            val converted = value("", 28f, true).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+            val copy = button("Sao chép kết quả").apply { if (privateTab) visibility = View.GONE }
+            var copyValue: String? = null
+            fun render() {
+                val exact = SmartUnits.convert(quantity, target)
+                val rounded = exact?.let { SmartUnits.rounded(it) }
+                copyValue = rounded?.let { "${format(it)} ${target.symbol}" }
+                targetPicker.text = "Sang: ${target.symbol} ▾"
+                converted.text = copyValue?.let { if (exact != null && rounded != null && exact.compareTo(rounded) != 0) "≈ $it" else it } ?: "Không thể quy đổi"
+                copy.isEnabled = !privateTab && copyValue != null
+            }
+            add(card("Giá trị gốc", sourceValue), 0)
+            add(targetPicker)
+            add(card("Kết quả", converted))
+            add(copy)
+            targetPicker.setOnClickListener {
+                if (active()) owner.choose("Đơn vị đích", choices.map { it.symbol }, choices.indexOf(target)) { i ->
+                    if (active() && i in choices.indices) { target = choices[i]; render() }
+                }
+            }
+            copy.setOnClickListener {
+                if (active() && !privateTab) copyValue?.let {
+                    (activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.setPrimaryClip(ClipData.newPlainText("Smart Action", it))
+                }
+            }
+            cleanup += { copyValue = null; sourceValue.text = ""; converted.text = "" }
+            render()
+        }
+
         fun buildCurrency(initialText: String) {
             val amount = SmartCurrency.parse(initialText)
             val targetCode = if (amount?.code == "VND") "USD" else "VND"
