@@ -82,6 +82,11 @@ internal class LinguaSenseSheetController(
         open("Smart Action", "Thêm vào lịch") { buildCalendar(event) }
     }
 
+    fun showMaps(text: String) {
+        val address = SmartMaps.parse(text) ?: return
+        open("Smart Action", "Bản đồ") { buildMaps(address) }
+    }
+
     private fun open(title: String, subtitle: String? = null, build: Session.() -> Unit) {
         dismiss()
         if (activity.isFinishing || activity.isDestroyed || !BrowserLockPolicy.allowBrowserWindow(activity)) return
@@ -581,6 +586,39 @@ internal class LinguaSenseSheetController(
                 }
                 add(status, 8)
             }
+        }
+
+        fun buildMaps(address: String) {
+            val addressValue = value(address, 20f, true)
+            add(card("Địa chỉ đã nhận diện", addressValue), 0)
+            cleanup += { addressValue.text = "" }
+            if (privateTab) {
+                add(label("Không chuyển địa chỉ sang ứng dụng bản đồ trong tab riêng tư.", 13f, true))
+                return
+            }
+            add(label("Kiểm tra địa chỉ trước khi mở. Ứng dụng bản đồ sẽ tìm vị trí; Summit không xác minh tọa độ.", 13f, true), 8)
+            val launch = button("Mở bản đồ")
+            val status = label("", 13f, true).apply {
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                visibility = View.GONE
+            }
+            add(launch); add(status, 8)
+            launch.setOnClickListener {
+                if (!active() || isPrivate()) return@setOnClickListener
+                // Encode the entire address as one query; never treat selection as an arbitrary URI.
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(address)))
+                try {
+                    activity.startActivity(intent)
+                    owner.dismiss()
+                } catch (_: android.content.ActivityNotFoundException) {
+                    status.text = "Không tìm thấy ứng dụng bản đồ tương thích."
+                    status.visibility = View.VISIBLE
+                } catch (_: SecurityException) {
+                    status.text = "Không thể mở ứng dụng bản đồ."
+                    status.visibility = View.VISIBLE
+                }
+            }
+            cleanup += { launch.setOnClickListener(null) }
         }
 
         fun buildCurrency(initialText: String) {
