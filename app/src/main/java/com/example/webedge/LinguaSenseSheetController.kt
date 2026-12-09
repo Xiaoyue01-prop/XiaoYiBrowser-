@@ -87,6 +87,11 @@ internal class LinguaSenseSheetController(
         open("Smart Action", "Bản đồ") { buildMaps(address) }
     }
 
+    fun showNotes(text: String) {
+        val note = SmartNotes.parse(text) ?: return
+        open("Smart Action", "Tạo ghi chú") { buildNotes(note) }
+    }
+
     private fun open(title: String, subtitle: String? = null, build: Session.() -> Unit) {
         dismiss()
         if (activity.isFinishing || activity.isDestroyed || !BrowserLockPolicy.allowBrowserWindow(activity)) return
@@ -619,6 +624,60 @@ internal class LinguaSenseSheetController(
                 }
             }
             cleanup += { launch.setOnClickListener(null) }
+        }
+
+        fun buildNotes(note: String) {
+            val noteValue = value(note, 20f)
+            add(card("Nội dung ghi chú", noteValue), 0)
+            cleanup += { noteValue.text = "" }
+            if (privateTab) {
+                add(label("Không chuyển nội dung sang ứng dụng ghi chú trong tab riêng tư.", 13f, true))
+                return
+            }
+            add(label("Kiểm tra nội dung trước khi chuyển sang ứng dụng ghi chú. Summit không tự lưu ghi chú.", 13f, true), 8)
+            val launch = button("Tạo ghi chú")
+            val fallback = button("Chọn ứng dụng để chia sẻ").apply { visibility = View.GONE }
+            val status = label("", 13f, true).apply {
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                visibility = View.GONE
+            }
+            add(launch); add(status, 8); add(fallback)
+            launch.setOnClickListener {
+                if (!active() || isPrivate()) return@setOnClickListener
+                // The documented text-note intent carries content, not an arbitrary URI.
+                val intent = Intent("com.google.android.gms.actions.CREATE_NOTE").apply {
+                    type = "text/plain"
+                    putExtra("com.google.android.gms.actions.extra.TEXT", note)
+                }
+                try {
+                    activity.startActivity(intent)
+                    owner.dismiss()
+                } catch (_: android.content.ActivityNotFoundException) {
+                    status.text = "Ứng dụng ghi chú chưa hỗ trợ mở trực tiếp. Bạn có thể chọn ứng dụng để chia sẻ nội dung."
+                    status.visibility = View.VISIBLE
+                    fallback.visibility = View.VISIBLE
+                } catch (_: SecurityException) {
+                    status.text = "Không thể mở ứng dụng ghi chú."
+                    status.visibility = View.VISIBLE
+                    fallback.visibility = View.VISIBLE
+                }
+            }
+            fallback.setOnClickListener {
+                if (!active() || isPrivate()) return@setOnClickListener
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, note)
+                }
+                try {
+                    activity.startActivity(Intent.createChooser(send, "Chọn ứng dụng ghi chú"))
+                    owner.dismiss()
+                } catch (_: android.content.ActivityNotFoundException) {
+                    status.text = "Không tìm thấy ứng dụng nhận văn bản."
+                } catch (_: SecurityException) {
+                    status.text = "Không thể chia sẻ nội dung."
+                }
+            }
+            cleanup += { launch.setOnClickListener(null); fallback.setOnClickListener(null) }
         }
 
         fun buildCurrency(initialText: String) {

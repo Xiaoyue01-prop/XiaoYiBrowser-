@@ -214,6 +214,7 @@ class NativeSelectionLabActivity : Activity() {
                 openCalculation = { Toast.makeText(this, "Tính toán (đối chứng)", Toast.LENGTH_SHORT).show() },
                 openCalendar = { Toast.makeText(this, "Lịch (đối chứng)", Toast.LENGTH_SHORT).show() },
                 openMaps = { Toast.makeText(this, "Bản đồ (đối chứng)", Toast.LENGTH_SHORT).show() },
+                openNotes = { Toast.makeText(this, "Ghi chú (đối chứng)", Toast.LENGTH_SHORT).show() },
                 search = { Toast.makeText(this, "Tìm kiếm (đối chứng)", Toast.LENGTH_SHORT).show() },
                 message = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
                 toolbarOptions = mode.toolbarOptions { event ->

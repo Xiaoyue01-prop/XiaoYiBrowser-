@@ -621,6 +621,7 @@ class MenuController(
     fun showSelectedCalculation(text: String) = linguaSheet.showCalculation(text)
     fun showSelectedCalendar(text: String) = linguaSheet.showCalendar(text)
     fun showSelectedMaps(text: String) = linguaSheet.showMaps(text)
+    fun showSelectedNotes(text: String) = linguaSheet.showNotes(text)
 
     fun close() {
         val layer = menuLayer ?: return

@@ -533,6 +533,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             openCalculation = { value -> if (::menu.isInitialized) menu.showSelectedCalculation(value) },
             openCalendar = { value -> if (::menu.isInitialized) menu.showSelectedCalendar(value) },
             openMaps = { value -> if (::menu.isInitialized) menu.showSelectedMaps(value) },
+            openNotes = { value -> if (::menu.isInitialized) menu.showSelectedNotes(value) },
             search = { value -> openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value)) },
             message = ::toast,
             onWebSelection = { owner, started ->
@@ -1149,6 +1150,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             calculationSelection = { value -> if (::menu.isInitialized) menu.showSelectedCalculation(value) },
             calendarSelection = { value -> if (::menu.isInitialized) menu.showSelectedCalendar(value) },
             mapsSelection = { value -> if (::menu.isInitialized) menu.showSelectedMaps(value) },
+            notesSelection = { value -> if (::menu.isInitialized) menu.showSelectedNotes(value) },
             searchSelection = { value ->
                 readerModeController?.exit(immediate = true)
                 openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value))
