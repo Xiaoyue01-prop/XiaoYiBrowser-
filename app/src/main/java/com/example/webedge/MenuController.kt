@@ -615,7 +615,8 @@ class MenuController(
     /** Deep links from the in-app Live Activity card (not from Android notifications). */
     fun showLiveDownloads() = browserTools.showDownloads()
     fun showLiveFootball() = footballSheet.show()
-    fun showSelectedTranslation(text: String, language: String? = null) = linguaSheet.show(text, language)
+    fun showSelectedTranslation(text: String, language: String? = null) = linguaSheet.showSmartAction(text, language)
+    fun showSelectedCurrency(text: String) = linguaSheet.showSmartAction(text, currency = true)
 
     fun close() {
         val layer = menuLayer ?: return
@@ -1198,7 +1199,7 @@ class MenuController(
             panel.body.addView(InlineHelp.wrap(row, title, InlineHelp.text(activity, description)), LinearLayout.LayoutParams(-1, -2))
         }
         entry("LiveSense", "Tỷ số bóng đá trực tiếp", Icons.FOOTBALL) { footballSheet.show() }
-        entry("LinguaSense", "Dịch văn bản trên thiết bị", Icons.TRANSLATE) { linguaSheet.show() }
+        entry("LinguaSense", "Quản lý model ngôn ngữ đã tải", Icons.TRANSLATE) { linguaSheet.showModels() }
         if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
             entry("Smart Organizer", "Đề xuất nhóm tab bằng AI", Icons.TABS, organizer.menuStatus()) {
                 organizer.show { tabManager.syncGroupToActive() }

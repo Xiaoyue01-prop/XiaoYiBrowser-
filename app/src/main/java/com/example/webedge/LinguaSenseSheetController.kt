@@ -4,7 +4,8 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Color
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Typeface
 import android.text.InputFilter
 import android.text.InputType
@@ -29,8 +30,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.Locale
+import java.math.BigDecimal
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 
-/** Explicit text translation using the same local ML Kit models as image translation. */
+/** Separate model-management and Smart Action sheets sharing the same local ML Kit models. */
 internal class LinguaSenseSheetController(
     private val activity: Activity,
     private val density: Float,
@@ -49,7 +54,15 @@ internal class LinguaSenseSheetController(
         old?.dismiss(immediate = true)
     }
 
-    fun show(initialText: String = "", initialSource: String? = null) {
+    fun showModels() = showSheet(modelsOnly = true)
+
+    fun showSmartAction(text: String, source: String? = null, currency: Boolean = false) {
+        if (text.isBlank()) return
+        showSheet(modelsOnly = false, initialText = text, initialSource = source, initialCurrency = currency)
+    }
+
+    private fun showSheet(modelsOnly: Boolean, initialText: String = "", initialSource: String? = null,
+                          initialCurrency: Boolean = false) {
         dismiss()
         if (activity.isFinishing || activity.isDestroyed || !BrowserLockPolicy.allowBrowserWindow(activity)) return
         val privateTab = isPrivate()
@@ -141,7 +154,7 @@ internal class LinguaSenseSheetController(
             modelCard.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(margin) })
         }
         addModelView(InlineHelp.wrap(modelTitle, "Model ngôn ngữ", label(if (privateTab) "Tab riêng tư chỉ dùng model có sẵn. Quản lý model trong tab thường."
-            else "Dùng chung với dịch hình ảnh, dịch trang web và dịch màn hình · Chỉ tải qua Wi-Fi", 12f, true)), 0)
+            else "Dùng chung với Smart Action, dịch hình ảnh, dịch trang web và dịch màn hình · Chỉ tải qua Wi-Fi", 12f, true)), 0)
         addModelView(modelStatus); addModelView(modelList)
         addModelView(addModel); addModelView(refreshModels)
         var busy = false
@@ -196,6 +209,7 @@ internal class LinguaSenseSheetController(
         fun renderModels() {
             modelList.removeAllViews(); modelActions.clear()
             updatePickerButtons()
+            if (!modelsOnly) return
             val present = listOf(english) + languages.filter { it != english && ready(it) }
             present.forEach { tag ->
                 val row = LinearLayout(activity).apply {
@@ -318,7 +332,7 @@ internal class LinguaSenseSheetController(
         copy.setOnClickListener {
             if (active() && !privateTab && !busy && !modelBusy && result.text.isNotBlank()) {
                 (activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-                    ?.setPrimaryClip(ClipData.newPlainText("LinguaSense", result.text))
+                    ?.setPrimaryClip(ClipData.newPlainText("Smart Action", result.text))
             }
         }
         val languagesRow = LinearLayout(activity).apply {
@@ -333,23 +347,147 @@ internal class LinguaSenseSheetController(
             }
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
-        add(languagesRow, 0); add(input)
-        add(InlineHelp.wrap(run, "Dịch văn bản", label("Dịch trên thiết bị · Không gửi văn bản lên máy chủ. Công nghệ dịch Google ML Kit.", 13f, true)))
-        add(status)
-        add(label("Bản dịch", 15f)); add(result, 4); add(copy); add(modelCard)
+        // The visual-sense entry never exposes text input or action results. SA is only
+        // launched by the validated selection callback and uses the standard Summit sheet.
+        val translationPanel = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val currencyPanel = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        fun sectionAdd(panel: LinearLayout, view: View, margin: Int = 10) {
+            panel.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(margin) })
+        }
+        sectionAdd(translationPanel, languagesRow, 0); sectionAdd(translationPanel, input)
+        sectionAdd(translationPanel, InlineHelp.wrap(run, "Dịch văn bản", label("Dịch trên thiết bị · Không gửi văn bản lên máy chủ. Công nghệ dịch Google ML Kit.", 13f, true)))
+        sectionAdd(translationPanel, status)
+        sectionAdd(translationPanel, label("Bản dịch", 15f)); sectionAdd(translationPanel, result, 4)
+        sectionAdd(translationPanel, copy)
+
+        val translateTab = button("Dịch")
+        val currencyTab = button("Quy đổi tiền tệ")
+        var currencyStarted = false
+        val amount = if (modelsOnly) null else SmartCurrency.parse(initialText)
+        val targetCode = if (amount?.code == "VND") "USD" else "VND"
+        fun format(value: BigDecimal, digits: Int = 2) = NumberFormat.getNumberInstance(languageLocale).apply {
+            maximumFractionDigits = digits
+        }.format(value)
+        val currencyResult = label("", 30f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val rateDetail = label("", 14f, true)
+        val rateTime = label("", 12f, true)
+        val currencyCopy = button("Sao chép kết quả").apply {
+            isEnabled = false; alpha = .45f
+            if (privateTab) visibility = View.GONE
+        }
+        var copyValue: String? = null
+        val resultCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16)); surface(this)
+        }
+        sectionAdd(resultCard, label("Số tiền đã chọn", 13f, true), 0)
+        sectionAdd(resultCard, label(amount?.let { "${format(it.value)} ${it.code}" } ?: "Không phải một số tiền hợp lệ", 19f), 6)
+        sectionAdd(resultCard, currencyResult, 12)
+        sectionAdd(resultCard, rateDetail, 6)
+        sectionAdd(resultCard, rateTime, 6)
+        val attribution = label("Rates By Exchange Rate API", 12f, true).apply {
+            minHeight = dp(48); gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                if (active()) runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SmartCurrencyRates.ATTRIBUTION))) }
+            }
+        }
+        sectionAdd(resultCard, attribution, 4)
+        sectionAdd(currencyPanel, resultCard, 0); sectionAdd(currencyPanel, currencyCopy)
+        currencyCopy.setOnClickListener {
+            if (active() && !privateTab) copyValue?.let {
+                (activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                    ?.setPrimaryClip(ClipData.newPlainText("Smart Action", it))
+            }
+        }
+        fun startCurrency() {
+            if (!active() || currencyStarted) return
+            currencyStarted = true
+            val selectedAmount = amount
+            if (selectedAmount == null) {
+                currencyResult.text = "Không thể quy đổi"
+                rateDetail.text = "Hãy bôi đen một số tiền kèm mã tiền tệ, ví dụ 100 TWD."
+                attribution.visibility = View.GONE
+                return
+            }
+            fun renderRate(snapshot: SmartCurrencyRates.Snapshot?, loading: Boolean) {
+                if (!active()) return
+                val value = snapshot?.let { SmartCurrency.convert(selectedAmount, targetCode, it.rates) }
+                copyValue = value?.let { "${format(it)} ${if (targetCode == "VND") "₫" else targetCode}" }
+                currencyResult.text = copyValue?.let { "≈ $it" } ?: if (loading) "Đang lấy tỷ giá…" else "Chưa có tỷ giá"
+                currencyCopy.isEnabled = !privateTab && copyValue != null
+                currencyCopy.alpha = if (currencyCopy.isEnabled) 1f else .45f
+                rateDetail.text = snapshot?.let { snap ->
+                    snap.rates[selectedAmount.code]?.let { fromRate ->
+                        snap.rates[targetCode]?.divide(fromRate, 8, java.math.RoundingMode.HALF_UP)?.let { rate ->
+                            "1 ${selectedAmount.code} ≈ ${format(rate, if (rate < BigDecimal("0.01")) 8 else 4)} $targetCode"
+                        }
+                    }
+                } ?: if (loading) "" else "Kiểm tra mạng rồi thử lại."
+                rateTime.text = if (snapshot != null) {
+                    val date = SimpleDateFormat("dd/MM/yyyy HH:mm", languageLocale).format(Date(snapshot.updated * 1000L))
+                    "Cập nhật $date${if (snapshot.stale()) " · Tỷ giá cũ" else ""}${if (loading) " · Đang làm mới" else ""}\nTỷ giá tham khảo."
+                } else "Tỷ giá tham khảo, không phải giá giao dịch."
+            }
+            work.launch {
+                val cached = SmartCurrencyRates.cached(activity)
+                renderRate(cached, cached == null || cached.stale())
+                SmartCurrencyRates.schedule(activity)
+                if (cached == null || cached.stale()) renderRate(SmartCurrencyRates.refresh(activity), false)
+            }
+        }
+        fun selectAction(currency: Boolean) {
+            translationPanel.visibility = if (currency) View.GONE else View.VISIBLE
+            currencyPanel.visibility = if (currency) View.VISIBLE else View.GONE
+            translateTab.isSelected = !currency; currencyTab.isSelected = currency
+            translateTab.alpha = if (currency) .55f else 1f
+            currencyTab.alpha = if (currency) 1f else .55f
+            if (currency) {
+                input.clearFocus(); body.requestFocus()
+                input.windowToken?.let { token ->
+                    (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                        ?.hideSoftInputFromWindow(token, 0)
+                }
+                startCurrency()
+            }
+        }
+        if (modelsOnly) {
+            add(modelCard, 0)
+        } else {
+            val actionRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(translateTab, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+                addView(currencyTab, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            add(actionRow, 0); add(translationPanel); add(currencyPanel)
+            translateTab.setOnClickListener { if (active() && !busy && !modelBusy) selectAction(false) }
+            currencyTab.setOnClickListener { if (active() && !busy && !modelBusy) selectAction(true) }
+            // Preselect before the sheet is attached; start work only once it is visible.
+            translationPanel.visibility = if (initialCurrency) View.GONE else View.VISIBLE
+            currencyPanel.visibility = if (initialCurrency) View.VISIBLE else View.GONE
+            translateTab.alpha = if (initialCurrency) .55f else 1f
+            currencyTab.alpha = if (initialCurrency) 1f else .55f
+        }
         val page = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             addView(ScrollView(activity).apply { isFillViewport = false; isVerticalScrollBarEnabled = false; clipToPadding = false; addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         body.requestFocus()
-        owner.show("LinguaSense", page, onDismiss = {
-            work.cancel(); tones.clear(); input.text.clear(); result.text = ""
+        owner.show(if (modelsOnly) "LinguaSense" else "Smart Action", page, onDismiss = {
+            work.cancel(); tones.clear(); input.text.clear(); result.text = ""; copyValue = null; currencyResult.text = ""
             if (sheet === owner) { sheet = null; scope = null }
         }, onPageToneChanged = { color -> tones.toList().forEach { it(color) } })
         if (!owner.isShowing) dismiss() else {
-            renderModels()
-            if (initialSource == source && initialText.isNotBlank()) translate(initialText.take(5000), source, target)
-            else refreshModelList()
+            if (modelsOnly) {
+                renderModels(); refreshModelList()
+            } else {
+                selectAction(initialCurrency)
+                if (!initialCurrency && initialSource == source && initialText.isNotBlank())
+                    translate(initialText.take(5000), source, target)
+                else if (!initialCurrency) refreshModelList()
+            }
         }
     }
 }

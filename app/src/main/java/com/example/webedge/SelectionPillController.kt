@@ -50,7 +50,8 @@ internal class SelectionPillController(
     private val search: (String) -> Unit,
     private val message: (String) -> Unit,
     private val toolbarOptions: SelectionToolbarOptions = SelectionToolbarOptions(),
-    private val onWebSelection: (WebView, Boolean) -> Unit = { _, _ -> }
+    private val onWebSelection: (WebView, Boolean) -> Unit = { _, _ -> },
+    private val openCurrency: (String) -> Unit = {}
 ) {
     private fun dp(v: Int) = (v * density + .5f).toInt()
     private fun traceSmart(event: String) {
@@ -58,7 +59,6 @@ internal class SelectionPillController(
         if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
             android.util.Log.e("SummitSA", event)
     }
-    private val currencyPopup = SmartCurrencyPopup(activity)
     private var active: Session? = null
     private var pointerDown = false
     private var pillGesture = false
@@ -136,7 +136,6 @@ internal class SelectionPillController(
     private fun session(source: View, callback: ActionMode.Callback): Session? {
         // Strict Summit-only floating selection: refuse unsupported sessions, never return the OEM callback.
         if (callback !is ActionMode.Callback2 || !allowed(source)) return null
-        currencyPopup.dismiss()
         return Session(source, callback)
     }
 
@@ -158,7 +157,6 @@ internal class SelectionPillController(
     fun hasActiveSessionFor(source: View): Boolean = active?.owns(source) == true
 
     fun close() {
-        currencyPopup.dismiss()
         active?.endSession()
         pointerDown = false; pillGesture = false
         morphAnchor.clear()
@@ -798,16 +796,9 @@ internal class SelectionPillController(
                             translate(expected, lang)
                         }
                         SmartActionDetector.Kind.CURRENCY -> {
-                            val amount = SmartCurrency.parse(expected) ?: return
-                            val host = root()
-                            val anchor = Rect()
-                            val surface = pill ?: return
-                            if (!surface.getGlobalVisibleRect(anchor)) return
-                            val origin = IntArray(2)
-                            surface.getLocationOnScreen(origin)
-                            anchor.set(origin[0], origin[1], origin[0] + surface.width, origin[1] + surface.height)
+                            if (SmartCurrency.parse(expected) == null) return
                             current.finish()
-                            currencyPopup.show(host, anchor, amount)
+                            openCurrency(expected)
                         }
                         null -> Unit
                     }
