@@ -9,6 +9,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.CalendarContract
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
@@ -72,6 +75,11 @@ internal class LinguaSenseSheetController(
     fun showCalculation(text: String) {
         val calculation = SmartCalculation.evaluate(text) ?: return
         open("Smart Action", "Tính toán") { buildCalculation(text.trim(), calculation) }
+    }
+
+    fun showCalendar(text: String) {
+        val event = SmartCalendar.parse(text) ?: return
+        open("Smart Action", "Thêm vào lịch") { buildCalendar(event) }
     }
 
     private fun open(title: String, subtitle: String? = null, build: Session.() -> Unit) {
@@ -531,6 +539,48 @@ internal class LinguaSenseSheetController(
             }
             cleanup += { copyValue = null; sourceValue.text = ""; converted.text = "" }
             render()
+        }
+
+        fun buildCalendar(event: SmartCalendar.Event) {
+            val zone = ZoneId.systemDefault()
+            val timing = event.timing(zone)
+            val date = event.date.format(DateTimeFormatter.ofPattern("dd/MM/yyyy", languageLocale))
+            val time = event.time?.format(DateTimeFormatter.ofPattern("HH:mm", languageLocale))
+            add(card("Ngày đã nhận diện", value(date, 24f)), 0)
+            add(card("Thời gian", value(time ?: "Cả ngày", 22f, true)))
+            if (time != null) add(label("Múi giờ: ${zone.id} · Thời lượng mặc định 1 giờ", 13f, true), 8)
+            val status = label("", 13f, true).apply {
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                visibility = View.GONE
+            }
+            if (privateTab) {
+                add(label("Không chuyển dữ liệu sang ứng dụng Lịch trong tab riêng tư.", 13f, true))
+            } else if (timing == null) {
+                add(label("Giờ này không xác định duy nhất trong múi giờ hiện tại.", 13f, true))
+            } else {
+                add(label("Kiểm tra ngày và giờ trước khi lưu. Summit không tự tạo sự kiện.", 13f, true), 8)
+                val launch = button("Mở ứng dụng Lịch")
+                add(launch)
+                launch.setOnClickListener {
+                    if (!active() || isPrivate()) return@setOnClickListener
+                    val intent = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI).apply {
+                        putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, timing.beginMillis)
+                        putExtra(CalendarContract.EXTRA_EVENT_END_TIME, timing.endMillis)
+                        putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, timing.allDay)
+                    }
+                    try {
+                        activity.startActivity(intent)
+                        owner.dismiss()
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        status.text = "Không tìm thấy ứng dụng Lịch tương thích."
+                        status.visibility = View.VISIBLE
+                    } catch (_: SecurityException) {
+                        status.text = "Không thể mở ứng dụng Lịch."
+                        status.visibility = View.VISIBLE
+                    }
+                }
+                add(status, 8)
+            }
         }
 
         fun buildCurrency(initialText: String) {

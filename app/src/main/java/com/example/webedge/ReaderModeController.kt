@@ -74,6 +74,7 @@ internal class ReaderModeController(
     private val currencySelection: (String) -> Unit = {},
     private val unitSelection: (String) -> Unit = {},
     private val calculationSelection: (String) -> Unit = {},
+    private val calendarSelection: (String) -> Unit = {},
     private val searchSelection: (String) -> Unit = {},
     /** Gọi khi thoát Reader (chỉ khi bài còn đang mở): tiến độ đã đọc lúc thoát, để orb hiện lại cho tới khi rời trang. */
     private val onExited: (snapshot: ReadingSnapshot, articleUrl: String) -> Unit = { _, _ -> }
@@ -585,7 +586,7 @@ internal class ReaderModeController(
                 candidate === articleBody && overlay === layer && candidate.isShown &&
                     !exiting && surface == null && selectionAllowed()
             },
-            translate = translateSelection, openCurrency = currencySelection, openUnit = unitSelection, openCalculation = calculationSelection, search = searchSelection, message = toast
+            translate = translateSelection, openCurrency = currencySelection, openUnit = unitSelection, openCalculation = calculationSelection, openCalendar = calendarSelection, search = searchSelection, message = toast
         )
         val paper = View(activity).apply { setBackgroundColor(backgroundColor()) }
         paperView = paper

@@ -4,7 +4,7 @@ package com.example.webedge
 internal object SmartActionDetector {
     const val MAX_SELECTION = 500
 
-    enum class Kind { CURRENCY, UNIT, CALCULATE, TRANSLATE }
+    enum class Kind { CURRENCY, UNIT, CALCULATE, CALENDAR, TRANSLATE }
 
     // Explicit codes/symbols only; bare $/¥/kr are ambiguous across currencies.
     private const val CURRENCY = "(?:TWD|NT\\$|USD|US\\$|EUR|GBP|JPY|CNY|RMB|HKD|HK\\$|SGD|SG\\$|AUD|AU\\$|CAD|CA\\$|KRW|THB|VND|₫|€|£|₩|฿|INR|₹|CHF|NZD|MYR|IDR|PHP|₱|RUB|₽)"
@@ -22,7 +22,7 @@ internal object SmartActionDetector {
         if (raw.length > MAX_SELECTION) return false
         val text = raw.trim()
         if (text.isEmpty() || text.none { it.isLetter() } || link.containsMatchIn(text)) return false
-        if (isCurrency(text) || SmartUnits.parse(text) != null || SmartCalculation.evaluate(text) != null) return false
+        if (isCurrency(text) || SmartUnits.parse(text) != null || SmartCalendar.parse(text) != null || SmartCalculation.evaluate(text) != null) return false
         if (multipleMoney.findAll(text).take(2).count() > 1) return false
         return true
     }

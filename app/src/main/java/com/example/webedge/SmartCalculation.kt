@@ -23,7 +23,10 @@ internal object SmartCalculation {
             val parts = trimmed.split('/').map { it.toInt() }
             if (parts[0] in 1..31 && parts[1] in 1..12) return null
         }
+        // Accept the common keyboard spelling x/X for multiplication.
+        // The full-expression grammar below still rejects words and units.
         val original = trimmed.replace('−', '-').replace('×', '*').replace('÷', '/')
+            .replace('x', '*').replace('X', '*')
         val percent = percentOf.matchEntire(original)
         val expression = if (percent != null) "${percent.groupValues[1]}% * ${percent.groupValues[2]}" else original
         if (!allowed.matches(expression)) return null

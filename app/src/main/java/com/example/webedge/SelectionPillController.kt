@@ -53,7 +53,8 @@ internal class SelectionPillController(
     private val onWebSelection: (WebView, Boolean) -> Unit = { _, _ -> },
     private val openCurrency: (String) -> Unit = {},
     private val openUnit: (String) -> Unit = {},
-    private val openCalculation: (String) -> Unit = {}
+    private val openCalculation: (String) -> Unit = {},
+    private val openCalendar: (String) -> Unit = {}
 ) {
     private fun dp(v: Int) = (v * density + .5f).toInt()
     private fun traceSmart(event: String) {
@@ -282,6 +283,7 @@ internal class SelectionPillController(
             val title = when (smartKind) {
                 SmartActionDetector.Kind.CURRENCY, SmartActionDetector.Kind.UNIT -> "Quy đổi"
                 SmartActionDetector.Kind.CALCULATE -> "Tính toán"
+                SmartActionDetector.Kind.CALENDAR -> "Lịch"
                 SmartActionDetector.Kind.TRANSLATE -> "Dịch"
                 null -> ""
             }
@@ -320,8 +322,9 @@ internal class SelectionPillController(
             val text = raw?.trim().orEmpty()
             val currency = SmartActionDetector.isCurrency(text)
             val unit = !currency && SmartUnits.parse(text) != null
-            val calculation = !currency && !unit && SmartCalculation.evaluate(text) != null
-            if (!currency && !unit && !calculation && !SmartActionDetector.canIdentify(text)) {
+            val calendar = !currency && !unit && SmartCalendar.parse(text) != null
+            val calculation = !currency && !unit && !calendar && SmartCalculation.evaluate(text) != null
+            if (!currency && !unit && !calendar && !calculation && !SmartActionDetector.canIdentify(text)) {
                 smartThinking = false; syncSmartAction(); return
             }
             smartText = text
@@ -329,7 +332,7 @@ internal class SelectionPillController(
             smartThinking = true; syncSmartAction()
             smartJob = CoroutineScope(Dispatchers.Main).launch {
                 val language = try {
-                    if (currency || unit || calculation) null else withTimeoutOrNull(2500L) {
+                    if (currency || unit || calendar || calculation) null else withTimeoutOrNull(2500L) {
                         LinguaLanguageIdentifier.identifySelection(text, context)
                     }
                 } catch (e: CancellationException) { throw e }
@@ -359,6 +362,7 @@ internal class SelectionPillController(
                 smartKind = when {
                     currency -> SmartActionDetector.Kind.CURRENCY
                     unit -> SmartActionDetector.Kind.UNIT
+                    calendar -> SmartActionDetector.Kind.CALENDAR
                     calculation -> SmartActionDetector.Kind.CALCULATE
                     language != null -> SmartActionDetector.Kind.TRANSLATE
                     else -> null
@@ -816,6 +820,11 @@ internal class SelectionPillController(
                             if (SmartCalculation.evaluate(expected) == null) return
                             current.finish()
                             openCalculation(expected)
+                        }
+                        SmartActionDetector.Kind.CALENDAR -> {
+                            if (SmartCalendar.parse(expected) == null) return
+                            current.finish()
+                            openCalendar(expected)
                         }
                         null -> Unit
                     }

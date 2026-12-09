@@ -19,6 +19,22 @@ class SmartCalculationTest {
         }
         assertTrue(requireNotNull(SmartCalculation.evaluate("1 / 3")).approximate)
     }
+    @Test fun keyboardMultiplication() {
+        val cases = mapOf(
+            "100x4.5" to "450", "100X4.5" to "450", "100 x 4,5" to "450",
+            "100x4,5x4,5" to "2025", "2 x (3+4)" to "14", "2+3x4" to "14",
+            "100×4.5" to "450", "100*4.5" to "450"
+        )
+        cases.forEach { (expression, expected) ->
+            val result = requireNotNull(SmartCalculation.evaluate(expression)) { expression }
+            assertEquals(expression, 0, result.value.compareTo(expected.toBigDecimal()))
+            assertFalse(expression, result.approximate)
+            assertFalse(expression, SmartActionDetector.canIdentify(expression))
+        }
+        listOf("Xiaomi", "x+2", "100x", "100x4.5 mm", "100x4.5 O-ring", "2xx3", "2x2=4", "1,000x2").forEach {
+            assertNull(it, SmartCalculation.evaluate(it))
+        }
+    }
     @Test fun rejectsAmbiguousOrInvalid() {
         listOf("2026-12-09", "09/12/2026", "12/5", "090-123-4567", "100 USD", "15 miles", "Hello", "1,000+2",
             "100+10%", "2(3)", "5%2", "1/0", "0^0", "2^13", "2^1.5", "123", "-12", "(1+2", "1+2=", "2+2 apples",
