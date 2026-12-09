@@ -69,6 +69,11 @@ internal class LinguaSenseSheetController(
         open("Smart Action", "Quy đổi đơn vị") { buildUnit(quantity) }
     }
 
+    fun showCalculation(text: String) {
+        val calculation = SmartCalculation.evaluate(text) ?: return
+        open("Smart Action", "Tính toán") { buildCalculation(text.trim(), calculation) }
+    }
+
     private fun open(title: String, subtitle: String? = null, build: Session.() -> Unit) {
         dismiss()
         if (activity.isFinishing || activity.isDestroyed || !BrowserLockPolicy.allowBrowserWindow(activity)) return
@@ -458,6 +463,33 @@ internal class LinguaSenseSheetController(
             }
             onStart = { translate() }
         }
+        fun buildCalculation(expression: String, calculation: SmartCalculation.Result) {
+            val sourceValue = value(expression, 20f)
+            val rounded = calculation.value.round(java.math.MathContext(16, java.math.RoundingMode.HALF_UP)).stripTrailingZeros()
+            val approximate = calculation.approximate || rounded.compareTo(calculation.value) != 0
+            val display = if (rounded.signum() != 0 && (rounded.abs() < BigDecimal("0.000001") || rounded.precision() - rounded.scale() > 16)) {
+                rounded.toEngineeringString().replace('.', ',')
+            } else NumberFormat.getNumberInstance(languageLocale).apply {
+                maximumFractionDigits = 32
+                isGroupingUsed = false
+            }.format(rounded)
+            val result = value((if (approximate) "≈ " else "") + display, 28f, true).apply {
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            val copy = button("Sao chép kết quả").apply { if (privateTab) visibility = View.GONE }
+            add(card("Biểu thức", sourceValue), 0)
+            add(card("Kết quả", result))
+            if (approximate) add(label("Kết quả đã được làm tròn.", 13f, true), 8)
+            add(copy)
+            copy.setOnClickListener {
+                if (active() && !privateTab) {
+                    (activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.setPrimaryClip(ClipData.newPlainText("Smart Action", display))
+                }
+            }
+            cleanup += { sourceValue.text = ""; result.text = ""; copy.setOnClickListener(null) }
+        }
+
         fun buildUnit(quantity: SmartUnits.Quantity) {
             var target = SmartUnits.defaultTarget(quantity.unit)
             val choices = SmartUnits.targets(quantity.unit)

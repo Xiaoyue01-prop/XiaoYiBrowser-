@@ -52,7 +52,8 @@ internal class SelectionPillController(
     private val toolbarOptions: SelectionToolbarOptions = SelectionToolbarOptions(),
     private val onWebSelection: (WebView, Boolean) -> Unit = { _, _ -> },
     private val openCurrency: (String) -> Unit = {},
-    private val openUnit: (String) -> Unit = {}
+    private val openUnit: (String) -> Unit = {},
+    private val openCalculation: (String) -> Unit = {}
 ) {
     private fun dp(v: Int) = (v * density + .5f).toInt()
     private fun traceSmart(event: String) {
@@ -280,6 +281,7 @@ internal class SelectionPillController(
             }
             val title = when (smartKind) {
                 SmartActionDetector.Kind.CURRENCY, SmartActionDetector.Kind.UNIT -> "Quy đổi"
+                SmartActionDetector.Kind.CALCULATE -> "Tính toán"
                 SmartActionDetector.Kind.TRANSLATE -> "Dịch"
                 null -> ""
             }
@@ -318,7 +320,8 @@ internal class SelectionPillController(
             val text = raw?.trim().orEmpty()
             val currency = SmartActionDetector.isCurrency(text)
             val unit = !currency && SmartUnits.parse(text) != null
-            if (!currency && !unit && !SmartActionDetector.canIdentify(text)) {
+            val calculation = !currency && !unit && SmartCalculation.evaluate(text) != null
+            if (!currency && !unit && !calculation && !SmartActionDetector.canIdentify(text)) {
                 smartThinking = false; syncSmartAction(); return
             }
             smartText = text
@@ -326,7 +329,7 @@ internal class SelectionPillController(
             smartThinking = true; syncSmartAction()
             smartJob = CoroutineScope(Dispatchers.Main).launch {
                 val language = try {
-                    if (currency || unit) null else withTimeoutOrNull(2500L) {
+                    if (currency || unit || calculation) null else withTimeoutOrNull(2500L) {
                         LinguaLanguageIdentifier.identifySelection(text, context)
                     }
                 } catch (e: CancellationException) { throw e }
@@ -356,6 +359,7 @@ internal class SelectionPillController(
                 smartKind = when {
                     currency -> SmartActionDetector.Kind.CURRENCY
                     unit -> SmartActionDetector.Kind.UNIT
+                    calculation -> SmartActionDetector.Kind.CALCULATE
                     language != null -> SmartActionDetector.Kind.TRANSLATE
                     else -> null
                 }
@@ -807,6 +811,11 @@ internal class SelectionPillController(
                             if (SmartUnits.parse(expected) == null) return
                             current.finish()
                             openUnit(expected)
+                        }
+                        SmartActionDetector.Kind.CALCULATE -> {
+                            if (SmartCalculation.evaluate(expected) == null) return
+                            current.finish()
+                            openCalculation(expected)
                         }
                         null -> Unit
                     }

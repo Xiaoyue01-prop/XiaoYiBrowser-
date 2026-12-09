@@ -211,6 +211,7 @@ class NativeSelectionLabActivity : Activity() {
                 translate = { _, _ -> Toast.makeText(this, "Dịch (đối chứng)", Toast.LENGTH_SHORT).show() },
                 openCurrency = { Toast.makeText(this, "Quy đổi (đối chứng)", Toast.LENGTH_SHORT).show() },
                 openUnit = { Toast.makeText(this, "Quy đổi đơn vị (đối chứng)", Toast.LENGTH_SHORT).show() },
+                openCalculation = { Toast.makeText(this, "Tính toán (đối chứng)", Toast.LENGTH_SHORT).show() },
                 search = { Toast.makeText(this, "Tìm kiếm (đối chứng)", Toast.LENGTH_SHORT).show() },
                 message = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
                 toolbarOptions = mode.toolbarOptions { event ->

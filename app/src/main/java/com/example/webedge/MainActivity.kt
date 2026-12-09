@@ -530,6 +530,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             translate = { value, language -> if (::menu.isInitialized) menu.showSelectedTranslation(value, language) },
             openCurrency = { value -> if (::menu.isInitialized) menu.showSelectedCurrency(value) },
             openUnit = { value -> if (::menu.isInitialized) menu.showSelectedUnit(value) },
+            openCalculation = { value -> if (::menu.isInitialized) menu.showSelectedCalculation(value) },
             search = { value -> openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value)) },
             message = ::toast,
             onWebSelection = { owner, started ->
@@ -1143,6 +1144,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             translateSelection = { value, language -> if (::menu.isInitialized) menu.showSelectedTranslation(value, language) },
             currencySelection = { value -> if (::menu.isInitialized) menu.showSelectedCurrency(value) },
             unitSelection = { value -> if (::menu.isInitialized) menu.showSelectedUnit(value) },
+            calculationSelection = { value -> if (::menu.isInitialized) menu.showSelectedCalculation(value) },
             searchSelection = { value ->
                 readerModeController?.exit(immediate = true)
                 openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value))

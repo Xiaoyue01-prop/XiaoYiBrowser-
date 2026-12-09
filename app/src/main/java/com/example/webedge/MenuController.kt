@@ -618,6 +618,7 @@ class MenuController(
     fun showSelectedTranslation(text: String, language: String? = null) = linguaSheet.showSmartAction(text, language)
     fun showSelectedCurrency(text: String) = linguaSheet.showSmartAction(text, currency = true)
     fun showSelectedUnit(text: String) = linguaSheet.showUnit(text)
+    fun showSelectedCalculation(text: String) = linguaSheet.showCalculation(text)
 
     fun close() {
         val layer = menuLayer ?: return
