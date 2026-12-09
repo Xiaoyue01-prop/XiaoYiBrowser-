@@ -3,6 +3,7 @@
     <!-- Device-bound secrets cannot be restored without their original Keystore keys.
          Also exclude old plaintext values until first successful migration. -->
     <cloud-backup>
+        <exclude domain="sharedpref" path="smart_currency_rates.xml" />
         <exclude domain="sharedpref" path="summit_football.xml" />
         <exclude domain="sharedpref" path="summit_translate.xml" />
         <exclude domain="sharedpref" path="edge.xml" />
@@ -14,6 +15,7 @@
         <exclude domain="sharedpref" path="summit_notify_saved_releases.xml" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="sharedpref" path="smart_currency_rates.xml" />
         <exclude domain="sharedpref" path="summit_football.xml" />
         <exclude domain="sharedpref" path="summit_translate.xml" />
         <exclude domain="sharedpref" path="edge.xml" />

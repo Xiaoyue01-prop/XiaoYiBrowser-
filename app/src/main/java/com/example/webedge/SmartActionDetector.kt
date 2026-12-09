@@ -9,15 +9,14 @@ internal object SmartActionDetector {
     // Explicit codes/symbols only; bare $/¥/kr are ambiguous across currencies.
     private const val CURRENCY = "(?:TWD|NT\\$|USD|US\\$|EUR|GBP|JPY|CNY|RMB|HKD|HK\\$|SGD|SG\\$|AUD|AU\\$|CAD|CA\\$|KRW|THB|VND|₫|€|£|₩|฿|INR|₹|CHF|NZD|MYR|IDR|PHP|₱|RUB|₽)"
     // A single amount, optional sign, decimal or conventional thousands separators.
-    // Actual numerical interpretation and rate conversion are deliberately deferred.
+    // The same explicit amount syntax is used to reject multiple monetary targets.
     private const val AMOUNT = "[+\\-−]?(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\\.[0-9]{1,2})?|[0-9]{1,3}(?:\\.[0-9]{3})+(?:,[0-9]{1,2})?|[0-9]{1,12}(?:[.,][0-9]{1,2})?)"
     private const val SPACE = "[ \\u00A0\\u202F]*"
-    private val money = Regex("(?:$CURRENCY$SPACE$AMOUNT|$AMOUNT$SPACE$CURRENCY)", RegexOption.IGNORE_CASE)
 
     private val link = Regex("(?i)(?:https?://|www\\.|[^\\s@]+@[^\\s@]+\\.[^\\s@]+)")
     private val multipleMoney = Regex("(?:$CURRENCY$SPACE$AMOUNT|$AMOUNT$SPACE$CURRENCY)", RegexOption.IGNORE_CASE)
 
-    fun isCurrency(text: String): Boolean = text.length <= MAX_SELECTION && money.matches(text.trim())
+    fun isCurrency(text: String): Boolean = SmartCurrency.parse(text) != null
 
     fun canIdentify(raw: String): Boolean {
         if (raw.length > MAX_SELECTION) return false
