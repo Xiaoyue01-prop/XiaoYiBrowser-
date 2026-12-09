@@ -82,6 +82,8 @@ class BrowserBottomSheet(
         onPageToneChanged: ((Int?) -> Unit)? = null,
         /** Cho phép thêm nút vào tiêu đề / nổi trên sheet (vd. viên ba chấm bên phải, nút xóa kính ở góc dưới). */
         onChromeReady: ((Chrome) -> Unit)? = null,
+        /** Optional subtitle uses the existing header; other sheets remain unchanged. */
+        subtitle: String? = null,
         /** Chạm nút X hoặc bấm Back: trả true nếu đã tự xử lý (vd. thoát chế độ chọn) thì sheet không đóng. */
         onCloseRequest: (() -> Boolean)? = null
     ) {
@@ -167,13 +169,23 @@ class BrowserBottomSheet(
                 marginStart = dp(16)
             }
         )
+        fun headerText(color: Int? = GlassSystem.currentPageBackground()): CharSequence {
+            if (subtitle.isNullOrBlank()) return title
+            val text = android.text.SpannableString("$title\n$subtitle")
+            val start = title.length + 1
+            val flags = android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            text.setSpan(android.text.style.RelativeSizeSpan(.72f), start, text.length, flags)
+            text.setSpan(android.text.style.TypefaceSpan(android.graphics.Typeface.DEFAULT), start, text.length, flags)
+            text.setSpan(android.text.style.ForegroundColorSpan(GlassSystem.pageSecondaryText(color)), start, text.length, flags)
+            return text
+        }
         val titleView = TextView(activity).apply {
-            text = title
-            textSize = 17f
+            text = headerText()
+            textSize = if (subtitle.isNullOrBlank()) 17f else 19f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             GlassSystem.setGlassTextPalette(this)
             gravity = Gravity.CENTER
-            maxLines = 1
+            maxLines = if (subtitle.isNullOrBlank()) 1 else 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         header.addView(
@@ -338,6 +350,7 @@ class BrowserBottomSheet(
             }
             (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
             dlg.window?.let { BrowserSheetMotion.configureWindow(it, windowRoot, dark) }
+            if (!subtitle.isNullOrBlank()) titleView.text = headerText(color)
             onPageToneChanged?.invoke(color)
             sheet.invalidate()
         }
