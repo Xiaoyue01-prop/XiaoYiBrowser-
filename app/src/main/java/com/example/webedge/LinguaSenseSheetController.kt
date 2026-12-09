@@ -1,5 +1,8 @@
 package com.example.webedge
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -9,6 +12,7 @@ import android.net.Uri
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
+import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -283,27 +287,42 @@ internal class LinguaSenseSheetController(
             val retry = button("Thử lại").apply { visibility = View.GONE }
             val copy = button("Sao chép bản dịch").apply { visibility = if (privateTab) View.GONE else View.VISIBLE }
             var busy = false
+            var swapping = false
+            var swapAnimator: ValueAnimator? = null
             var translated: String? = null
             var sourceText = selected
             fun updatePickerButtons() {
                 from.text = "${name(source)} ▾"; to.text = "${name(target)} ▾"
             }
             fun updateControls() {
-                listOf(from, to, swap, retry).forEach { it.isEnabled = !busy; it.alpha = if (busy) .55f else 1f }
-                swap.isEnabled = !busy && !translated.isNullOrBlank()
-                swap.alpha = if (swap.isEnabled) 1f else .45f
-                copy.isEnabled = !privateTab && !busy && !translated.isNullOrBlank()
+                listOf(from, to, swap, retry).forEach { it.isEnabled = !busy && !swapping; it.alpha = if (busy) .55f else 1f }
+                swap.isEnabled = !busy && !swapping && !translated.isNullOrBlank()
+                swap.alpha = if (swap.isEnabled || swapping) 1f else .45f
+                copy.isEnabled = !privateTab && !busy && !swapping && !translated.isNullOrBlank()
                 copy.alpha = if (copy.isEnabled) 1f else .45f
             }
             fun message(text: String, retryable: Boolean = false) {
-                status.text = text; status.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
+                // Routine progress stays inside the result card; it must not insert a row above Copy.
+                status.text = if (retryable) text else ""
+                status.visibility = if (retryable && text.isNotBlank()) View.VISIBLE else View.GONE
                 retry.visibility = if (retryable) View.VISIBLE else View.GONE
+                if (!retryable && text.isNotBlank()) result.text = text
             }
-            fun publish(text: String) { translated = text; result.text = text; message("") }
+            fun publish(text: String) {
+                translated = text; result.text = text; message("")
+                result.animate().cancel()
+                if (ValueAnimator.areAnimatorsEnabled()) {
+                    result.alpha = 0f; result.translationY = dp(6).toFloat()
+                    result.animate().alpha(1f).translationY(0f).setDuration(220L)
+                        .setInterpolator(PathInterpolator(.25f, .65f, .25f, 1f)).start()
+                } else { result.alpha = 1f; result.translationY = 0f }
+            }
             fun translate(consent: Boolean = false) {
-                if (!active() || busy) return
+                if (!active() || busy || swapping) return
                 val src = source; val dst = target; val text = sourceText
-                translated = null; result.text = "…"; busy = true; updateControls()
+                result.animate().cancel(); result.alpha = 1f; result.translationY = 0f
+                result.minimumHeight = maxOf(result.minimumHeight, result.height)
+                translated = null; busy = true; updateControls()
                 message("Đang dịch…")
                 work.launch {
                     try {
@@ -339,34 +358,87 @@ internal class LinguaSenseSheetController(
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) { if (active()) { result.text = "Chưa có bản dịch"; message("Không thể dịch (${e.javaClass.simpleName}). Hãy thử lại.", true) } }
                     catch (e: LinkageError) { if (active()) { result.text = "Chưa có bản dịch"; message("Không khởi tạo được thư viện dịch (${e.javaClass.simpleName}).", true) } }
-                    finally { if (active()) { busy = false; updateControls() } }
+                    finally { if (active()) { result.minimumHeight = 0; busy = false; updateControls() } }
                 }
             }
             fun choose(isSource: Boolean) {
-                if (!active() || busy) return
+                if (!active() || busy || swapping) return
                 owner.choose(if (isSource) "Ngôn ngữ gốc" else "Ngôn ngữ đích", languages.map { name(it) }, languages.indexOf(if (isSource) source else target)) { i ->
-                    if (active() && !busy && i in languages.indices) {
+                    if (active() && !busy && !swapping && i in languages.indices) {
                         if (isSource) source = languages[i] else target = languages[i]
                         updatePickerButtons(); translate()
                     }
                 }
             }
             from.setOnClickListener { choose(true) }; to.setOnClickListener { choose(false) }
+            fun resetSwapMotion() {
+                listOf(from, to, swap, sourceValue, result).forEach {
+                    it.translationX = 0f; it.translationY = 0f; it.rotation = 0f; it.alpha = 1f
+                }
+            }
             swap.setOnClickListener {
-                if (active() && !busy && !translated.isNullOrBlank()) {
-                    sourceText = translated.orEmpty(); sourceValue.text = sourceText
+                val nextText = translated
+                if (!active() || busy || swapping || nextText.isNullOrBlank()) return@setOnClickListener
+                fun applySwap() {
+                    sourceText = nextText; sourceValue.text = sourceText
                     val previous = source; source = target; target = previous
-                    updatePickerButtons(); translate()
+                    updatePickerButtons()
+                }
+                if (!ValueAnimator.areAnimatorsEnabled() || !from.isLaidOut || !to.isLaidOut) {
+                    applySwap(); translate(); return@setOnClickListener
+                }
+                result.animate().cancel(); result.alpha = 1f; result.translationY = 0f
+                swapping = true; updateControls()
+                val distance = (to.left + to.width / 2f) - (from.left + from.width / 2f)
+                val lift = dp(8).toFloat(); val slide = dp(12).toFloat()
+                var changed = false
+                var cancelled = false
+                result.minimumHeight = maxOf(result.minimumHeight, result.height)
+                sourceValue.minimumHeight = maxOf(sourceValue.minimumHeight, sourceValue.height)
+                swapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 450L
+                    interpolator = PathInterpolator(.25f, .65f, .25f, 1f)
+                    addUpdateListener { animator ->
+                        val f = animator.animatedValue as Float
+                        val arc = kotlin.math.sin(Math.PI * f).toFloat()
+                        from.translationX = distance * f; to.translationX = -distance * f
+                        from.translationY = -lift * arc; to.translationY = lift * arc
+                        from.alpha = 1f - .65f * arc; to.alpha = from.alpha
+                        swap.rotation = 180f * f
+                        if (f >= .5f && !changed) {
+                            changed = true
+                            // Old output becomes the new input; do not present the old input as a verified reverse translation.
+                            sourceValue.text = nextText
+                            result.text = "Đang dịch…"
+                        }
+                        val phase = if (f < .5f) f * 2f else (1f - f) * 2f
+                        sourceValue.alpha = 1f - phase; result.alpha = sourceValue.alpha
+                        sourceValue.translationY = -slide * phase; result.translationY = slide * phase
+                    }
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                        override fun onAnimationEnd(animation: Animator) {
+                            swapAnimator = null
+                            resetSwapMotion()
+                            swapping = false
+                            sourceValue.minimumHeight = 0
+                            if (cancelled || !active()) { result.minimumHeight = 0; return }
+                            applySwap()
+                            translate()
+                        }
+                    })
+                    start()
                 }
             }
             retry.setOnClickListener { translate() }
             copy.setOnClickListener {
-                if (active() && !privateTab && !busy) translated?.let {
+                if (active() && !privateTab && !busy && !swapping) translated?.let {
                     (activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(ClipData.newPlainText("Smart Action", it))
                 }
             }
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                clipChildren = false; clipToPadding = false
                 addView(from, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(swap, LinearLayout.LayoutParams(dp(36), -2))
                 addView(to, LinearLayout.LayoutParams(0, -2, 1f))
@@ -374,7 +446,11 @@ internal class LinguaSenseSheetController(
             add(row, 0); add(card("Văn bản gốc", sourceValue)); add(card("Bản dịch", result))
             add(status, 8); add(retry, 8); add(copy)
             updatePickerButtons(); updateControls()
-            cleanup += { sourceText = ""; translated = null; sourceValue.text = ""; result.text = "" }
+            cleanup += {
+                swapAnimator?.cancel(); swapAnimator = null
+                result.animate().cancel()
+                sourceText = ""; translated = null; sourceValue.text = ""; result.text = ""
+            }
             onStart = { translate() }
         }
         fun buildCurrency(initialText: String) {
