@@ -27,10 +27,26 @@ internal object SmartCalendar {
     private const val TIME = "[0-9]{1,2}:[0-9]{2}"
     private val dateFirst = Regex("(?i)^(ngày +)?($DATE)(?:(?: +(?:lúc +)?|T)($TIME))?$")
     private val timeFirst = Regex("(?i)^($TIME) +(ngày +)?($DATE)$")
+    // Google Vietnamese snippets and written Vietnamese dates have an explicit day/month order.
+    private const val VI_DATE = "(?:ngày +)?([0-9]{1,2}) +(?:tháng|thg\\.?) +([0-9]{1,2})(?: *, *| +(?:năm +)?)([0-9]{4})"
+    private val viDateFirst = Regex("(?i)^$VI_DATE(?: +(?:lúc +)?($TIME))?$")
+    private val viTimeFirst = Regex("(?i)^($TIME) +$VI_DATE$")
+
+    private fun normalizeVietnameseDate(text: String): String {
+        viDateFirst.matchEntire(text)?.let { match ->
+            val (day, month, year, time) = match.destructured
+            return "ngày $day/$month/$year" + if (time.isEmpty()) "" else " lúc $time"
+        }
+        viTimeFirst.matchEntire(text)?.let { match ->
+            val (time, day, month, year) = match.destructured
+            return "$time ngày $day/$month/$year"
+        }
+        return text
+    }
 
     fun parse(raw: String): Event? {
         if (raw.length > 80) return null
-        val text = raw.trim().replace('\u00a0', ' ').replace('\u202f', ' ')
+        val text = normalizeVietnameseDate(raw.trim().replace('\u00a0', ' ').replace('\u202f', ' '))
         val first = dateFirst.matchEntire(text)
         val second = if (first == null) timeFirst.matchEntire(text) else null
         if (first == null && second == null) return null
