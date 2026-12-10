@@ -35,13 +35,20 @@ internal open class LiquidGlassBlurView(
     private var effectWidth = 0
     private var effectHeight = 0
     private var transientBlurDp: Float? = null
+    private var localBackdropBlurDp: Float? = null
+
+    /** Per-instance sampling strength, independent of material tint and the optical pass. */
+    fun configureLocalBackdropBlur(blurDp: Float) {
+        localBackdropBlurDp = blurDp
+        setBlurRadius(blurDp * density)
+    }
     private var movingContour: LiquidGeometry.Contour? = null
     private var movingGain = 1f
 
     /** Readable local material for transient cards, never changes toolbar or menu glass. */
     fun configureTransientMaterial(blurDp: Float) {
         transientBlurDp = blurDp
-        setBlurRadius((if (opticalActive) blurDp else TRANSIENT_FALLBACK_BLUR_DP) * density)
+        setBlurRadius((localBackdropBlurDp ?: if (opticalActive) blurDp else TRANSIENT_FALLBACK_BLUR_DP) * density)
         applyMaterialTint()
     }
 
@@ -88,7 +95,7 @@ internal open class LiquidGlassBlurView(
     private fun clearOpticalEffect() {
         if (opticalActive) {
             setRenderEffect(null)
-            setBlurRadius((if (transientBlurDp != null) TRANSIENT_FALLBACK_BLUR_DP else GlassSystem.GLASS_BLUR_RADIUS_DP) * density)
+            setBlurRadius((localBackdropBlurDp ?: if (transientBlurDp != null) TRANSIENT_FALLBACK_BLUR_DP else GlassSystem.GLASS_BLUR_RADIUS_DP) * density)
             opticalActive = false
             applyMaterialTint()
         }
@@ -124,7 +131,7 @@ internal open class LiquidGlassBlurView(
             val newlyInstalled = !opticalActive
             opticalActive = true
             if (newlyInstalled) {
-                setBlurRadius((transientBlurDp ?: OPTICAL_BLUR_RADIUS_DP) * density)
+                setBlurRadius((localBackdropBlurDp ?: transientBlurDp ?: OPTICAL_BLUR_RADIUS_DP) * density)
                 applyMaterialTint()
             }
             effectWidth = width

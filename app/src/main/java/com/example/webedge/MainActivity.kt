@@ -86,6 +86,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var fullscreenVideoController: BrowserFullscreenController? = null
     private lateinit var webPermissions: WebPermissionController
     private lateinit var blurTarget: BlurTarget
+    private lateinit var addressMenuBackdrop: BlurTarget
     private var screenTranslate: ScreenTranslateController? = null
     private var pageTranslate: PageTranslateController? = null
     private val urlPillFrame: FrameLayout get() = toolbar.urlPillFrame
@@ -720,11 +721,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             this@MainActivity.toast("Đã sao chép")
         }
         override fun showAddressMenu(anchor: View, rawX: Float, actions: List<ContextMenuController.Action>) {
-            // Danh sách gợi ý (kính nằm ngoài BlurTarget) bị làm mờ trực tiếp khi menu mở trên nó.
-            val under = buildList<View> {
-                if (::suggestionSurface.isInitialized) add(suggestionSurface)
-            }
-            contextMenuController?.showAboveView(anchor, rawX, actions, under)
+            // Only the floating edit menu samples the composite web + suggestions layer.
+            contextMenuController?.showAboveView(anchor, rawX, actions, addressMenuBackdrop)
         }
         override fun dismissAddressMenu() { contextMenuController?.dismiss() }
     }
@@ -959,7 +957,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         root.isFocusable = true
         root.isFocusableInTouchMode = true
 
-        // BlurTarget wraps the web content; glass surfaces are siblings above it.
+        // Inner target: web only. Outer target: the lower chrome and Suggestions,
+        // but NEVER the address context menu which samples this outer target.
+        addressMenuBackdrop = BlurTarget(this)
+        root.addView(addressMenuBackdrop, FrameLayout.LayoutParams(-1, -1))
         blurTarget = BlurTarget(this)
         ambientBottom = AmbientBottomView(this).apply { visibility = View.GONE; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         blurTarget.addView(ambientBottom, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
@@ -987,7 +988,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 builder.build()
             }
         }
-        root.addView(blurTarget, FrameLayout.LayoutParams(-1, -1))
+        addressMenuBackdrop.addView(blurTarget, FrameLayout.LayoutParams(-1, -1))
         // Lớp chuyển trang nằm trong blurTarget, ngay trên/dưới WebView, để kính mờ lấy đúng nền khi trang đang trượt.
         pageTransition = PageTransitionController(blurTarget) { pageBg }
         // Trang chủ ở chế độ tối: nền dự phòng (khi chưa có ảnh chụp) là màu tối, không phải trắng.
@@ -1016,7 +1017,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         // Chỉ báo kéo-để-tải-lại bằng kính mờ; thêm ngay trên trang, dưới mọi lớp giao diện khác.
         pullRefresh = PullToRefreshController(
             context = this,
-            host = root,
+            host = addressMenuBackdrop,
             blurTarget = blurTarget,
             density = d,
             isNight = isNight,
@@ -1039,15 +1040,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             this, blurTarget, GlassSystem.Preset.ADDRESS_BAR, d, isNight
         )
         urlPillFrame.addView(urlPillBlur, 0, FrameLayout.LayoutParams(-1, -1))
-        root.addView(topFadeController.view, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
-        root.addView(bottomFade, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
+        addressMenuBackdrop.addView(topFadeController.view, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
+        addressMenuBackdrop.addView(bottomFade, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
         suggestionSurface = FrameLayout(this).apply {
             visibility = View.GONE
             addView(GlassSystem.createBlurView(this@MainActivity, blurTarget, GlassSystem.Preset.SUGGESTIONS, d, isNight),
                 FrameLayout.LayoutParams(-1,-1))
             addView(suggestBox, FrameLayout.LayoutParams(-1,-2))
         }
-        root.addView(suggestionSurface, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        addressMenuBackdrop.addView(suggestionSurface, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         GlassSystem.bindGlassForegroundHost(suggestBox)
         root.addView(bar, FrameLayout.LayoutParams(-1, dp(BOTTOM_BAR_HEIGHT_DP), Gravity.BOTTOM))
         fullscreenContainer = FrameLayout(this).apply {

@@ -32,7 +32,10 @@ internal class TabDestinationPreview(
         } ?: return
         val current = tabs.getActive()?.webView ?: return
         val host = current.parent as? FrameLayout ?: return
-        val index = root.indexOfChild(host)
+        // The web sampler can be nested inside the composite address-menu target.
+        val previewHost = host.parent as? FrameLayout ?: return
+        if (previewHost !== root && previewHost.parent !== root) return
+        val index = previewHost.indexOfChild(host)
         if (index < 0 || !current.isAttachedToWindow || current.width <= 0 || current.height <= 0) return
         val params = current.layoutParams as? FrameLayout.LayoutParams ?: return
         val preview = ImageView(root.context).apply {
@@ -47,7 +50,7 @@ internal class TabDestinationPreview(
         layer = preview
         // Sibling of the web sampler, below browser chrome and MenuTabs: do not feed a
         // new page tone into the moving menu or the original Tab-button glass.
-        root.addView(preview, index + 1, FrameLayout.LayoutParams(params))
+        previewHost.addView(preview, index + 1, FrameLayout.LayoutParams(params))
     }
 
     fun syncOwner() {
@@ -125,7 +128,7 @@ internal class TabDestinationPreview(
         old?.let {
             it.animate().cancel()
             it.setImageDrawable(null)
-            if (it.parent === root) root.removeView(it)
+            (it.parent as? FrameLayout)?.removeView(it)
         }
         // Thumbnail ownership belongs to TabManager; never recycle it here.
     }
