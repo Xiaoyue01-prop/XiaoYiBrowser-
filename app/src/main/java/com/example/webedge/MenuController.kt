@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Animatable
@@ -28,6 +29,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnAttach
 import androidx.core.view.doOnDetach
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.lifecycleScope
 import eightbitlab.com.blurview.BlurTarget
 import kotlinx.coroutines.launch
@@ -41,6 +43,8 @@ interface MenuHost {
     val insetLeft: Int
     val insetRight: Int
     val imeBottom: Int
+    val dockEdge: DockEdge
+    fun onLandscapeDockChanged(): Boolean
 
     fun cookieManagerFor(view: WebView): CookieManager
     fun webStorageFor(view: WebView): WebStorage
@@ -111,6 +115,7 @@ class MenuController(
     }
 
     private var menuLayer: FrameLayout? = null
+    private var closingMenuLayer: FrameLayout? = null
     private var menuCard: FrameLayout? = null
     internal val openCard: View? get() = menuCard
     private var menuBackAction: (() -> Unit)? = null
@@ -309,13 +314,14 @@ class MenuController(
     }
 
     private fun coverMinWidthPx(): Int {
-        if (toolbarCompact || kind == Kind.PAGE) return 0
+        if (host.dockEdge.isSide || toolbarCompact || kind == Kind.PAGE) return 0
         val o = activeOrigin?.let { LiquidMotionEngine.boundsOnScreen(it) } ?: return 0
         val c = coverView?.let { LiquidMotionEngine.boundsOnScreen(it) } ?: return 0
         return (o.right - c.left).toInt() + dp(6)
     }
 
     val isOpen: Boolean get() = menuLayer != null
+    val hasClosingMenu: Boolean get() = closingMenuLayer != null
 
     /** Nút Back của hệ thống: lùi một trang trong menu, hoặc đóng nếu đang ở trang chính. */
     fun handleBack() {
@@ -392,7 +398,6 @@ class MenuController(
         layer.setOnClickListener { close() }
 
         val card = MenuCardLayout(activity).apply {
-            maxHeightPx = (activity.resources.displayMetrics.heightPixels * Constants.MENU_MAX_HEIGHT_FRACTION).toInt()
             // Vỏ trong suốt cắt góc cho lớp kính bên trong.
             background = GlassSystem.create(GlassSystem.Preset.MENU_CARD, d, isNight())
             clipToOutline = true
@@ -464,7 +469,7 @@ class MenuController(
             )
             // Đoạn 2: ngay sau đó viên thuốc bị hút vào khung nảy trên không.
             // Menu trang nằm đè lên viên thuốc nên không hút nó (và orb) vào thẻ như menu ba chấm.
-            if (morphing && kind == Kind.MAIN) startPillAbsorb(card)
+            if (morphing && kind == Kind.MAIN && !host.dockEdge.isSide) startPillAbsorb(card)
             if (!morphing) {
                 restorePillNow()
                 card.pivotX = card.width.toFloat()
@@ -590,6 +595,7 @@ class MenuController(
     fun destroy() {
         if (organizerDelegate.isInitialized()) organizer.destroy()
         dismissTranslationBanner()
+        discardClosingMenu()
         val layer = menuLayer
         val card = menuCard
         menuLayer = null
@@ -623,7 +629,16 @@ class MenuController(
     fun showSelectedMaps(text: String) = linguaSheet.showMaps(text)
     fun showSelectedNotes(text: String) = linguaSheet.showNotes(text)
 
-    fun close() {
+    private fun discardClosingMenu() {
+        val layer = closingMenuLayer ?: return
+        closingMenuLayer = null
+        layer.getChildAt(0)?.let(LiquidMotionEngine::cancel)
+        root.removeView(layer)
+        restorePillNow()
+    }
+
+    fun close(immediate: Boolean = false) {
+        if (immediate) discardClosingMenu()
         val layer = menuLayer ?: return
         val card = menuCard
         menuLayer = null
@@ -633,7 +648,8 @@ class MenuController(
         menuAnimationStarted = false
         menuWasOpenBeforeCompact = false
         compactFallback = null
-        if (card == null) {
+        if (immediate || card == null) {
+            card?.let(LiquidMotionEngine::cancel)
             restorePillNow()
             root.removeView(layer)
             onVisibilityChanged()
@@ -654,7 +670,9 @@ class MenuController(
         }
         // Thu hồi: co ngược về nút ba chấm đã bung ra.
         syncBlurFor(600)
+        closingMenuLayer = layer
         LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
+            if (closingMenuLayer === layer) closingMenuLayer = null
             root.removeView(layer)
             // Thẻ đã về lại nút: viên thuốc nảy ra trước, orb nảy ra sau.
             returnAbsorbed()
@@ -677,10 +695,29 @@ class MenuController(
     fun relayout() {
         relayoutTranslationBanner()
         val layer = menuLayer ?: return
-        val card = menuCard ?: return
-        layer.setPadding(0, host.insetTop + dp(12), 0, 0)
+        val card = menuCard as? MenuCardLayout ?: return
+        val top = host.insetTop + dp(12)
+        layer.setPadding(0, top, 0, 0)
         val lp = card.layoutParams as FrameLayout.LayoutParams
         val originBounds = activeOrigin?.takeIf { !toolbarCompact }?.let { LiquidMotionEngine.boundsOnScreen(it) }
+        if (host.dockEdge.isSide && originBounds != null && root.width > 0) {
+            val location = IntArray(2).also(root::getLocationOnScreen)
+            val gap = dp(8)
+            val left = originBounds.left.toInt() - location[0] - gap
+            val right = originBounds.right.toInt() - location[0] + gap
+            val safeLeft = host.insetLeft + gap
+            val safeRight = root.width - host.insetRight - gap
+            lp.gravity = Gravity.LEFT or Gravity.BOTTOM
+            lp.leftMargin = DockLayout.inwardLeft(host.dockEdge, left, right, pageWidthPx).coerceAtLeast(safeLeft)
+            lp.rightMargin = maxOf(0, root.width - safeRight)
+            val floor = maxOf(host.insetBottom, host.imeBottom) + dp(8)
+            val available = (root.height - top - floor).coerceAtLeast(1)
+            val centerY = originBounds.centerY().toInt() - location[1]
+            lp.bottomMargin = maxOf(floor, root.height - centerY - available / 2)
+            card.maxHeightPx = (root.height - top - lp.bottomMargin).coerceAtLeast(1)
+            card.layoutParams = lp
+            return
+        }
         if (originBounds != null && root.width > 0 && root.height > 0) {
             // Neo góc dưới-phải của thẻ vào đúng góc dưới-phải của nút ba chấm: thẻ mọc lên trên và sang
             // trái, phủ luôn thanh dưới. Khung nút nằm gọn trong khung thẻ nên morph là nút lớn dần thành
@@ -713,6 +750,12 @@ class MenuController(
             lp.rightMargin = host.insetRight + dp(14)
             lp.bottomMargin = maxOf(host.insetBottom, host.imeBottom) + dp(10) + dp(Constants.BOTTOM_BAR_HEIGHT_DP) + dp(8)
         }
+        val metrics = activity.resources.displayMetrics
+        val height = root.height.takeIf { it > 0 } ?: metrics.heightPixels
+        val available = (height - top - lp.bottomMargin).coerceAtLeast(1)
+        card.maxHeightPx = if (activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            available
+        } else minOf(available, (metrics.heightPixels * Constants.MENU_MAX_HEIGHT_FRACTION).toInt())
         card.layoutParams = lp
     }
 
@@ -720,7 +763,14 @@ class MenuController(
     private fun setMenuPage(page: View, widthDp: Int, animate: Boolean) {
         val layer = menuLayer ?: return
         val card = menuCard as? MenuCardLayout ?: return
-        val maxW = activity.resources.displayMetrics.widthPixels - dp(28) - host.insetLeft - host.insetRight
+        val width = root.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
+        val anchor = activeOrigin?.let(LiquidMotionEngine::boundsOnScreen)
+        val maxW = if (host.dockEdge.isSide && anchor != null) {
+            val location = IntArray(2).also(root::getLocationOnScreen)
+            DockLayout.inwardSpace(host.dockEdge, anchor.left.toInt() - location[0],
+                anchor.right.toInt() - location[0], host.insetLeft + dp(8), width - host.insetRight - dp(8))
+                .minus(dp(8)).coerceAtLeast(1)
+        } else (width - dp(28) - host.insetLeft - host.insetRight).coerceAtLeast(1)
         val w = maxOf(minOf(dp(widthDp), maxW), minOf(coverMinWidthPx(), maxW))
         pageWidthPx = w
         // Trang mới có thể rộng hơn trang cũ: đặt lại lề phải ngay để thẻ không tràn sang trái.
@@ -737,7 +787,9 @@ class MenuController(
             }
             card.addView(page, FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT))
             page.alpha = 0f
-            page.postDelayed({ AnimationSystem.fade(page, 1f, AnimationSystem.SETTLE) }, 40L)
+            page.postDelayed({
+                if (page.isAttachedToWindow) AnimationSystem.fade(page, 1f, AnimationSystem.SETTLE)
+            }, 40L)
             card.animateSizeFrom(oldW, oldH)
             syncBlurFor(900)
         } else {
@@ -1016,7 +1068,20 @@ class MenuController(
             icon.setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(color)))
             cancel.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(color)))
         }
-        LiquidMotionEngine.enter(card, offsetDp = -64f, preset = LiquidMotionEngine.Preset.BANNER)
+        val origin = if (host.dockEdge.isSide) pageOriginView?.let(LiquidMotionEngine::boundsOnScreen) else null
+        if (origin == null) {
+            LiquidMotionEngine.enter(card, offsetDp = -64f, preset = LiquidMotionEngine.Preset.BANNER)
+        } else {
+            card.alpha = 0f
+            card.doOnLayout {
+                if (translationBannerCard === card) {
+                    card.alpha = 1f
+                    LiquidMotionEngine.open(card, origin = null, originRect = origin,
+                        endCornerRadiusPx = dp(22).toFloat(), glass = card.getChildAt(0),
+                        contentViews = { listOf(content) }, preset = LiquidMotionEngine.Preset.BANNER)
+                }
+            }
+        }
     }
 
     private fun relayoutTranslationBanner() {
@@ -1027,6 +1092,16 @@ class MenuController(
         lp.topMargin = maxOf(host.insetTop, system?.top ?: 0) + dp(12)
         lp.leftMargin = maxOf(host.insetLeft, system?.left ?: 0) + dp(14)
         lp.rightMargin = maxOf(host.insetRight, system?.right ?: 0) + dp(14)
+        val source = if (host.dockEdge.isSide) pageOriginView?.let(LiquidMotionEngine::boundsOnScreen) else null
+        if (source != null && root.width > 0) {
+            val location = IntArray(2).also(root::getLocationOnScreen)
+            val left = source.left.toInt() - location[0] - dp(8)
+            val right = source.right.toInt() - location[0] + dp(8)
+            val width = DockLayout.inwardSpace(host.dockEdge, left, right, lp.leftMargin, root.width - lp.rightMargin)
+            lp.width = width.coerceIn(1, dp(440))
+            lp.gravity = Gravity.LEFT or Gravity.TOP
+            lp.leftMargin = DockLayout.inwardLeft(host.dockEdge, left, right, lp.width).coerceAtLeast(lp.leftMargin)
+        }
         card.layoutParams = lp
     }
 
@@ -1912,6 +1987,9 @@ class MenuController(
         }
 
         addRow("Công cụ tìm kiếm", engines[store.searchEngine], fg) { chooseEngine() }
+        val dockPreference = store.landscapeDockPreference
+        val dockLabel = if (dockPreference == LandscapeDockPreference.LEFT) "Trái" else "Phải"
+        addRow("Vị trí thanh công cụ khi xoay ngang", dockLabel, fg) { chooseLandscapeDock() }
         addRow("Test Live Update", "DEMO", fg) { showNotifyMeProbe() }
         // Selection Lab is declared and compiled only in the debug source set.
         if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
@@ -1971,6 +2049,20 @@ class MenuController(
                 }
             }
         }
+    }
+
+    private fun chooseLandscapeDock() {
+        val p = makePanel("Vị trí thanh công cụ khi xoay ngang", null, 340) { showSettings() }
+        val current = DockLayout.edge(true, store.landscapeDockPreference)
+        for (side in listOf(LandscapeDockPreference.LEFT, LandscapeDockPreference.RIGHT)) {
+            val selected = current == DockLayout.edge(true, side)
+            val row = createChoiceRow(activity, d, side.label, selected) {
+                store.landscapeDockPreference = side
+                if (!host.onLandscapeDockChanged()) showSettings()
+            }
+            p.body.addView(row, LinearLayout.LayoutParams(-1, dp(52)))
+        }
+        showPanel(p)
     }
 
     private fun chooseEngine() {

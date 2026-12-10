@@ -23,7 +23,8 @@ internal class AnchoredChoiceMenu(
     private val root: FrameLayout,
     private val target: BlurTarget,
     private val density: Float,
-    private val surface: View? = null
+    private val surface: View? = null,
+    private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM }
 ) {
     private data class Geometry(
         val viewport: Bounds,
@@ -91,8 +92,11 @@ internal class AnchoredChoiceMenu(
         if (labels.isEmpty()) return false
         val initial = geometry(anchor) ?: return false
         val paint = TextView(context).apply { textSize = 15f }.paint
-        val bounds = AnchoredChoiceMenuPlacement.place(density, initial.viewport, initial.anchor,
-            initial.surfaceTop, labels.maxOf { paint.measureText(it).toInt() }, labels.size) ?: return false
+        val edge = dockEdge()
+        val labelWidth = labels.maxOf { paint.measureText(it).toInt() }
+        fun place(direction: DockEdge) = AnchoredChoiceMenuPlacement.place(density, initial.viewport,
+            initial.anchor, initial.surfaceTop, labelWidth, labels.size, direction)
+        val bounds = (place(edge) ?: if (edge.isSide) place(DockEdge.BOTTOM) else null) ?: return false
         val layer = FrameLayout(context).apply {
             setOnClickListener { close() }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO

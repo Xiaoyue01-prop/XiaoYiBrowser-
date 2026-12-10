@@ -3,11 +3,14 @@ package com.example.webedge
 import android.content.Context
 import android.view.View
 import android.webkit.WebView
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 
 /** Trạng thái của Activity mà [PageEdgeController] cần đọc (chỉ đọc, không sửa). */
 interface PageEdgeHost {
     val density: Float
     val insetTop: Int
+    val dockEdge: DockEdge get() = DockEdge.BOTTOM
     val insetBottom: Int
     val imeBottom: Int
     val barHidden: Boolean
@@ -42,7 +45,7 @@ class PageEdgeController(
         val adaptive = host.isAdaptiveViewport
         val insetCss = if (adaptive) 0 else (host.insetTop / d).toInt()
         // Giữ khoảng cuộn cuối trang theo toolbar mở rộng để thanh thu gọn không làm bố cục nhảy.
-        val scrollBottom = if (adaptive || host.imeBottom > 0 || host.isFullscreenVideoShowing) 0
+        val scrollBottom = if (adaptive || host.dockEdge.isSide || host.imeBottom > 0 || host.isFullscreenVideoShowing) 0
             else ((host.insetBottom + dp(bottomBarHeightDp + 16)) / d).toInt()
         val mode = if (host.isEdgeMode && !adaptive) "1" else "0"
         val bottom = bottomReserveCss()
@@ -71,12 +74,12 @@ class PageEdgeController(
     // Chỉ ẩn thanh điều hướng của website khi viên thuốc thực sự ở trạng thái thu gọn.
     // Khi bàn phím, FindBar hoặc video toàn màn hình chiếm UI thì không giữ trạng thái compact cũ.
     private fun shouldHideWebsiteBottomNav(): Boolean =
-        !host.isAdaptiveViewport && host.barHidden && host.barPresent && !host.isFullscreenVideoShowing
+        !host.dockEdge.isSide && !host.isAdaptiveViewport && host.barHidden && host.barPresent && !host.isFullscreenVideoShowing
 
     // Khoảng (px CSS) từ mép dưới WebView lên tới đỉnh thanh địa chỉ nổi. Các thanh cố định ở đáy trang
     // được nâng lên đúng khoảng này để không bị thanh địa chỉ đè lên, giống Safari.
     private fun bottomReserveCss(): Int {
-        if (host.isAdaptiveViewport || !host.hasBar || !host.barPresent || host.isFullscreenVideoShowing) return 0
+        if (host.dockEdge.isSide || host.isAdaptiveViewport || !host.hasBar || !host.barPresent || host.isFullscreenVideoShowing) return 0
         val half = dp(bottomBarHeightDp) / 2f
         val barTop = maxOf(host.insetBottom, host.imeBottom) + dp(10) + half +
             half * (if (host.barHidden) 0.62f else 1f) + dp(Constants.WEB_TOOLBAR_GAP_DP)
@@ -105,6 +108,18 @@ class PageEdgeController(
         val height = pill.height * 0.62f / d
         return "window.__edgePillX=$x;window.__edgePillY=$y;" +
             "window.__edgePillW=$width;window.__edgePillH=$height;"
+    }
+
+    /** WebView can expose side insets through safe-area-inset-left/right. The WebView itself stays edge-to-edge. */
+    internal fun sideWindowInsets(window: WindowInsetsCompat, safe: DockLayout.Insets, addressEditing: Boolean): WindowInsetsCompat {
+        val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        val builder = WindowInsetsCompat.Builder(window)
+            .setInsets(types, Insets.of(safe.left, safe.top, safe.right, safe.bottom))
+        if (addressEditing) {
+            builder.setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+            builder.setVisible(WindowInsetsCompat.Type.ime(), false)
+        }
+        return builder.build()
     }
 
     fun pushBottomReserve() {

@@ -63,6 +63,7 @@ internal class ReaderModeController(
     private val bottomInset: () -> Int,
     private val leftInset: () -> Int,
     private val rightInset: () -> Int,
+    private val dockEdge: () -> DockEdge,
     private val autoHide: () -> Boolean,
     private val toast: (String) -> Unit,
     /** Hộp thoại nhập chữ (dùng để xin API key dịch). onResult nhận null khi người dùng hủy. */
@@ -366,10 +367,16 @@ internal class ReaderModeController(
         return true
     }
 
+    fun dismissMenusForRotation() {
+        dismissSpeechChoices()
+        closeSelection()
+        closeSurface(immediate = true)
+    }
+
     fun updateInsets() {
         val current = overlay ?: return
         val scroll = scrollView ?: return
-        scroll.setPadding(0, topInset() + dp(22), 0, bottomInset() + dp(96))
+        scroll.setPadding(leftInset(), topInset() + dp(22), rightInset(), bottomInset() + dp(96))
         toolbar?.let { view ->
             (view.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 applyBarMargins(lp)
@@ -378,7 +385,7 @@ internal class ReaderModeController(
         }
         surface?.let { s ->
             (s.card.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                applySurfaceMargins(lp, s.fromStart)
+                applySurfaceMargins(lp, s.fromStart, s.origin)
                 s.card.layoutParams = lp
             }
         }
@@ -519,7 +526,7 @@ internal class ReaderModeController(
             isFillViewport = false
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            setPadding(0, topInset() + dp(22), 0, bottomInset() + dp(96))
+            setPadding(leftInset(), topInset() + dp(22), rightInset(), bottomInset() + dp(96))
         }
         scrollView = scroll
         val content = LinearLayout(activity).apply {
@@ -810,13 +817,43 @@ internal class ReaderModeController(
     }
 
     private fun applyBarMargins(lp: FrameLayout.LayoutParams) {
+        val edge = dockEdge()
         lp.leftMargin = leftInset() + dp(14)
         lp.rightMargin = rightInset() + dp(14)
         lp.bottomMargin = bottomInset() + dp(10)
+        lp.gravity = Gravity.BOTTOM or when (edge) {
+            DockEdge.LEFT -> Gravity.LEFT
+            DockEdge.RIGHT -> Gravity.RIGHT
+            DockEdge.BOTTOM -> Gravity.START
+        }
+        val width = root.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
+        lp.width = if (edge.isSide) minOf(dp(360), (width - lp.leftMargin - lp.rightMargin).coerceAtLeast(1)) else -1
     }
 
-    private fun applySurfaceMargins(lp: FrameLayout.LayoutParams, fromStart: Boolean) {
-        if (fromStart) lp.leftMargin = leftInset() + dp(14) else lp.rightMargin = rightInset() + dp(14)
+    private fun availableInward(origin: View): Int? {
+        val edge = dockEdge()
+        if (!edge.isSide) return null
+        val bounds = LiquidMotionEngine.boundsOnScreen(origin) ?: return null
+        val location = IntArray(2).also(root::getLocationOnScreen)
+        return DockLayout.inwardSpace(edge, bounds.left.toInt() - location[0], bounds.right.toInt() - location[0],
+            leftInset() + dp(12), root.width - rightInset() - dp(12)) - dp(6)
+    }
+
+    private fun applySurfaceMargins(lp: FrameLayout.LayoutParams, fromStart: Boolean, origin: View) {
+        val edge = dockEdge()
+        val bounds = if (edge.isSide) LiquidMotionEngine.boundsOnScreen(origin) else null
+        val inward = availableInward(origin)
+        if (bounds != null && inward != null && inward >= dp(150)) {
+            val location = IntArray(2).also(root::getLocationOnScreen)
+            lp.gravity = Gravity.LEFT or Gravity.BOTTOM
+            lp.leftMargin = DockLayout.inwardLeft(edge, bounds.left.toInt() - location[0] - dp(6),
+                bounds.right.toInt() - location[0] + dp(6), lp.width)
+            lp.rightMargin = 0
+        } else {
+            lp.gravity = Gravity.BOTTOM or if (fromStart) Gravity.START else Gravity.END
+            lp.leftMargin = if (fromStart) leftInset() + dp(14) else 0
+            lp.rightMargin = if (fromStart) 0 else rightInset() + dp(14)
+        }
         lp.bottomMargin = bottomInset() + dp(10)
     }
 
@@ -877,7 +914,8 @@ internal class ReaderModeController(
             addView(content, FrameLayout.LayoutParams(-1, -2))
         }
         val available = (if (layer.width > 0) layer.width else root.width) - leftInset() - rightInset() - dp(28)
-        val width = minOf(dp(widthDp), available).coerceAtLeast(1)
+        val inward = availableInward(origin)?.takeIf { it >= dp(150) }
+        val width = minOf(dp(widthDp), available, inward ?: available).coerceAtLeast(1)
         content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         if (content.measuredHeight <= maxMenuHeight) {
@@ -888,7 +926,7 @@ internal class ReaderModeController(
             width, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or (if (fromStart) Gravity.START else Gravity.END)
         )
-        applySurfaceMargins(lp, fromStart)
+        applySurfaceMargins(lp, fromStart, origin)
         layer.addView(card, lp)
         card.bringToFront()
 
@@ -1363,7 +1401,7 @@ internal class ReaderModeController(
         val state = surface ?: return
         if (exiting || state.closing || !LiquidMotionEngine.acceptsInput(state.card)) return
 
-        val menu = speechChoiceMenu ?: AnchoredChoiceMenu(layer, target, density).also { speechChoiceMenu = it }
+        val menu = speechChoiceMenu ?: AnchoredChoiceMenu(layer, target, density, dockEdge = dockEdge).also { speechChoiceMenu = it }
         val shown = menu.show(anchor, heading, labels, selected) { index ->
             closeSurface()
             onChoice(index)

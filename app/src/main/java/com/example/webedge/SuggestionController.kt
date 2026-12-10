@@ -49,10 +49,15 @@ internal class SuggestionController(
         }
     }
 
-    fun hide() {
+    fun hide(immediate: Boolean = false) {
         requestJob?.cancel()
         requestJob = null
-        hideUi()
+        if (immediate) {
+            isShown = false
+            LiquidMotionEngine.cancel(surface)
+            surface.visibility = View.GONE
+            container.removeAllViews()
+        } else hideUi()
     }
 
     fun destroy() {

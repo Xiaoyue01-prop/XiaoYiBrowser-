@@ -261,6 +261,10 @@ class Store private constructor(context: Context) {
     var autoHideBar: Boolean
     get() = sp.getBoolean("autohide", true)
     set(v) { sp.edit().putBoolean("autohide", v).apply() }
+    internal var landscapeDockPreference: LandscapeDockPreference
+        get() = LandscapeDockPreference.fromStored(sp.getString("landscape_dock_side", null))
+        set(value) { sp.edit().putString("landscape_dock_side", value.name).apply() }
+
     @Synchronized
     fun saveTabs(tabs: List<PersistedTab>) {
         if (ProtectedRecords.failed || !ProtectedRecords.readable(sp, "saved_tabs")) return

@@ -37,13 +37,29 @@ class AnchoredChoiceMenuPlacementTest {
         val aboveKeyboard = Bounds(12, 36, 388, 480)
         val anchor = Bounds(300, 400, 348, 448)
         assertEquals(Bounds(124, 261, 348, 394), place(1f, aboveKeyboard, anchor, aboveKeyboard.top, 90, 20))
-        val compact = Bounds(12, 36, 388, 225)
-        assertNull(place(1f, compact, Bounds(300, 160, 348, 208), compact.top, 90, 20))
+        val compact = Bounds(12, 36, 388, 130)
+        assertNull(place(1f, compact, Bounds(300, 80, 348, 128), compact.top, 90, 20))
+    }
+
+    @Test fun shortLandscapeShowsSeveralRowsAboveTheDock() {
+        val landscape = Bounds(46, 36, 788, 358)
+        val anchor = Bounds(680, 300, 728, 348)
+        assertEquals(Bounds(504, 101, 728, 294), place(1f, landscape, anchor, landscape.top, 90, 20))
+        assertEquals(Bounds(504, 200, 728, 358), place(1f, landscape, anchor, 200, 90, 20))
     }
 
     @Test fun dpDimensionsScaleWithDensity() {
         val larger = Bounds(24, 72, 776, 1528)
         val anchor = Bounds(560, 200, 656, 296)
         assertEquals(Bounds(208, 308, 656, 524), place(2f, larger, anchor, larger.top, 180, 2))
+    }
+
+    @Test fun landscapeMenuOpensInwardFromEitherRail() {
+        val landscape = Bounds(40, 28, 770, 340)
+        val right = Bounds(704, 256, 752, 304)
+        val left = Bounds(48, 256, 96, 304)
+        assertEquals(Bounds(474, 184, 698, 340), place(1f, landscape, right, landscape.top, 90, 3, DockEdge.RIGHT))
+        assertEquals(Bounds(102, 184, 326, 340), place(1f, landscape, left, landscape.top, 90, 3, DockEdge.LEFT))
+        assertNull(place(1f, landscape, left, landscape.top, 90, 3, DockEdge.RIGHT))
     }
 }

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -16,6 +17,8 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
 import android.webkit.WebStorage
@@ -27,6 +30,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -102,7 +106,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     } }
 
-    private fun adaptiveBottomReserve(): Int = if (::web.isInitialized && ::ambientBottom.isInitialized &&
+    private fun adaptiveBottomReserve(): Int = if (!dockEdge.isSide && ::web.isInitialized && ::ambientBottom.isInitialized &&
         toolbar.isCreated && adaptiveViewport.isAdaptive(web) && barPresent && !isFullscreenVideoShowing() &&
         addressIme.pageBottom == 0 && readerModeController?.isActive != true && !isInPictureInPictureMode) {
         // Keep a stable boundary above the expanded toolbar, including clearance for its controls.
@@ -114,8 +118,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val lp = web.layoutParams as? FrameLayout.LayoutParams ?: return
         val reserve = adaptiveBottomReserve()
         val visible = reserve > 0
-        val top = if (visible || !store.edgeMode) insetTop else 0
+        val top = if (!dockEdge.isSide && (visible || !store.edgeMode)) insetTop else 0
         val bottom = maxOf(addressIme.pageBottom, reserve)
+        updatePageBackdrop()
         // Size the layout viewport itself so fixed elements, viewport units and scroll snap share its bounds.
         if (lp.topMargin != top || lp.bottomMargin != bottom) {
             lp.topMargin = top
@@ -188,7 +193,37 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var insetBottom = 0
     private var insetLeft = 0
     private var insetRight = 0
+    private var gestureInsetLeft = 0
+    private var gestureInsetRight = 0
+    private var dockEdge = DockEdge.BOTTOM
+
+    private fun dockInsets() = DockLayout.Insets(insetLeft, insetTop, insetRight, insetBottom)
+
+    private fun dockControlInsets(): DockLayout.Insets = dockInsets().copy(
+        left = maxOf(insetLeft, gestureInsetLeft), right = maxOf(insetRight, gestureInsetRight)
+    )
+
+    private fun sideDockInsets(): DockLayout.Insets {
+        val insets = dockInsets()
+        return if (dockEdge.isSide && !isFullscreenVideoShowing() && !isInPictureInPictureMode &&
+            readerModeController?.isActive != true) {
+            val controls = dockControlInsets()
+            val safe = if (dockEdge == DockEdge.LEFT) insets.copy(left = controls.left) else insets.copy(right = controls.right)
+            DockLayout.sideReserve(dockEdge, safe, dp(DockLayout.TOUCH_DP), dp(DockLayout.SIDE_GAP_DP))
+        } else insets
+    }
     private val addressIme = AddressImeMotion()
+    private var layoutOrientation = Configuration.ORIENTATION_UNDEFINED
+    private var layoutRotation: Int? = null
+    private val dockDisplayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (!isActivityDestroyed && root.display?.displayId == displayId && dismissRotatedSurfaces()) {
+                ViewCompat.requestApplyInsets(root)
+            }
+        }
+    }
     // Keep the system's delivered inset for existing consumers; the toolbar uses the animated one.
     private val imeBottom: Int get() = addressIme.targetBottom
 
@@ -309,6 +344,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             GlassSystem.setPageBackground(color, window.decorView)
             topFadeController.refreshPalette()
             if (::ambientBottom.isInitialized && ambientBottom.visibility == View.VISIBLE) applyAdaptiveLayout()
+            else if (dockEdge.isSide) updatePageBackdrop()
         }
     }
 
@@ -425,7 +461,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 insecure = view.url?.startsWith("http://", ignoreCase = true) == true
             )
         override fun showDomain() = this@MainActivity.showDomain()
-        override fun setBarHidden(hide: Boolean) = this@MainActivity.setBarHidden(hide)
+        override fun setBarHidden(hide: Boolean) {
+            if (dockEdge.isSide && !hide && readerModeController?.isActive != true) toolbar.revealDockAfterNavigation()
+            else this@MainActivity.setBarHidden(hide)
+        }
         override fun updateNav() = this@MainActivity.updateNav()
         override fun injectInsets() = pageEdge.injectInsets()
         override fun adaptiveStart(view: WebView, url: String) {
@@ -555,6 +594,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override val insetLeft: Int get() = this@MainActivity.insetLeft
         override val insetRight: Int get() = this@MainActivity.insetRight
         override val imeBottom: Int get() = this@MainActivity.imeBottom
+        override val dockEdge: DockEdge get() = this@MainActivity.dockEdge
+        override fun onLandscapeDockChanged(): Boolean {
+            if (!updateDockEdge()) return false
+            applyInsets()
+            return true
+        }
 
         override fun cookieManagerFor(view: WebView): CookieManager {
             val isPrivate = tabManager.getForWebView(view)?.isPrivate == true
@@ -632,6 +677,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             isNight = { isNight },
             bottomInset = { maxOf(insetBottom, imeBottom) },
             bottomBarHeightDp = BOTTOM_BAR_HEIGHT_DP,
+            dockEdge = { dockEdge },
+            sideInsets = ::sideDockInsets,
             onOpen = { origin -> openReader(origin) }
         )
     }
@@ -665,6 +712,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         host = object : PageEdgeHost {
             override val density: Float get() = d
             override val insetTop: Int get() = this@MainActivity.insetTop
+            override val dockEdge: DockEdge get() = this@MainActivity.dockEdge
             override val insetBottom: Int get() = this@MainActivity.insetBottom
             override val imeBottom: Int get() = addressIme.pageBottom
             override val barHidden: Boolean get() = this@MainActivity.barHidden
@@ -703,6 +751,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override val blurTarget: BlurTarget get() = this@MainActivity.blurTarget
         override val rootView: View get() = root
         override val bottomFade: View get() = this@MainActivity.bottomFade
+        override val canChangeRailOnScroll: Boolean
+            get() = hasWindowFocus() && !isLockUiActive() && imeBottom == 0 && overlaysIdle() &&
+                !toolbar.isSideAddressShowing && orbController?.isOpen != true &&
+                contextMenuController?.isShowing != true && (!this@MainActivity::menu.isInitialized || !menu.hasClosingMenu)
         override val isMenuOpen: Boolean
             get() = this@MainActivity::menu.isInitialized && menu.isOpen
         override val isFindBarShown: Boolean get() = findBarController.isShown
@@ -781,16 +833,89 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     }
 
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        browserChoiceMenu?.dismiss()
-        readerModeController?.dismissSpeechChoices()
         updateSecureRecentsAppearance(BrowserLockPolicy.enabled(this))
-        if (readerModeController?.isActive == true) {
-            WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.statusBars())
-            readerModeController?.updateInsets()
-        } else {
-            fullscreenVideoController?.reapplyImmersiveIfShowing()
+        if (!::root.isInitialized) return
+        dismissRotatedSurfaces()
+        updateDockEdge()
+        updateEditorImeOptions()
+        ViewCompat.requestApplyInsets(root)
+        applyInsets()
+        if (!isLockUiActive()) {
+            if (readerModeController?.isActive == true) {
+                WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                fullscreenVideoController?.reapplyImmersiveIfShowing()
+            }
+        }
+    }
+
+    private fun dismissRotatedSurfaces(): Boolean {
+        val orientation = resources.configuration.orientation
+        val rotation = root.display?.rotation
+        val changed = orientation != layoutOrientation ||
+            (rotation != null && layoutRotation != null && rotation != layoutRotation)
+        layoutOrientation = orientation
+        if (rotation != null) layoutRotation = rotation
+        if (!changed) return false
+
+        browserChoiceMenu?.dismiss()
+        readerModeController?.dismissMenusForRotation()
+        menu.dismissTranslationBanner()
+        menu.close(immediate = true)
+        contextMenuController?.dismiss(animate = false)
+        contextMenuController?.closeVisual()
+        selectionPill.close()
+        suggestionController.hide(immediate = true)
+        tabSwitcherController.dismissForRotation()
+        dismissBrowserWindowsForRotation()
+        pageTransition.cancelNow()
+        tabSwipe.cancelNow()
+        if (dockEdge.isSide) toolbar.resetSideAddressForLayout()
+        readerSuggestion.dismiss(animate = false)
+        orbController?.dismissForRotation()
+        pillBackdropSampler?.reset()
+        if (!isLockUiActive() && readerModeController?.isActive != true &&
+            !isFullscreenVideoShowing() && !isInPictureInPictureMode) {
+            setBarHidden(false)
+        }
+        return true
+    }
+
+    private fun updateDockEdge(): Boolean {
+        val edge = DockLayout.edge(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
+            store.landscapeDockPreference)
+        if (edge == dockEdge) return false
+        browserChoiceMenu?.dismiss()
+        menu.close(immediate = true)
+        orbController?.dismissForRotation()
+        dockEdge = edge
+        toolbar.setDockEdge(edge)
+        orbController?.setDockSlot(if (edge.isSide) toolbar.orbSlot else null)
+        orbController?.alignWith(if (edge.isSide) toolbar.orbSlot else backBtn)
+        pillBackdropSampler?.reset()
+        ViewCompat.requestApplyInsets(blurTarget)
+        return true
+    }
+
+    private fun updatePageBackdrop() {
+        val fallback = if (store.webDarkMode) 0xFF141416.toInt() else pageBg
+        val color = if (dockEdge.isSide) pageBackgrounds[web]?.color ?: initialPageTone(web.url) ?: pageBg
+            else fallback
+        if ((root.background as? ColorDrawable)?.color != color) root.setBackgroundColor(color)
+    }
+
+    private fun updateEditorImeOptions() {
+        val inlineFlags = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        for (editor in listOf(urlBar, findBarController.input)) {
+            val existing = editor.imeOptions
+            val updated = if (landscape) existing or inlineFlags else existing and inlineFlags.inv()
+            if (updated != existing) {
+                editor.imeOptions = updated
+                if (editor.hasFocus()) getSystemService(InputMethodManager::class.java)?.restartInput(editor)
+            }
         }
     }
 
@@ -972,7 +1097,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         // báo cho WebView inset trên/dưới bằng 0, nếu không trang tự thêm đệm safe-area (dock dày hơn).
         ViewCompat.setOnApplyWindowInsetsListener(blurTarget) { _, insets ->
             val adaptive = adaptiveBottomReserve() > 0
-            if (!adaptive && !addressIme.addressSession) {
+            if (dockEdge.isSide) {
+                pageEdge.sideWindowInsets(insets, sideDockInsets(), addressIme.addressSession)
+            } else if (!adaptive && !addressIme.addressSession) {
                 selectionSmooth.apply(web, insets, insetBottom, dp(SelectionSmoothPolicy.RESERVE_DP),
                     adaptive, addressIme.addressSession, selectionSmoothProviderMajor)
             } else {
@@ -1027,7 +1154,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             iconColor = fg,
             webProvider = { if (::web.isInitialized) web else null },
             canStart = {
-                !selectionPill.hasActiveSession && !isFullscreenVideoShowing() && !isInPictureInPictureMode && !urlBar.hasFocus() &&
+                !selectionPill.hasActiveSession && !isFullscreenVideoShowing() && !isInPictureInPictureMode &&
+                    !urlBar.hasFocus() && !toolbar.isSideAddressShowing &&
                     !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing) &&
                     !(::menu.isInitialized && menu.isOpen)
             },
@@ -1049,11 +1177,16 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             visibility = View.GONE
             addView(GlassSystem.createBlurView(this@MainActivity, blurTarget, GlassSystem.Preset.SUGGESTIONS, d, isNight),
                 FrameLayout.LayoutParams(-1,-1))
-            addView(suggestBox, FrameLayout.LayoutParams(-1,-2))
+            val scroll = ScrollView(this@MainActivity).apply {
+                overScrollMode = View.OVER_SCROLL_NEVER
+                addView(suggestBox, FrameLayout.LayoutParams(-1, -2))
+            }
+            addView(scroll, FrameLayout.LayoutParams(-1, -2))
         }
         addressMenuBackdrop.addView(suggestionSurface, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         GlassSystem.bindGlassForegroundHost(suggestBox)
         root.addView(bar, FrameLayout.LayoutParams(-1, dp(BOTTOM_BAR_HEIGHT_DP), Gravity.BOTTOM))
+        toolbar.attachSideDock(root)
         fullscreenContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             visibility = View.GONE
@@ -1072,6 +1205,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             activePage = {
                 web.takeIf {
                     lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                        (!dockEdge.isSide || toolbar.isSideAddressShowing) &&
                         !isLockUiActive() && !isFullscreenVideoShowing() && !isInPictureInPictureMode &&
                         readerModeController?.isActive != true && !findBarController.isShown &&
                         contextMenuController?.isShowing != true && orbController?.isLiveCardShowing != true &&
@@ -1096,13 +1230,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var lastVideoAspect = 0f
 
     private fun createControllers() {
-        browserChoiceMenu = AnchoredChoiceMenu(root, blurTarget, d)
+        browserChoiceMenu = AnchoredChoiceMenu(root, blurTarget, d, dockEdge = { dockEdge })
         fullscreenVideoController = BrowserFullscreenController(
             activity = this,
             container = fullscreenContainer,
             pipController = pipController,
             onBottomReserveChanged = ::updateBottomReserve,
-            onOrbTemporarilyHidden = { hidden -> orbController?.setTemporarilyHidden(hidden) },
+            onOrbTemporarilyHidden = { hidden ->
+                if (dockEdge.isSide) syncOrbMenuVisibility() else orbController?.setTemporarilyHidden(hidden)
+            },
             onOrbVisibilitySync = ::syncOrbMenuVisibility,
             isHostDestroyed = { isActivityDestroyed },
             isLandscapeVideo = { lastVideoAspect == 0f || lastVideoAspect > 1f }
@@ -1137,6 +1273,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             bottomInset = { insetBottom },
             leftInset = { insetLeft },
             rightInset = { insetRight },
+            dockEdge = { dockEdge },
             toast = { msg -> toast(msg) },
             askText = { title, message, current, onResult ->
                 // glassDialog được tạo sau Reader, chỉ dùng khi người dùng bấm nên đã sẵn sàng.
@@ -1247,6 +1384,16 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     /** Lắng nghe insets hệ thống và nút Back. */
     private fun installWindowHandlers() {
+        layoutOrientation = resources.configuration.orientation
+        layoutRotation = root.display?.rotation
+        updateDockEdge()
+        updateEditorImeOptions()
+        getSystemService(DisplayManager::class.java)?.registerDisplayListener(dockDisplayListener, handler)
+        root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                layoutDock(addressIme.currentBottom)
+            }
+        }
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -1255,6 +1402,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             insetBottom = bars.bottom
             insetLeft = bars.left
             insetRight = bars.right
+            val gestures = insets.getInsets(WindowInsetsCompat.Type.systemGestures())
+            gestureInsetLeft = gestures.left
+            gestureInsetRight = gestures.right
+            dismissRotatedSurfaces()
+            updateDockEdge()
             addressIme.dispatch(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
             applyInsets()
             insets
@@ -1300,7 +1452,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             // Cử chỉ Back của hệ thống (vuốt từ cạnh trái/phải): trang trượt theo ngón tay như Safari.
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
-                if (screenTranslate?.isActive == true || orbController?.isLiveCardShowing == true || readerModeController?.isActive == true) return
+                if (screenTranslate?.isActive == true || orbController?.isLiveCardShowing == true ||
+                    dockEdge.isSide && orbController?.isOpen == true || readerModeController?.isActive == true) return
                 if (pageSwipeAvailable()) {
                     val sign = if (backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
                     pageTransition.beginSwipe(web, sign)
@@ -1320,6 +1473,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 if (::menu.isInitialized && menu.dismissTranslationBanner(animate = true)) return
                 if (screenTranslate?.stop() == true) return
                 if (orbController?.closeLiveCard() == true) return
+                if (dockEdge.isSide && orbController?.handleBack() == true) return
                 if (readerModeController?.handleBack() == true) return
                 if (glassDialog.isShowing) glassDialog.cancelCurrent()
                 else if (::tabSwitcherController.isInitialized && tabSwitcherController.isShowing) tabSwitcherController.close()
@@ -1328,7 +1482,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 else if (contextMenuController?.isShowing == true) contextMenuController?.dismiss()
                 else if (menu.isOpen) menu.handleBack()
                 else if (findBarController.isShown) closeFind()
-                else if (urlBar.hasFocus()) leaveEdit()
+                else if (urlBar.hasFocus() || toolbar.isSideAddressShowing) leaveEdit()
                 else if (web.canGoBack()) goBackAnimated()
                 else finish()
             }
@@ -1343,12 +1497,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     /** Vuốt viên thuốc để đổi tab: thanh đang hiện, không gõ địa chỉ và không có chuyển trang nào đang chạy. */
     private fun tabSwipeAvailable(): Boolean =
-        ::pageTransition.isInitialized && !pageTransition.isRunning && !barHidden && overlaysIdle()
+        !dockEdge.isSide && ::pageTransition.isInitialized && !pageTransition.isRunning && !barHidden && overlaysIdle()
 
     private fun overlaysIdle(): Boolean =
         readerModeController?.isActive != true &&
             !isFullscreenVideoShowing() && !isInPictureInPictureMode &&
-            browserChoiceMenu?.isShowing != true &&
+            browserChoiceMenu?.isShowing != true && !toolbar.isSideAddressShowing &&
             !(::glassDialog.isInitialized && glassDialog.isShowing) && !popup.isShowing &&
             !(::menu.isInitialized && (menu.isOpen || menu.isTranslationBannerShowing)) && !findBarController.isShown && !urlBar.hasFocus() &&
             !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing)
@@ -1391,9 +1545,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 activity = this, root = root, webProvider = { web },
                 captureBounds = {
                     val loc = IntArray(2); root.getLocationInWindow(loc)
-                    val bottomReserve = if (barPresent) dp(BOTTOM_BAR_HEIGHT_DP) + dp(10) + dp(Constants.WEB_TOOLBAR_GAP_DP) else 0
-                    android.graphics.Rect(loc[0] + insetLeft, loc[1] + insetTop,
-                        loc[0] + root.width - insetRight, loc[1] + root.height - insetBottom - bottomReserve)
+                    val safe = sideDockInsets()
+                    val bottomReserve = if (!dockEdge.isSide && barPresent) {
+                        dp(BOTTOM_BAR_HEIGHT_DP) + dp(10) + dp(Constants.WEB_TOOLBAR_GAP_DP)
+                    } else 0
+                    android.graphics.Rect(loc[0] + safe.left, loc[1] + safe.top,
+                        loc[0] + root.width - safe.right, loc[1] + root.height - safe.bottom - bottomReserve)
                 },
                 allowed = {
                     !isLockUiActive() && overlaysIdle() && contextMenuController?.isShowing != true && orbController?.isLiveCardShowing != true &&
@@ -1406,7 +1563,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val heading = "Live Translate sang tiếng Việt"
         val labels = ScreenTranslateController.scripts
         // The translation banner has closed. Prefer the page menu button that launched it.
-        val anchors = listOf(toolbar.pageMenuBtn, urlPillFrame, menuBtn)
+        val anchors = if (dockEdge.isSide) listOf(toolbar.pageMenuBtn, menuBtn, toolbar.sideSearchButton)
+            else listOf(toolbar.pageMenuBtn, urlPillFrame, menuBtn)
         if (anchors.none { it.alpha >= .5f && browserChoiceMenu?.show(it, heading, labels, 0, onChoice) == true }) {
             glassDialog.choose(heading, labels, 0, onChoice)
         }
@@ -1452,34 +1610,61 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     // ---------------- Insets / thanh trạng thái ----------------
 
     private fun applyInsets() {
-        val bottom = maxOf(insetBottom, addressIme.currentBottom) + dp(10)
-
-        val barLp = bar.layoutParams as FrameLayout.LayoutParams
-        barLp.leftMargin = insetLeft + dp(14)
-        barLp.rightMargin = insetRight + dp(14)
-        barLp.bottomMargin = bottom
-
-        val findLp = findBarController.container.layoutParams as FrameLayout.LayoutParams
-        findLp.leftMargin = insetLeft + dp(16)
-        findLp.rightMargin = insetRight + dp(16)
-        findLp.bottomMargin = bottom
-
-        val sugLp = suggestionSurface.layoutParams as FrameLayout.LayoutParams
-        sugLp.leftMargin = insetLeft + dp(16)
-        sugLp.rightMargin = insetRight + dp(16)
-        sugLp.bottomMargin = bottom + dp(BOTTOM_BAR_HEIGHT_DP) + dp(8)
-        suggestionSurface.layoutParams = sugLp
-
+        layoutDock(addressIme.currentBottom)
         positionBottomFade(addressIme.currentBottom)
-
         updateBarVisibility()
         topFadeController.update()
         if (::menu.isInitialized) menu.relayout()
-        root.requestLayout()
         readerModeController?.updateInsets()
         pageEdge.injectInsets()
     }
 
+    private fun layoutDock(currentIme: Int) {
+        val metrics = resources.displayMetrics
+        val width = root.width.takeIf { it > 0 } ?: metrics.widthPixels
+        val height = root.height.takeIf { it > 0 } ?: metrics.heightPixels
+        val insets = dockInsets()
+        fun move(view: View, left: Int, right: Int, bottom: Int, top: Int = 0,
+                 viewWidth: Int = -1, viewHeight: Int = view.layoutParams.height) {
+            val lp = view.layoutParams as FrameLayout.LayoutParams
+            if (lp.leftMargin == left && lp.rightMargin == right && lp.bottomMargin == bottom &&
+                lp.topMargin == top && lp.width == viewWidth && lp.height == viewHeight) return
+            lp.gravity = Gravity.LEFT or Gravity.BOTTOM
+            lp.setMargins(left, top, right, bottom)
+            lp.width = viewWidth
+            lp.height = viewHeight
+            view.layoutParams = lp
+        }
+        if (dockEdge.isSide) {
+            val touch = dp(DockLayout.TOUCH_DP)
+            val gap = dp(DockLayout.SIDE_GAP_DP)
+            val railGap = dp(DockLayout.RAIL_GAP_DP)
+            val position = DockLayout.side(dockEdge, width, height, dockControlInsets(), currentIme, touch, gap, railGap,
+                rows = toolbar.sideRailRows)
+            toolbar.updateSideDock(position, touch, railGap)
+            val safeLeft = insetLeft + gap
+            val safeRight = width - insetRight - gap
+            val anchorLeft = position.x - gap
+            val anchorRight = position.x + touch + gap
+            val available = DockLayout.inwardSpace(dockEdge, anchorLeft, anchorRight, safeLeft, safeRight)
+            val panelWidth = available.coerceIn(1, dp(540))
+            val panelLeft = DockLayout.inwardLeft(dockEdge, anchorLeft, anchorRight, panelWidth)
+                .coerceAtLeast(safeLeft)
+            move(bar, panelLeft, insetRight, position.bottom, viewWidth = panelWidth, viewHeight = touch)
+            move(findBarController.container, panelLeft, insetRight, position.bottom,
+                viewWidth = panelWidth, viewHeight = touch)
+            move(suggestionSurface, panelLeft, insetRight, position.bottom + touch + dp(8), insetTop + dp(8),
+                viewWidth = panelWidth)
+        } else {
+            val thickness = dp(BOTTOM_BAR_HEIGHT_DP)
+            val dock = DockLayout.bottom(height, insets, currentIme, thickness, dp(14), dp(10))
+            move(bar, dock.left, dock.right, dock.bottom, viewHeight = thickness)
+            move(findBarController.container, insetLeft + dp(16), insetRight + dp(16), dock.bottom,
+                viewHeight = dp(46))
+            move(suggestionSurface, insetLeft + dp(16), insetRight + dp(16),
+                dock.bottom + thickness + dp(8), insetTop + dp(8))
+        }
+    }
 
     /** Keep the same gradient footprint and move it with the address toolbar, rather than
      * stretching it over the keyboard's final height before the keyboard actually arrives. */
@@ -1497,23 +1682,21 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     /** Move the chrome with the actual IME frame; don't resize the WebView or inject JS here. */
     private fun applyImeOnly(currentIme: Int) {
-        val bottom = maxOf(insetBottom, currentIme) + dp(10)
-        fun move(view: View, margin: Int) {
-            val lp = view.layoutParams as FrameLayout.LayoutParams
-            if (lp.bottomMargin == margin) return
-            lp.bottomMargin = margin
-            view.requestLayout()
-        }
-        move(bar, bottom)
-        if (findBarController.hasContainer) move(findBarController.container, bottom)
-        if (::suggestionSurface.isInitialized) {
-            val sug = bottom + dp(BOTTOM_BAR_HEIGHT_DP) + dp(8)
-            move(suggestionSurface, sug)
-        }
+        layoutDock(currentIme)
         if (addressIme.addressSession) positionBottomFade(currentIme)
     }
 
     private fun syncOrbMenuVisibility() {
+        if (dockEdge.isSide) {
+            val visible = readerModeController?.isActive != true && !isFullscreenVideoShowing() &&
+                !isInPictureInPictureMode
+            val suppress = imeBottom > 0 || findBarController.isShown || toolbar.isSideAddressShowing
+            toolbar.syncSideVisibility(visible, suppress)
+            orbController?.setToolbarAvailable(visible)
+            orbController?.setTemporarilyHidden(suppress || !visible)
+            if (::menu.isInitialized) menu.setToolbarCompact(false, urlPillFrame)
+            return
+        }
         if (readerModeController?.isActive == true) {
             orbController?.setToolbarAvailable(false)
             orbController?.setTemporarilyHidden(true)
@@ -1562,7 +1745,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     // ---------------- Tìm trong trang ----------------
 
-    private fun openFind() = findBarController.open()
+    private fun openFind() = findBarController.open(
+        if (dockEdge.isSide) LiquidMotionEngine.boundsOnScreen(toolbar.pageMenuBtn) else null
+    )
 
     private fun closeFind() = findBarController.close()
 
@@ -2017,6 +2202,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!browserStarted) return
+        if (dockEdge.isSide) syncOrbMenuVisibility()
         if (::pipController.isInitialized) pipController.trace("modeChanged pip=$isInPictureInPictureMode state=${lifecycle.currentState}")
         if (!isInPictureInPictureMode && ::pipController.isInitialized) pipController.flushTrace()
         WebMediaHub.jsRunner?.invoke(mediaJs("pip($isInPictureInPictureMode)"))
@@ -2175,7 +2361,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     /** Mở Reader Module bằng nội dung trích xuất; WebView gốc và vị trí cuộn được giữ nguyên. */
-    private fun requestReaderMode() = openReader(null)
+    private fun requestReaderMode() = openReader(
+        null, originRect = if (dockEdge.isSide) LiquidMotionEngine.boundsOnScreen(menuBtn) else null
+    )
 
     /** [origin] khác null (banner gợi ý) thì Reader bung ra từ chính view đó và thu ngược về đó khi thoát. */
     private fun canOpenListeningSpace(): Boolean = !isActivityDestroyed && ::web.isInitialized &&
@@ -2286,6 +2474,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     private fun onReaderVisibilityChanged(active: Boolean) {
+        if (dockEdge.isSide) ViewCompat.requestApplyInsets(blurTarget)
         if (active) {
             if (::web.isInitialized) selectionPill.close()
             readerSuggestion.onReaderOpened()
@@ -2306,6 +2495,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             bottomFade.visibility = View.GONE
             orbController?.setToolbarAvailable(false)
             orbController?.setTemporarilyHidden(true)
+            if (dockEdge.isSide) syncOrbMenuVisibility()
             updateBottomReserve()
         } else {
             ReaderLiveUpdate.cancel(this)
@@ -2317,7 +2507,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             bottomFade.visibility = View.VISIBLE
             setBarHidden(readerBarWasHidden)
             bar.visibility = if (toolbar.barPresent) View.VISIBLE else View.INVISIBLE
-            if (toolbar.barPresent) {
+            if (!dockEdge.isSide && toolbar.barPresent) {
                 bar.alpha = 0f
                 bar.translationY = dp(12).toFloat()
                 AnimationSystem.spring(bar, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.MENU_MORPH)
@@ -2327,7 +2517,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             syncOrbMenuVisibility()
 
             // The browser address pill appears from the same small capsule that just returned from Reader.
-            if (toolbar.barPresent && !barHidden) {
+            if (!dockEdge.isSide && toolbar.barPresent && !barHidden) {
                 urlPillFrame.alpha = 0f
                 urlPillFrame.scaleX = 0.72f
                 urlPillFrame.scaleY = 0.82f
@@ -2414,6 +2604,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onForward = { goForwardAnimated() },
             onHome = { load(store.homeUrl) },
             onLiveMediaAction = ::onLiveMediaAction,
+            dockEdge = { dockEdge },
+            dockInsets = ::dockInsets,
             onOpenLive = { event ->
                 when (event.kind) {
                     LiveKind.DOWNLOAD -> menu.showLiveDownloads()
@@ -2428,7 +2620,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         // Menu ba chấm mở: orb thu vào viên thuốc trước, rồi viên thuốc mới bị menu hút vào.
         orbController?.absorbTarget = {
             // Menu trang nằm đè lên viên thuốc nên orb không thu vào viên thuốc.
-            if (::menu.isInitialized && menu.isOpen && !menu.isPageMenu && toolbar.isCreated) {
+            if (!dockEdge.isSide && ::menu.isInitialized && menu.isOpen && !menu.isPageMenu && toolbar.isCreated) {
                 LiquidMotionEngine.boundsOnScreen(urlPillFrame)?.let { android.graphics.PointF(it.centerX(), it.centerY()) }
             } else null
         }
@@ -2440,8 +2632,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onDestroy() {
         if (!browserStarted) { super.onDestroy(); return }
         isActivityDestroyed = true
+        getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(dockDisplayListener)
         browserChoiceMenu?.dismiss()
         browserChoiceMenu = null
+        toolbar.dispose()
         pageTranslate?.destroy()
         pageTranslate = null
         screenTranslate?.destroy()

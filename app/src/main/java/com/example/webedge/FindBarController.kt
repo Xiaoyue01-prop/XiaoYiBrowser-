@@ -2,6 +2,7 @@ package com.example.webedge
 
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.text.Editable
@@ -16,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.OneShotPreDrawListener
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import eightbitlab.com.blurview.BlurTarget
@@ -139,12 +141,25 @@ class FindBarController(
         return container
     }
 
-    fun open() {
+    fun open(origin: RectF? = null) {
         // Hide OrbMenu before requesting the keyboard so neither its ring nor its sub-buttons
         // can remain visible/touchable over FindBar during the IME animation.
         isShown = true
         container.visibility = View.VISIBLE
-        LiquidMotionEngine.enter(container, 16f, GlassSystem.Preset.FIND_BAR.radiusDp, LiquidMotionEngine.Preset.CAPSULE)
+        if (origin == null) {
+            LiquidMotionEngine.enter(container, 16f, GlassSystem.Preset.FIND_BAR.radiusDp, LiquidMotionEngine.Preset.CAPSULE)
+        } else {
+            container.alpha = 0f
+            OneShotPreDrawListener.add(container) {
+                if (isShown) {
+                    container.alpha = 1f
+                    LiquidMotionEngine.open(container, origin = null, originRect = origin,
+                        endCornerRadiusPx = dp(GlassSystem.Preset.FIND_BAR.radiusDp).toFloat(),
+                        glass = container.getChildAt(0), contentViews = { listOf(bar) },
+                        preset = LiquidMotionEngine.Preset.CAPSULE)
+                }
+            }
+        }
         hideOrbTemporarily()
         onVisibilityChanged()
         input.requestFocus()

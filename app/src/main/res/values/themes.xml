@@ -6,6 +6,10 @@
         <item name="android:colorAccent">#0A84FF</item>
     </style>
 
+    <style name="AppTheme.MainBrowser" parent="AppTheme">
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+    </style>
+
     <!-- Splash lúc mở app khi đã bật khóa: cùng màu trung bình của màn khóa (gradient đồng hồ + scrim 45%)
          và không icon, để không nháy trắng trước khi màn khóa hiện. Được chọn qua setSplashScreenTheme. -->
     <style name="AppTheme.LockSplash" parent="AppTheme">

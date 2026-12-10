@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.app.Dialog
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.MotionEvent
@@ -27,6 +28,7 @@ internal object BrowserSheetMotion {
      * padding đáy bù lại, nên nội dung vẫn cuộn tới sát đáy màn hình.
      */
     private val DETENT_FRACTIONS = floatArrayOf(0.5f, 0.75f, 1f)
+    private val SHORT_LANDSCAPE_DETENTS = floatArrayOf(0.64f, 0.80f, 1f)
     private const val DEFAULT_DETENT = 0 // nấc thấp nhất (0.5): mở mặc định ở đây, kéo lên để bung thêm
     private const val FULL_DETENT = 2
     private const val FLING_PROJECTION_S = 0.2f
@@ -49,7 +51,12 @@ internal object BrowserSheetMotion {
             return (sheet.resources.displayMetrics.heightPixels - top).coerceAtLeast(1).toFloat()
         }
 
-        private fun offsetOf(i: Int) = fullHeight() * (1f - DETENT_FRACTIONS[i])
+        private fun offsetOf(i: Int): Float {
+            val height = fullHeight()
+            val landscape = sheet.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val fractions = if (landscape && height < dp(420)) SHORT_LANDSCAPE_DETENTS else DETENT_FRACTIONS
+            return height * (1f - fractions[i])
+        }
 
         private fun applyPadding(offset: Float) {
             sheet.setPadding(0, 0, 0, imeBottom + offset.toInt())

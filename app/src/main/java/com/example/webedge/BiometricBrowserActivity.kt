@@ -155,6 +155,11 @@ abstract class BiometricBrowserActivity : ComponentActivity() {
 
     internal fun unregisterBrowserWindow(dialog: Dialog) { browserWindows.remove(dialog) }
 
+    /** Close transient browser windows whose geometry belongs to the previous rotation. */
+    protected fun dismissBrowserWindowsForRotation() {
+        browserWindows.values.toList().forEach { close -> close() }
+    }
+
     private fun updateCapturePolicy() {
         val blocked = isLockUiActive() || (BrowserLockPolicy.enabled(this) && !resumed)
         val flag = WindowManager.LayoutParams.FLAG_SECURE

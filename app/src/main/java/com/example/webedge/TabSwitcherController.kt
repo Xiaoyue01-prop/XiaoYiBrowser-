@@ -1,5 +1,6 @@
 package com.example.webedge
 
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.text.TextUtils
@@ -61,6 +62,7 @@ class TabSwitcherController(
     internal var samplingTarget: BlurTarget? = null
         private set
     private var activeClose: (() -> Unit)? = null
+    private var activeRotationDismiss: (() -> Unit)? = null
     private var previousLightStatusBars: Boolean? = null
     private var modeControl: GlassSystem.SegmentedControl? = null
 
@@ -70,6 +72,7 @@ class TabSwitcherController(
         closedTabsSheet.dismiss(immediate = true)
         destinationPreview.clear()
         activeClose = null
+        activeRotationDismiss = null
         modeControl = null
         previousLightStatusBars?.let { wasLight ->
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -84,6 +87,11 @@ class TabSwitcherController(
     }
 
     fun close() { activeClose?.invoke() }
+
+    fun dismissForRotation() {
+        destinationPreview.clear()
+        activeRotationDismiss?.invoke()
+    }
 
     /** Nút ✓ kiểu Safari: tròn đặc màu nhấn, dấu tick trắng đậm, to hơn các nút khác. */
     private fun createDoneButton(onClick: () -> Unit): FrameLayout {
@@ -321,6 +329,7 @@ class TabSwitcherController(
             if (container.parent === hostRoot) hostRoot.removeView(container)
             activeContainer = null
             activeClose = null
+            activeRotationDismiss = null
             modeControl = null
             previousLightStatusBars?.let { wasLight ->
                 WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -351,6 +360,21 @@ class TabSwitcherController(
         }
         activeContainer = container
         activeClose = { dismissAnimated() }
+        activeRotationDismiss = {
+            if (!closing) {
+                closing = true
+                beforeDismiss()
+            }
+            finishDismiss()
+        }
+
+        val configuration = activity.resources.configuration
+        val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val safeWindow = ViewCompat.getRootWindowInsets(hostRoot)?.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val width = hostRoot.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
+        val gridWidth = width - (safeWindow?.left ?: 0) - (safeWindow?.right ?: 0) - dp(24)
+        val columnCount = TabGridPacking.columnCount((gridWidth / activity.resources.displayMetrics.density).toInt(), landscape)
 
         val target = BlurTarget(activity)
         samplingTarget = target
@@ -507,7 +531,9 @@ class TabSwitcherController(
         header.addView(headWrap, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(header)
 
-        // Hai cột độc lập trong cùng vùng cuộn: thẻ có thể cao thấp khác nhau như Safari.
+        if (landscape) searchPill.keepKeyboardInline()
+
+        // Các cột độc lập cùng cuộn, với chiều cao từng thẻ giữ nguyên khi xếp lại.
         val scroll = ScrollView(activity).apply {
             isFillViewport = false
             clipToPadding = false
@@ -522,20 +548,17 @@ class TabSwitcherController(
             clipChildren = false
             clipToPadding = false
         }
-        val leftColumn = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
+        val gridColumns = List(columnCount) {
+            LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                clipChildren = false
+                clipToPadding = false
+                columns.addView(this, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
         }
-        val rightColumn = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
-        }
-        columns.addView(leftColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        columns.addView(rightColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        // Chiều cao xem trước xoay vòng để lưới hai cột so le kiểu Safari (cỡ gọn như bản cũ).
-        val previewHeights = intArrayOf(174, 214, 188, 156, 226, 180)
+        val previewHeights = if (landscape && configuration.screenHeightDp <= 420) {
+            intArrayOf(116, 138, 124, 104, 148, 120)
+        } else intArrayOf(174, 214, 188, 156, 226, 180)
         val cardViews = HashMap<Long, LinearLayout>()
         val closeViews = HashMap<Long, View>()
         val closingIds = HashSet<Long>()
@@ -573,16 +596,16 @@ class TabSwitcherController(
             countLabel?.text = "${tabManager.count()} tab"
         }
 
-        // Keep the existing staggered sizing, but repack both columns in tab order.
+        // Repack the existing staggered cards in tab order.
         // Reparent only cards that actually change slot; preserve their thumbnail and view state.
         fun placeCards(tabs: List<TabManager.Tab>) {
             val ids = tabs.map { it.id }.filter { it in cardViews && it in packingHeights }
-            val sides = TabGridPacking.columns(ids.map { packingHeights.getValue(it) })
-            val offsets = intArrayOf(0, 0)
+            val sides = TabGridPacking.columns(ids.map { packingHeights.getValue(it) }, gridColumns.size)
+            val offsets = IntArray(gridColumns.size)
             ids.forEachIndexed { index, id ->
                 val card = cardViews.getValue(id)
                 val side = sides[index]
-                val column = if (side == 0) leftColumn else rightColumn
+                val column = gridColumns[side]
                 val slot = offsets[side]++
                 if (column.getChildAt(slot) !== card) {
                     (card.parent as? ViewGroup)?.removeView(card)
@@ -594,7 +617,7 @@ class TabSwitcherController(
         }
 
         fun showEmptyCards() {
-            leftColumn.addView(TextView(activity).apply {
+            gridColumns.first().addView(TextView(activity).apply {
                 text = if (tabQuery.trim().isNotEmpty()) "Không tìm thấy tab nào" else "Nhóm này chưa có tab nào.\nBấm + để tạo tab mới."
                 textSize = 15f
                 setTextColor(GlassSystem.pageSecondaryText())
@@ -630,7 +653,7 @@ class TabSwitcherController(
                 finishedExits.clear()
                 closingIds.clear()
                 placeCards(survivors)
-                if (leftColumn.childCount == 0 && rightColumn.childCount == 0) showEmptyCards()
+                if (gridColumns.all { it.childCount == 0 }) showEmptyCards()
             }
         }
 
@@ -678,8 +701,7 @@ class TabSwitcherController(
         renderCards = render@{
             if (closing) return@render
             backdrop.syncOwner()
-            leftColumn.removeAllViews()
-            rightColumn.removeAllViews()
+            gridColumns.forEach { it.removeAllViews() }
             finishedExits.values.forEach { releaseClosedThumbnail(it) }
             finishedExits.clear()
             cardViews.clear()
@@ -1733,7 +1755,7 @@ class TabSwitcherController(
             refreshEdgeBlur()
             scroll.post {
                 val top = bottom + dp(2)
-                if (scroll.paddingTop != top) scroll.setPadding(0, top, 0, scroll.paddingBottom)
+                if (scroll.paddingTop != top) scroll.setPadding(scroll.paddingLeft, top, scroll.paddingRight, scroll.paddingBottom)
             }
         }
         bottomBar.addOnLayoutChangeListener { _, _, top, _, _, _, _, _, _ ->
@@ -1741,7 +1763,7 @@ class TabSwitcherController(
             refreshEdgeBlur()
             scroll.post {
                 val pad = (root.height - top) + dp(4)
-                if (scroll.paddingBottom != pad) scroll.setPadding(0, scroll.paddingTop, 0, pad)
+                if (scroll.paddingBottom != pad) scroll.setPadding(scroll.paddingLeft, scroll.paddingTop, scroll.paddingRight, pad)
             }
         }
 
@@ -1755,13 +1777,13 @@ class TabSwitcherController(
 
         statusController.isAppearanceLightStatusBars = !isNight()
         ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
-            val topInset = insets.getInsets(
-                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
-            ).top
-            val bottomInset = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-            (statusFade.layoutParams as FrameLayout.LayoutParams).height = topInset + dp(16)
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val imeBottom = if (landscape) insets.getInsets(WindowInsetsCompat.Type.ime()).bottom else 0
+            val bottomInset = maxOf(safe.bottom, imeBottom)
+            (statusFade.layoutParams as FrameLayout.LayoutParams).height = safe.top + dp(16)
             statusFade.requestLayout()
-            root.setPadding(dp(12), topInset + dp(8), dp(12), bottomInset + dp(8))
+            root.setPadding(safe.left + dp(12), safe.top + dp(8), safe.right + dp(12), bottomInset + dp(8))
+            scroll.setPadding(safe.left, scroll.paddingTop, safe.right, scroll.paddingBottom)
             insets
         }
         ViewCompat.requestApplyInsets(container)

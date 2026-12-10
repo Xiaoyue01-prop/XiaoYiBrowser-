@@ -33,6 +33,8 @@ internal class ReaderSuggestionController(
     /** Khoảng chừa phía dưới: max(inset đáy, bàn phím). */
     private val bottomInset: () -> Int,
     private val bottomBarHeightDp: Int,
+    private val dockEdge: () -> DockEdge,
+    private val sideInsets: () -> DockLayout.Insets,
     /** Người dùng bấm banner: mở Reader và bung ra từ [origin]. */
     private val onOpen: (origin: View) -> Unit
 ) {
@@ -155,7 +157,15 @@ internal class ReaderSuggestionController(
         ).apply {
             leftMargin = dp(14)
             rightMargin = dp(14)
-            bottomMargin = bottomInset() + dp(10) + dp(bottomBarHeightDp) + dp(14)
+            val edge = dockEdge()
+            if (edge.isSide) {
+                val safe = sideInsets()
+                leftMargin = safe.left + dp(14)
+                rightMargin = safe.right + dp(14)
+                width = minOf(dp(420), (parent.width - leftMargin - rightMargin).coerceAtLeast(1))
+                gravity = Gravity.BOTTOM or if (edge == DockEdge.LEFT) Gravity.LEFT else Gravity.RIGHT
+                bottomMargin = bottomInset() + dp(14)
+            } else bottomMargin = bottomInset() + dp(10) + dp(bottomBarHeightDp) + dp(14)
         }
         parent.addView(c, lp)
         card = c

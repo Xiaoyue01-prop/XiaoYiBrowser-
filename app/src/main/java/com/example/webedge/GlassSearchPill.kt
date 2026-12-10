@@ -350,6 +350,10 @@ class GlassSearchPill(
 
     // ---------------- Tìm kiếm ----------------
 
+    fun keepKeyboardInline() {
+        input.imeOptions = input.imeOptions or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+    }
+
     /** Đưa con trỏ vào ô tìm kiếm và mở bàn phím. */
     fun showKeyboard() {
         input.post {

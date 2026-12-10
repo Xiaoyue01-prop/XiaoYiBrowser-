@@ -65,6 +65,12 @@ class MenuCardLayout(context: Context) : FrameLayout(context) {
         }
     }
 
+    override fun onDetachedFromWindow() {
+        sizeSpring?.cancel()
+        dropLeavingPages()
+        super.onDetachedFromWindow()
+    }
+
     override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean =
         leavingPages.isNotEmpty() || super.onInterceptTouchEvent(ev)
 

@@ -117,6 +117,7 @@ class ContextMenuController(
         dialogs = dialogs
     )
     private var layer: FrameLayout? = null
+    private var closingLayer: FrameLayout? = null
     private var card: FrameLayout? = null
     private var touchX = 0f
     private var touchY = 0f
@@ -521,12 +522,21 @@ class ContextMenuController(
     fun dismiss(animate: Boolean = true, after: (() -> Unit)? = null) {
         visual.cancelProbe()
         val closeToken = ++hitResolutionToken
+        if (!animate) {
+            closingLayer?.let { closing ->
+                closingLayer = null
+                closing.getChildAt(0)?.let(LiquidMotionEngine::cancel)
+                root.removeView(closing)
+            }
+        }
         val old = card ?: run { layer?.let(root::removeView); layer = null; return }
         val oldLayer = layer
         card = null
         layer = null
         if (animate) {
+            closingLayer = oldLayer
             LiquidMotionEngine.close(old, AnimationSystem.MENU_MORPH_CLOSE) {
+                if (closingLayer === oldLayer) closingLayer = null
                 oldLayer?.let(root::removeView)
                 if (hitResolutionToken == closeToken) after?.invoke()
             }

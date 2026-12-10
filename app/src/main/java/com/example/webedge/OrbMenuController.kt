@@ -25,7 +25,9 @@ class OrbMenuController internal constructor(
     private val onForward: () -> Unit,
     private val onHome: () -> Unit,
     private val onLiveMediaAction: (LiveEvent, LiveMediaAction) -> Unit,
-    private val onOpenLive: (LiveEvent) -> Unit
+    private val onOpenLive: (LiveEvent) -> Unit,
+    private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM },
+    private val dockInsets: () -> DockLayout.Insets = { DockLayout.Insets(0, 0, 0, 0) }
 ) {
     private val iconColor = if (isNight) Color.WHITE else Color.rgb(28, 28, 32)
 
@@ -63,6 +65,8 @@ class OrbMenuController internal constructor(
     private var restoringFromCompact = false
     private var compactedMain = false
     private var anchorView: View? = null
+    private var dockSlot: FrameLayout? = null
+    val isOpen: Boolean get() = isExpanded || liveCard != null
     private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
     private val anchorLocation = IntArray(2)
     private val rootLocation = IntArray(2)
@@ -116,7 +120,8 @@ class OrbMenuController internal constructor(
 
     private fun showScrim() {
         if (scrim.parent != null) return
-        val index = rootLayout.indexOfChild(mainBtn).coerceAtLeast(0)
+        val anchor = if (dockSlot == null) mainBtn else subBtns.firstOrNull() ?: mainBtn
+        val index = rootLayout.indexOfChild(anchor).coerceAtLeast(0)
         rootLayout.addView(scrim, index, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -241,8 +246,14 @@ class OrbMenuController internal constructor(
             onOpenLive(event)
         }
         if (!card.refresh(events)) return
-        val width = minOf(dp(420), (rootLayout.width - dp(24)).coerceAtLeast(1))
-        val height = card.preferredHeightPx
+        val edge = dockEdge()
+        val insets = dockInsets()
+        val margin = dp(12)
+        val safeLeft = margin + if (edge.isSide) insets.left else 0
+        val safeRight = rootLayout.width - margin - if (edge.isSide) insets.right else 0
+        val safeTop = margin + if (edge.isSide) insets.top else 0
+        val safeBottom = rootLayout.height - margin - if (edge.isSide) insets.bottom else 0
+        val maxHeight = (safeBottom - safeTop).coerceAtLeast(1)
         val rootWindow = IntArray(2)
         val orbWindow = IntArray(2)
         rootLayout.getLocationInWindow(rootWindow)
@@ -251,17 +262,22 @@ class OrbMenuController internal constructor(
         // lớn lên tại chỗ, không phải thẻ nằm giữa màn hình rồi "bay" từ Orb tới.
         // PageMenu neo mép phải/đáy theo nút trong pill; Orb ở bên trái nên neo
         // mép trái/đáy của Live Activity theo chính nút Orb.
-        val margin = dp(12)
-        val maxLeft = (rootLayout.width - width - margin).coerceAtLeast(margin)
-        val left = (orbWindow[0] - rootWindow[0] - dp(2)).coerceIn(margin, maxLeft)
+        val anchorLeft = orbWindow[0] - rootWindow[0]
+        val anchorRight = anchorLeft + mainBtn.width
+        val available = if (edge.isSide) {
+            DockLayout.inwardSpace(edge, anchorLeft, anchorRight, safeLeft, safeRight) - dp(6)
+        } else safeRight - safeLeft
+        val width = minOf(dp(420), available.coerceAtLeast(1))
+        val height = card.preferredHeightPx
+        val visibleHeight = if (edge.isSide) minOf(height, maxHeight) else height
+        val left = if (edge.isSide) DockLayout.inwardLeft(edge, anchorLeft - dp(6), anchorRight + dp(6), width)
+            else (anchorLeft - dp(2)).coerceIn(safeLeft, (safeRight - width).coerceAtLeast(safeLeft))
         val anchorBottom = orbWindow[1] - rootWindow[1] + mainBtn.height + dp(2)
-        fun topFor(heightPx: Int): Int {
-            val maxTop = (rootLayout.height - heightPx - margin).coerceAtLeast(margin)
-            return (anchorBottom - heightPx).coerceIn(margin, maxTop)
-        }
+        fun topFor(heightPx: Int): Int =
+            (anchorBottom - heightPx).coerceIn(safeTop, (safeBottom - heightPx).coerceAtLeast(safeTop))
         fun resize() {
             val start = card.layoutParams.height
-            val target = card.preferredHeightPx
+            val target = if (edge.isSide) minOf(card.preferredHeightPx, maxHeight) else card.preferredHeightPx
             liveHeightSpring?.cancel()
             if (start == target) return
             fun applyHeight(heightPx: Int) {
@@ -285,10 +301,10 @@ class OrbMenuController internal constructor(
         card.acceptsInput = false
         liveCard = card
         liveBlurSync = GlassSystem.BlurSync(blurTarget, card.glassView)
-        rootLayout.addView(card, FrameLayout.LayoutParams(width, height).apply {
-            gravity = Gravity.TOP or Gravity.START
+        rootLayout.addView(card, FrameLayout.LayoutParams(width, visibleHeight).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
             leftMargin = left
-            topMargin = topFor(height)
+            topMargin = topFor(visibleHeight)
         })
         showScrim()
         applyAvailability()
@@ -419,6 +435,27 @@ class OrbMenuController internal constructor(
         backBtn.viewTreeObserver.addOnPreDrawListener(listener)
     }
 
+    fun setDockSlot(slot: FrameLayout?) {
+        if (slot === dockSlot) return
+        dismissForRotation()
+        dockSlot = slot
+        (mainBtn.parent as? ViewGroup)?.removeView(mainBtn)
+        mainBtn.getChildAt(0)?.visibility = if (slot == null) View.VISIBLE else View.GONE
+        if (slot == null) {
+            val index = subBtns.firstOrNull()?.let(rootLayout::indexOfChild) ?: -1
+            rootLayout.addView(mainBtn, index, FrameLayout.LayoutParams(dp(BOTTOM_BAR_HEIGHT_DP), dp(BOTTOM_BAR_HEIGHT_DP)))
+        } else slot.addView(mainBtn, FrameLayout.LayoutParams(-1, -1))
+        applyAvailability()
+        updatePosition()
+    }
+
+    fun handleBack(): Boolean {
+        if (closeLiveCard()) return true
+        if (!isExpanded) return false
+        collapse()
+        return true
+    }
+
     /** Sync visibility with the real toolbar state (including auto-hide). */
     fun setToolbarAvailable(available: Boolean) {
         if (toolbarAvailable == available) {
@@ -451,6 +488,12 @@ class OrbMenuController internal constructor(
     /** Gỡ các nút khi FindBar, bàn phím hoặc menu khác chiếm vùng tương tác. */
     fun setTemporarilyHidden(hidden: Boolean) {
         val was = temporarilyHidden
+        if (dockSlot != null) {
+            temporarilyHidden = hidden
+            if (hidden && !was) collapseImmediately()
+            applyAvailability()
+            return
+        }
         val wasCompactBefore = isCompacted
         temporarilyHidden = hidden
         if (hidden) {
@@ -637,19 +680,25 @@ class OrbMenuController internal constructor(
         val x = anchorLocation[0] - rootLocation[0]
         val y = anchorLocation[1] - rootLocation[1]
 
-        positionButton(mainBtn, x, y)
-        val inset = subButtonInset()
+        if (dockSlot == null) positionButton(mainBtn, x, y)
+        val inset = if (dockSlot == null) subButtonInset() else (anchor.width - dp(Constants.ORB_SUB_BUTTON_DP)) / 2
         subBtns.forEach { positionButton(it, x + inset, y + inset) }
     }
 
     private fun positionButton(button: View, x: Int, y: Int) {
         val params = button.layoutParams as FrameLayout.LayoutParams
-        val gravity = Gravity.TOP or Gravity.START
+        val gravity = Gravity.TOP or Gravity.LEFT
         if (params.leftMargin == x && params.topMargin == y && params.gravity == gravity) return
         params.leftMargin = x
         params.topMargin = y
         params.gravity = gravity
         button.layoutParams = params
+    }
+
+    fun dismissForRotation() {
+        isAbsorbed = false
+        collapseImmediately()
+        applyAvailability()
     }
 
     fun toggle() {
@@ -664,10 +713,12 @@ class OrbMenuController internal constructor(
         AnimationSystem.spring(mainBtn, DynamicAnimation.ROTATION, 45f, AnimationSystem.SETTLE)
 
         val radius = dp(Constants.ORB_EXPAND_RADIUS_DP).toFloat()
-        val angles = SUB_ANGLES
+        val edge = dockEdge()
+        val angles = if (edge.isSide) listOf(-64.0, -32.0, 0.0) else SUB_ANGLES
+        val sign = if (edge == DockEdge.RIGHT) -1 else 1
         for (i in subBtns.indices) {
             val angle = Math.toRadians(angles[i])
-            val dx = (radius * kotlin.math.cos(angle)).toFloat()
+            val dx = sign * (radius * kotlin.math.cos(angle)).toFloat()
             val dy = (radius * kotlin.math.sin(angle)).toFloat()
             val btn = subBtns[i]
             AnimationSystem.cancel(btn)
@@ -754,7 +805,7 @@ class OrbMenuController internal constructor(
             it.setOnClickListener(null)
             rootLayout.removeView(it)
         }
-        rootLayout.removeView(mainBtn)
+        (mainBtn.parent as? ViewGroup)?.removeView(mainBtn)
         subBtns.clear()
     }
 }

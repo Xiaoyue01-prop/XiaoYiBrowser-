@@ -20,7 +20,9 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.activity.ComponentActivity
+import androidx.core.view.OneShotPreDrawListener
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -43,6 +45,7 @@ internal interface ToolbarHost {
     /** Vệt mờ dưới cùng, co/giãn cùng thanh địa chỉ. */
     val bottomFade: View
     val isMenuOpen: Boolean
+    val canChangeRailOnScroll: Boolean
     val isFindBarShown: Boolean
     fun goBack()
     fun toggleMenu()
@@ -95,6 +98,24 @@ internal class ToolbarController(
     private lateinit var cancelSearchBtn: FrameLayout
     lateinit var pillProgress: PillProgress
         private set
+
+    private lateinit var rail: FrameLayout
+    private lateinit var railColumn: LinearLayout
+    private val sideRailButtons: List<View> get() = listOf(tabBtn, pageMenuBtn, menuBtn, orbSlot)
+    val sideRailRows: Int get() = sideRailButtons.size
+    lateinit var orbSlot: FrameLayout
+        private set
+    lateinit var sideSearchButton: FrameLayout
+        private set
+    private var dockEdge = DockEdge.BOTTOM
+    private var sideChromeVisible = true
+    private var railSuppressed = false
+    private var railInteractive = false
+    private var offscreenX = 0f
+    private var addressOpen = false
+    private var addressClosing = false
+    private var addressLayout: OneShotPreDrawListener? = null
+    val isSideAddressShowing: Boolean get() = addressOpen || addressClosing
 
     /** Toàn bộ view của thanh được dựng cùng lúc trong [createToolbar]. */
     val isCreated: Boolean get() = ::bar.isInitialized
@@ -192,6 +213,7 @@ internal class ToolbarController(
                 urlBar.gravity = Gravity.CENTER
                 host.hideSuggestions()
                 showDomain()
+                if (dockEdge.isSide) closeSideAddress()
                 updateBarVisibility()
             }
         }
@@ -331,6 +353,262 @@ internal class ToolbarController(
         bar.addView(cancelSearchBtn, LinearLayout.LayoutParams(dp(bottomBarHeightDp), dp(bottomBarHeightDp)))
     }
 
+    fun attachSideDock(root: FrameLayout) {
+        sideSearchButton = glassToolbarButton(
+            GlassSystem.Preset.TOOLBAR_BUTTON, Icons.SEARCH, 13, "Tìm kiếm hoặc nhập địa chỉ"
+        ).apply {
+            visibility = View.GONE
+            setOnClickListener { openSideAddress() }
+            AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
+        }
+        addGlassLayer(sideSearchButton, GlassSystem.Preset.TOOLBAR_BUTTON)
+        root.addView(sideSearchButton, FrameLayout.LayoutParams(0, 0))
+
+        rail = object : FrameLayout(activity) {
+            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean =
+                !railInteractive || super.onInterceptTouchEvent(ev)
+        }.apply {
+            val radius = dp(DockLayout.TOUCH_DP / 2)
+            background = roundedDrawable(radius.toFloat(), Color.TRANSPARENT)
+            clipToOutline = true
+            visibility = View.GONE
+        }
+        addGlassLayer(rail, GlassSystem.Preset.TOOLBAR_BUTTON)
+        railColumn = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        orbSlot = FrameLayout(activity)
+        val scroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(railColumn, FrameLayout.LayoutParams(-1, -2))
+        }
+        rail.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        root.addView(rail, FrameLayout.LayoutParams(0, 0))
+    }
+
+    fun setDockEdge(edge: DockEdge) {
+        if (edge == dockEdge) return
+        val wasSide = dockEdge.isSide
+        cancelSideAddress(keepEditor = urlBar.hasFocus())
+        dockEdge = edge
+        barHidden = false
+        AnimationSystem.cancel(rail)
+        rail.translationX = 0f
+        railInteractive = false
+        if (wasSide != edge.isSide) {
+            searchAnim?.cancel()
+            searchAnim = null
+            AnimationSystem.cancel(bar)
+            bar.alpha = 1f
+            bar.translationY = 0f
+            for (view in listOf(backBtn, menuBtn, tabBtn, pageMenuBtn, urlBar, urlPillFrame, cancelSearchBtn)) {
+                AnimationSystem.cancel(view)
+                view.translationX = 0f
+                view.translationY = 0f
+                view.scaleX = 1f
+                view.scaleY = 1f
+                view.alpha = 1f
+            }
+
+            fun move(view: View, parent: LinearLayout, params: LinearLayout.LayoutParams, index: Int = -1) {
+                (view.parent as? ViewGroup)?.removeView(view)
+                parent.addView(view, index, params)
+            }
+            val pillParams = urlPillFrame.layoutParams as LinearLayout.LayoutParams
+            val touch = dp(DockLayout.TOUCH_DP)
+            if (edge.isSide) {
+                if (!searchMode) backVisibilityBeforeSearch = backBtn.visibility
+                sideRailButtons.forEach { move(it, railColumn, LinearLayout.LayoutParams(-1, touch)) }
+                move(cancelSearchBtn, urlPill, LinearLayout.LayoutParams(touch, -1))
+                pillParams.setMargins(0, 0, 0, 0)
+                menuBtn.getChildAt(0)?.visibility = View.GONE
+                cancelSearchBtn.getChildAt(0)?.visibility = View.GONE
+                backBtn.visibility = View.GONE
+            } else {
+                move(tabBtn, urlPill, LinearLayout.LayoutParams(dp(34), dp(34)), 0)
+                move(pageMenuBtn, urlPill, LinearLayout.LayoutParams(dp(34), dp(34)))
+                move(menuBtn, bar, LinearLayout.LayoutParams(dp(bottomBarHeightDp), dp(bottomBarHeightDp)))
+                move(cancelSearchBtn, bar, LinearLayout.LayoutParams(dp(bottomBarHeightDp), dp(bottomBarHeightDp)))
+                pillParams.setMargins(dp(8), 0, dp(8), 0)
+                menuBtn.getChildAt(0)?.visibility = View.VISIBLE
+                cancelSearchBtn.getChildAt(0)?.visibility = View.VISIBLE
+            }
+            val iconPadding = dp(if (edge.isSide) 13 else 6)
+            tabBtn.setPadding(iconPadding, iconPadding, iconPadding, iconPadding)
+            pageMenuBtn.setPadding(iconPadding, iconPadding, iconPadding, iconPadding)
+            urlPillFrame.layoutParams = pillParams
+        }
+        backBtn.isClickable = !edge.isSide
+        for (view in listOf(menuBtn, tabBtn, pageMenuBtn)) view.isClickable = true
+        searchMode = urlBar.hasFocus()
+        if (edge.isSide) {
+            setSideSearchContent()
+            resetSideAddressForLayout()
+            updateRail(animate = false)
+        } else {
+            rail.visibility = View.GONE
+            sideSearchButton.visibility = View.GONE
+            searchProgress = if (searchMode) 1f else 0f
+            finishSearchMode(searchMode)
+            bar.visibility = if (barPresent) View.VISIBLE else View.INVISIBLE
+            bottomFadePresent = host.imeBottom == 0 || host.isAddressImeSession || urlBar.hasFocus() || host.isFindBarShown
+            host.bottomFade.visibility = if (bottomFadePresent) View.VISIBLE else View.INVISIBLE
+            host.bottomFade.alpha = if (bottomFadePresent) 1f else 0f
+        }
+        updateClearQueryVisibility()
+    }
+
+    fun updateSideDock(position: DockLayout.Side, touch: Int, railGap: Int) {
+        fun place(view: View, height: Int, bottom: Int) {
+            val lp = view.layoutParams as FrameLayout.LayoutParams
+            if (lp.width == touch && lp.height == height && lp.leftMargin == position.x &&
+                lp.bottomMargin == bottom && lp.gravity == (Gravity.LEFT or Gravity.BOTTOM)) return
+            lp.width = touch
+            lp.height = height
+            lp.gravity = Gravity.LEFT or Gravity.BOTTOM
+            lp.leftMargin = position.x
+            lp.bottomMargin = bottom
+            view.layoutParams = lp
+        }
+        place(sideSearchButton, touch, position.bottom)
+        place(rail, position.railHeight, position.bottom + touch + railGap)
+        if (offscreenX != position.offscreenX.toFloat()) {
+            offscreenX = position.offscreenX.toFloat()
+            if (barHidden) {
+                AnimationSystem.cancel(rail)
+                rail.translationX = offscreenX
+                rail.visibility = View.INVISIBLE
+            }
+        }
+    }
+
+    fun syncSideVisibility(chromeVisible: Boolean, suppressRail: Boolean) {
+        if (!dockEdge.isSide) return
+        val changed = sideChromeVisible != chromeVisible || railSuppressed != suppressRail
+        sideChromeVisible = chromeVisible
+        railSuppressed = suppressRail
+        if (!chromeVisible && isSideAddressShowing) {
+            cancelSideAddress()
+            if (urlBar.hasFocus()) leaveEdit()
+        }
+        sideSearchButton.visibility = if (chromeVisible) View.VISIBLE else View.GONE
+        sideSearchButton.isEnabled = !isSideAddressShowing && !host.isFindBarShown
+        bar.visibility = if (chromeVisible && isSideAddressShowing) View.VISIBLE else View.INVISIBLE
+        if (changed || !barHidden && rail.visibility != View.VISIBLE && chromeVisible && !suppressRail) {
+            updateRail(animate = false)
+        }
+    }
+
+    private fun updateRail(animate: Boolean) {
+        val available = sideChromeVisible && !railSuppressed
+        fun setInteractive(interactive: Boolean) {
+            railInteractive = interactive
+            rail.importantForAccessibility = if (interactive) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        AnimationSystem.cancel(rail)
+        val target = if (barHidden) offscreenX else 0f
+        if (!available || !animate) {
+            setInteractive(available && !barHidden)
+            rail.translationX = target
+            rail.visibility = if (railInteractive) View.VISIBLE else View.INVISIBLE
+            return
+        }
+        setInteractive(false)
+        rail.visibility = View.VISIBLE
+        AnimationSystem.spring(rail, DynamicAnimation.TRANSLATION_X, target, AnimationSystem.MENU_MORPH) {
+            if (barHidden || railSuppressed || !sideChromeVisible) rail.visibility = View.INVISIBLE
+            else setInteractive(true)
+        }
+    }
+
+    private fun setSideSearchContent() {
+        setWidth(searchIcon, dp(30))
+        setWidth(clearQueryBtn, dp(30))
+        searchIcon.visibility = View.VISIBLE
+        searchIcon.alpha = 1f
+        cancelSearchBtn.visibility = View.VISIBLE
+        cancelSearchBtn.alpha = 1f
+        for (view in listOf(menuBtn, tabBtn, pageMenuBtn)) {
+            view.visibility = View.VISIBLE
+            view.alpha = 1f
+        }
+    }
+
+    private fun openSideAddress() {
+        if (!dockEdge.isSide || isSideAddressShowing || !sideChromeVisible) return
+        addressOpen = true
+        setSideSearchContent()
+        bar.visibility = View.VISIBLE
+        host.syncOrbMenuVisibility()
+        host.syncBlur(750)
+        morphSideAddress(animate = true)
+    }
+
+    fun resetSideAddressForLayout() {
+        if (!dockEdge.isSide) return
+        val editing = urlBar.hasFocus() && sideChromeVisible
+        cancelSideAddress(keepEditor = editing)
+        if (!editing) return
+        addressOpen = true
+        bar.visibility = View.VISIBLE
+        morphSideAddress(animate = false)
+    }
+
+    private fun morphSideAddress(animate: Boolean) {
+        urlPillFrame.alpha = 0f
+        addressLayout = OneShotPreDrawListener.add(bar) {
+            addressLayout = null
+            if (!addressOpen || !dockEdge.isSide) return@add
+            fun focus() {
+                if (animate && addressOpen && dockEdge.isSide) urlBar.requestFocus()
+            }
+            urlPillFrame.alpha = 1f
+            val started = LiquidMotionEngine.open(urlPillFrame, origin = sideSearchButton,
+                endCornerRadiusPx = dp(GlassSystem.Preset.ADDRESS_BAR.radiusDp).toFloat(),
+                glass = urlPillFrame.getChildAt(0), contentViews = { listOf(urlPill) },
+                preset = LiquidMotionEngine.Preset.CAPSULE, onEnd = ::focus)
+            if (!started) focus()
+            if (!animate) {
+                LiquidMotionEngine.finish(urlPillFrame)
+                sideSearchButton.alpha = 0f
+            }
+        }
+    }
+
+    private fun closeSideAddress() {
+        if (!addressOpen) return
+        addressOpen = false
+        addressClosing = true
+        addressLayout?.removeListener()
+        addressLayout = null
+        host.syncBlur(600)
+        LiquidMotionEngine.close(urlPillFrame) {
+            addressClosing = false
+            urlPillFrame.alpha = 1f
+            sideSearchButton.alpha = 1f
+            bar.visibility = View.INVISIBLE
+            host.syncOrbMenuVisibility()
+        }
+    }
+
+    fun cancelSideAddress(keepEditor: Boolean = false) {
+        if (!dockEdge.isSide) return
+        addressOpen = false
+        addressClosing = false
+        addressLayout?.removeListener()
+        addressLayout = null
+        LiquidMotionEngine.cancel(urlPillFrame)
+        urlPillFrame.alpha = 1f
+        sideSearchButton.alpha = 1f
+        if (!keepEditor) bar.visibility = View.INVISIBLE
+    }
+
+    fun dispose() {
+        cancelSideAddress()
+        searchAnim?.cancel()
+        if (::rail.isInitialized) AnimationSystem.cancel(rail)
+    }
+
     private var searchProgress = 0f
     private var searchAnim: AnimationSystem.FloatSpringHandle? = null
 
@@ -401,6 +679,11 @@ internal class ToolbarController(
     private fun setSearchMode(active: Boolean) {
         if (!::cancelSearchBtn.isInitialized || searchMode == active) return
         searchMode = active
+        if (dockEdge.isSide) {
+            setSideSearchContent()
+            updateClearQueryVisibility()
+            return
+        }
         if (active) {
             // Ghi nhớ visibility thực tế (OrbMenu có thể đã thay nút Back từ trước).
             backVisibilityBeforeSearch = backBtn.visibility
@@ -499,6 +782,14 @@ internal class ToolbarController(
 
     // "Ẩn" nghĩa là thu gọn: ô địa chỉ co nhỏ, hai nút tròn mờ đi; chạm hoặc vuốt lên để mở lại
     fun setBarHidden(hide: Boolean) {
+        if (dockEdge.isSide) {
+            val hidden = DockLayout.railHidden(barHidden, hide, host.store.autoHideBar, !host.canChangeRailOnScroll)
+            if (hidden != barHidden) {
+                barHidden = hidden
+                updateRail(animate = true)
+            }
+            return
+        }
         if (hide && searchMode) return
         if (hide && !host.store.autoHideBar) return
         if (hide == barHidden) return
@@ -520,6 +811,15 @@ internal class ToolbarController(
         AnimationSystem.fade(tabBtn, if (hide) 0f else 1f, AnimationSystem.SETTLE)
         AnimationSystem.fade(host.bottomFade, if (hide) 0.35f else 1f, AnimationSystem.SETTLE)
         host.pushBottomReserve()
+    }
+
+    fun revealDockAfterNavigation() {
+        if (!dockEdge.isSide) {
+            setBarHidden(false)
+        } else if (barHidden && (railSuppressed || host.canChangeRailOnScroll)) {
+            barHidden = false
+            updateRail(animate = true)
+        }
     }
 
     /** Co nút ba chấm vào tâm Pill bằng đúng spring preset dùng cho morph của menu. */
@@ -573,6 +873,13 @@ internal class ToolbarController(
         val findOn = host.isFindBarShown
         val pageTyping = host.imeBottom > 0 && !host.isAddressImeSession && !urlBar.hasFocus() && !findOn
         val showBar = !(findOn || pageTyping)
+        if (dockEdge.isSide) {
+            barPresent = showBar
+            host.bottomFade.visibility = View.GONE
+            host.syncOrbMenuVisibility()
+            host.pushBottomReserve()
+            return
+        }
         val showFade = !pageTyping
         // Chỉ chạy animation khi trạng thái thật sự đổi (hàm này được gọi lại mỗi lần insets thay đổi).
         if (showBar != barPresent) {
@@ -657,6 +964,7 @@ internal class ToolbarController(
     fun leaveEdit() {
         host.dismissAddressMenu()
         host.rootView.requestFocus()
+        if (dockEdge.isSide) closeSideAddress()
         WindowCompat.getInsetsController(activity.window, urlBar).hide(WindowInsetsCompat.Type.ime())
     }
 
