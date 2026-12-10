@@ -215,12 +215,14 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private val addressIme = AddressImeMotion()
     private var layoutOrientation = Configuration.ORIENTATION_UNDEFINED
     private var layoutRotation: Int? = null
+    private val rotationDiagnostics = RotationDiagnostics(this)
     private val dockDisplayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
         override fun onDisplayRemoved(displayId: Int) = Unit
         override fun onDisplayChanged(displayId: Int) {
-            if (!isActivityDestroyed && root.display?.displayId == displayId && dismissRotatedSurfaces()) {
-                ViewCompat.requestApplyInsets(root)
+            if (!isActivityDestroyed && root.display?.displayId == displayId) {
+                rotationDiagnostics.displayChanged()
+                if (dismissRotatedSurfaces()) ViewCompat.requestApplyInsets(root)
             }
         }
     }
@@ -601,6 +603,40 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             return true
         }
 
+        override fun rotationRecording(): Boolean = rotationDiagnostics.isRecording
+        override fun rotationSummary(): String = rotationDiagnostics.snapshot().summary()
+        override fun rotationHasReport(): Boolean = rotationDiagnostics.snapshot().events.isNotEmpty()
+        override fun startRotationRecording(): Boolean =
+            ::root.isInitialized && !isLockUiActive() && rotationDiagnostics.start(root)
+        override fun stopRotationRecording() = rotationDiagnostics.stop()
+        override fun copyRotationReport() {
+            if (rotationDiagnostics.isRecording || isLockUiActive()) return
+            val snapshot = rotationDiagnostics.snapshot()
+            if (snapshot.events.isEmpty()) return
+            // Bound synchronous work and Binder payload. Always retain the full report for export.
+            val text = if (snapshot.events.size <= 400) snapshot.report() else null
+            val full = text != null && text.length <= 100_000
+            val clipboardText = if (full) requireNotNull(text) else snapshot.summary() +
+                "\n\nBáo cáo đầy đủ quá dài để sao chép. Dùng Xuất TXT."
+            val copied = runCatching {
+                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                    ?: error("Clipboard unavailable")
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Summit Rotation", clipboardText))
+            }.isSuccess
+            toast(if (!copied) "Không thể sao chép" else if (full) "Đã sao chép báo cáo" else "Đã sao chép tóm tắt; dùng Xuất TXT để lấy toàn bộ")
+        }
+        override fun exportRotationReport() {
+            if (rotationDiagnostics.isRecording || isLockUiActive()) return
+            val snapshot = rotationDiagnostics.snapshot()
+            if (snapshot.events.isEmpty()) return
+            lifecycleScope.launch {
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { RotationReportExport.save(applicationContext, snapshot.report()) }
+                }
+                toast(result.fold({ "Đã lưu Downloads/$it" }, { "Không xuất được báo cáo; có thể thử sao chép" }))
+            }
+        }
+
         override fun cookieManagerFor(view: WebView): CookieManager {
             val isPrivate = tabManager.getForWebView(view)?.isPrivate == true
             return privateProfileManager.cookieManagerFor(view, isPrivate)
@@ -834,6 +870,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
+        rotationDiagnostics.mark("CONFIG_ENTER", "newConfig=${newConfig.orientation} swDp=${newConfig.screenWidthDp} shDp=${newConfig.screenHeightDp}")
         super.onConfigurationChanged(newConfig)
         updateSecureRecentsAppearance(BrowserLockPolicy.enabled(this))
         if (!::root.isInitialized) return
@@ -842,6 +879,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         updateEditorImeOptions()
         ViewCompat.requestApplyInsets(root)
         applyInsets()
+        rotationDiagnostics.mark("CONFIG_EXIT", "newConfig=${newConfig.orientation}")
+        rotationDiagnostics.requestFrameSample("config")
         if (!isLockUiActive()) {
             if (readerModeController?.isActive == true) {
                 WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.statusBars())
@@ -859,6 +898,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         layoutOrientation = orientation
         if (rotation != null) layoutRotation = rotation
         if (!changed) return false
+        rotationDiagnostics.mark("DISMISS_ENTER")
 
         browserChoiceMenu?.dismiss()
         readerModeController?.dismissMenusForRotation()
@@ -883,6 +923,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         } else if (revealDock) {
             setBarHidden(false)
         }
+        rotationDiagnostics.mark("DISMISS_EXIT")
         return true
     }
 
@@ -894,6 +935,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         menu.close(immediate = true)
         orbController?.dismissForRotation()
         dockEdge = edge
+        rotationDiagnostics.mark("DOCK_EDGE", "edge=$edge")
         toolbar.setDockEdge(edge)
         orbController?.setDockSlot(if (edge.isSide) toolbar.orbSlot else null)
         orbController?.alignWith(if (edge.isSide) toolbar.orbSlot else backBtn)
@@ -1394,8 +1436,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(dockDisplayListener, handler)
         root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                rotationDiagnostics.mark("ROOT_LAYOUT_ENTER", "oldW=${oldRight - oldLeft} oldH=${oldBottom - oldTop} newW=${right - left} newH=${bottom - top}")
                 toolbar.resetSideRailForLayout(reveal = false)
                 layoutDock(addressIme.currentBottom)
+                rotationDiagnostics.mark("ROOT_LAYOUT_EXIT")
+                rotationDiagnostics.requestFrameSample("layout")
             }
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
@@ -2028,6 +2073,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onBrowserStartedWhileLocked() {
+        rotationDiagnostics.stop("browser_locked")
         screenTranslate?.stop()
         pageTranslate?.stop()
         if (::menu.isInitialized) menu.dismissTranslationBanner()
@@ -2037,7 +2083,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onBrowserUnlocked() {
         if (::menu.isInitialized) root.post {
             if (::menu.isInitialized && !isLockUiActive() && !isDestroyed &&
-                lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) menu.resumeOrganizer()
+                lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                menu.resumeOrganizer()
+            }
         }
         setLockedAutoplayGuard(false)
         if (::firstRunPermissions.isInitialized) root.post {
@@ -2329,6 +2377,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onPause() {
+        rotationDiagnostics.stop("activity_pause")
         if (::menu.isInitialized) menu.pauseOrganizer()
         screenTranslate?.stop()
         pageTranslate?.stop()
@@ -2634,6 +2683,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onDestroy() {
+        rotationDiagnostics.stop("activity_destroy")
         if (!browserStarted) { super.onDestroy(); return }
         isActivityDestroyed = true
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(dockDisplayListener)

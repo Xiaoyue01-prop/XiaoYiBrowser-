@@ -95,6 +95,7 @@ internal class RailFusionRenderer(
             searchGlass.visibility = View.INVISIBLE
             railGlass.visibility = View.INVISIBLE
             sampler.visibility = View.VISIBLE
+            RotationDiagnostics.fusionLayer(true)
         }
         return true
     }
@@ -111,5 +112,6 @@ internal class RailFusionRenderer(
         railGlass.setBlurAutoUpdate(true)
         searchGlass.visibility = View.VISIBLE
         railGlass.visibility = View.VISIBLE
+        RotationDiagnostics.fusionLayer(false)
     }
 }

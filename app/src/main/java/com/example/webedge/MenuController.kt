@@ -45,6 +45,13 @@ interface MenuHost {
     val imeBottom: Int
     val dockEdge: DockEdge
     fun onLandscapeDockChanged(): Boolean
+    fun rotationRecording(): Boolean
+    fun rotationSummary(): String
+    fun rotationHasReport(): Boolean
+    fun startRotationRecording(): Boolean
+    fun stopRotationRecording()
+    fun copyRotationReport()
+    fun exportRotationReport()
 
     fun cookieManagerFor(view: WebView): CookieManager
     fun webStorageFor(view: WebView): WebStorage
@@ -1991,6 +1998,8 @@ class MenuController(
         val dockLabel = if (dockPreference == LandscapeDockPreference.LEFT) "Trái" else "Phải"
         addRow("Vị trí thanh công cụ khi xoay ngang", dockLabel, fg) { chooseLandscapeDock() }
         addRow("Test Live Update", "DEMO", fg) { showNotifyMeProbe() }
+        // Available in trial/release too; no debug signing, ADB or system log permission required.
+        addRow("Rotation Lab", if (host.rotationRecording()) "ĐANG ĐO" else "DEBUG", fg) { showRotationLab() }
         // Selection Lab is declared and compiled only in the debug source set.
         if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             addRow("Selection Lab", "DEBUG", fg) { openSelectionLab() }
@@ -2018,6 +2027,48 @@ class MenuController(
         showPanel(p)
     }
 
+
+    private fun showRotationLab() {
+        val recording = host.rotationRecording()
+        val hasReport = host.rotationHasReport()
+        val p = makePanel("Rotation Lab", null, 340) { showSettings() }
+        fun paragraph(value: String, primary: Boolean = false) {
+            val t = TextView(activity).apply {
+                text = value
+                textSize = if (primary) 15f else 13f
+                setPadding(dp(20), dp(8), dp(20), dp(8))
+            }
+            if (primary) stylePrimary(t, fg) else styleSecondary(t)
+            p.body.addView(t, LinearLayout.LayoutParams(-1, -2))
+        }
+        fun action(label: String, onClick: () -> Unit) {
+            val b = panelButton(label, accent, onClick)
+            p.body.addView(b, LinearLayout.LayoutParams(-1, dp(44)).apply {
+                setMargins(dp(18), dp(4), dp(18), dp(4))
+            })
+        }
+        paragraph(if (recording) "Đang đo · hãy dừng trước khi xuất" else if (hasReport) "Đã dừng · có báo cáo" else "Chưa bắt đầu đo", true)
+        paragraph("Xoay dọc/ngang hai phía, nghỉ ít nhất 2 giây giữa mỗi lần. Thử cuộn để đóng/mở Rail. Máy đo tự dừng khi app xuống nền; kết quả tạm giữ trong RAM.")
+        if (recording) {
+            action("Dừng đo") { host.stopRotationRecording(); showRotationLab() }
+            action("Tiếp tục thử nghiệm") { close() }
+        } else {
+            if (hasReport) {
+                action("Xuất TXT") { host.exportRotationReport() }
+                action("Sao chép báo cáo") { host.copyRotationReport() }
+                paragraph(host.rotationSummary(), true)
+            }
+            action(if (hasReport) "Đo lại (xóa kết quả cũ)" else "Bắt đầu đo") {
+                if (host.startRotationRecording()) {
+                    close()
+                    host.toast("Đang đo · quay lại Rotation Lab để dừng")
+                } else host.toast("Không thể bắt đầu đo")
+            }
+        }
+        paragraph("Chỉ đo callback và frame của app, không đo chính xác thời điểm WindowManager chụp hoặc kết thúc xoay.")
+        addButtons(p, null, panelButton("Xong", accent) { close() })
+        showPanel(p)
+    }
 
     private fun openSelectionLab() {
         if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return

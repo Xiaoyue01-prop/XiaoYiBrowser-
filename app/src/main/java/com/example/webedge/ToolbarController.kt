@@ -525,6 +525,7 @@ internal class ToolbarController(
             return
         }
         val transition = railMorph.animateTo(show) ?: return
+        val diagnosticRail = RotationDiagnostics.railStart(show)
         presentRail(visible = true, interactive = false)
 
         fun openRail(onEnd: (() -> Unit)? = null) = LiquidMotionEngine.open(
@@ -547,6 +548,7 @@ internal class ToolbarController(
         )
         fun settle() {
             if (!railMorph.settle(transition)) return
+            RotationDiagnostics.railSettled(diagnosticRail, show)
             presentRail(visible = show, interactive = show)
             if (show && ValueAnimator.areAnimatorsEnabled()) {
                 // The morph contour stops at the final size. Continue with a small spring stretch.
@@ -574,6 +576,7 @@ internal class ToolbarController(
     private fun snapRail(show: Boolean) {
         railMorph.snapTo(show)
         LiquidMotionEngine.cancel(rail)
+        RotationDiagnostics.railSnap(show)
         resetRailStretch()
         presentRail(visible = show, interactive = show)
     }
