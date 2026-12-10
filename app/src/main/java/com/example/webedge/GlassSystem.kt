@@ -539,6 +539,8 @@ object GlassSystem {
     }
 
     /** Viền kính trung tính đi theo góc bo của bề mặt trong lúc chuyển động. */
+    internal fun glassRimColor(): Int = GlassTonePalette.blend(0x1D000000, 0x22FFFFFF, materialProgress)
+
     private class GlassRimDrawable(private val radiusPx: Float, density: Float) : Drawable(), MorphBoundsTarget {
         private var morphRadius: Float? = null
         private var drawableAlpha = 255
@@ -571,7 +573,7 @@ object GlassSystem {
         override fun draw(canvas: Canvas) {
             val b = bounds
             if (b.width() <= 0 || b.height() <= 0) return
-            val rim = GlassTonePalette.blend(0x1D000000, 0x22FFFFFF, materialProgress)
+            val rim = glassRimColor()
             paint.color = rim
             paint.alpha = (drawableAlpha * Color.alpha(rim) + 127) / 255
             val inset = paint.strokeWidth / 2f
@@ -944,6 +946,14 @@ half4 main(float2 coord) {
         }
         return registerBlurSurface(view, ownsForeground = preset != Preset.SUGGESTIONS)
     }
+
+    internal fun createRailFusionBlurView(context: Context, target: BlurTarget, density: Float) =
+        LiquidGlassBlurView(context, density, Preset.TOOLBAR_BUTTON.radiusDp * density, railFusion = true).apply {
+            setupWith(target).setBlurRadius(GLASS_BLUR_RADIUS_DP * density)
+            // Hardware BlurView samples in draw(). The morph already invalidates every active frame.
+            setBlurAutoUpdate(false)
+            registerBlurSurface(this, ownsForeground = false)
+        }
 
     /**
      * Lớp nền (không viền) của track thanh chọn phân đoạn: lớp phủ xám trung tính trong suốt kiểu systemFill

@@ -16,7 +16,8 @@ import eightbitlab.com.blurview.BlurView
 internal open class LiquidGlassBlurView(
     context: Context,
     private val density: Float,
-    private val presetRadius: Float
+    private val presetRadius: Float,
+    private val railFusion: Boolean = false
 ) : BlurView(context) {
     private var program: RuntimeShader? = null
     private var sourceColor: Int? = null
@@ -74,6 +75,37 @@ internal open class LiquidGlassBlurView(
         applyMaterialTint()
     }
 
+    fun setFusionFrame(frame: RailFusionRenderer.Frame, rim: Int): Boolean {
+        if (!railFusion || opticalFailed || !isHardwareAccelerated || width <= 0 || height <= 0) return false
+        return try {
+            val shader = program ?: RuntimeShader(RAIL_FUSION_AGSL).also {
+                program = it
+                it.setFloatUniform("density", density)
+            }
+            shader.setFloatUniform("searchShape", frame.searchX, frame.searchY, frame.searchRadiusX,
+                frame.searchRadiusY)
+            shader.setFloatUniform("railShape", frame.railX, frame.railY, frame.railHalfWidth,
+                frame.railHalfHeight)
+            shader.setFloatUniform("railScale", frame.railScaleX, frame.railScaleY)
+            shader.setFloatUniform("railWarp", frame.railWarpX, frame.railWarpY)
+            shader.setFloatUniform("railCorner", frame.railCorner)
+            shader.setFloatUniform("smoothing", frame.smoothing)
+            shader.setFloatUniform("opticalGain", frame.opticalGain)
+            shader.setColorUniform("rimTint", rim)
+            installOpticalEffect(shader)
+            true
+        } catch (error: RuntimeException) {
+            opticalFailed = true
+            clearOpticalEffect()
+            Log.w("LiquidGlass", "Rail fusion shader unavailable", error)
+            false
+        }
+    }
+
+    fun clearFusionFrame() {
+        if (railFusion && opticalActive) setRenderEffect(null)
+    }
+
     private fun applyMaterialTint() {
         // Retain the adaptive RGB palette on both paths.
         val alpha = when {
@@ -123,6 +155,7 @@ internal open class LiquidGlassBlurView(
     }
 
     private fun updateOpticalEffect(force: Boolean = false) {
+        if (railFusion) return // The fusion sampler has no surface until it receives both shapes.
         if (opticalFailed || !isHardwareAccelerated ||
             width <= 0 || height <= 0) {
             clearOpticalEffect()
@@ -146,18 +179,7 @@ internal open class LiquidGlassBlurView(
             program.setFloatUniform("corner", (contour?.radius ?: presetRadius).coerceIn(0f, minOf(w, h) * .5f))
             // Apply the effect to BlurView's already-composited local pixels.
             // No custom draw(), nested RenderNode, source display-list access or frame listener.
-            setRenderEffect(RenderEffect.createRuntimeShaderEffect(program, "backdrop"))
-            val newlyInstalled = !opticalActive
-            opticalActive = true
-            if (newlyInstalled) {
-                setBlurRadius((localBackdropBlurDp ?: transientBlurDp ?: OPTICAL_BLUR_RADIUS_DP) * density)
-                applyMaterialTint()
-                if (localBackdropBlurDp != null) {
-                    Log.d("SummitLayeredGlass", "optical=active radiusDp=$localBackdropBlurDp")
-                }
-            }
-            effectWidth = width
-            effectHeight = height
+            installOpticalEffect(program)
         } catch (error: RuntimeException) {
             opticalFailed = true
             clearOpticalEffect()
@@ -169,9 +191,65 @@ internal open class LiquidGlassBlurView(
         }
     }
 
+    private fun installOpticalEffect(shader: RuntimeShader) {
+        setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "backdrop"))
+        if (!opticalActive) {
+            opticalActive = true
+            setBlurRadius((localBackdropBlurDp ?: transientBlurDp ?: OPTICAL_BLUR_RADIUS_DP) * density)
+            applyMaterialTint()
+            if (localBackdropBlurDp != null) {
+                Log.d("SummitLayeredGlass", "optical=active radiusDp=$localBackdropBlurDp")
+            }
+        }
+        effectWidth = width
+        effectHeight = height
+    }
+
     internal companion object {
         const val OPTICAL_BLUR_RADIUS_DP = 1.1f
         const val TRANSIENT_FALLBACK_BLUR_DP = 8f
+        const val UNWARP_AGSL = """
+// Inverse of x -> x + k*(1-x*x); stable also at k=0.
+float2 unwarp(float2 x, float2 k) {
+    float2 z = x - k;
+    return 2.0 * z / (1.0 + sqrt(max(float2(0.0), 1.0 - 4.0 * k * z)));
+}
+"""
+
+        // Both shells share the original lens and reflected light. Only the shape field differs.
+        const val GLASS_LENS_AGSL = """
+half4 shadeGlass(float2 p, float2 n, float depth, float band, float contentPass, float2 contentScale) {
+    if (depth >= band) return backdrop.eval(p);
+    float t = 1.0 - smoothstep(0.0, band, depth);
+    float3 normal = normalize(float3(n * (1.45 * t), 1.0));
+    // Physical displacement, in local pixels. The surface transform scales this
+    // band with the visible pill, preserving the same flat-core fraction.
+    float u = depth / band;
+    float rise = smoothstep(0.0, 0.20, u);
+    float vfall = clamp((u - 0.20) / 0.80, 0.0, 1.0);
+    // Integral of a trapezoidal velocity: zero slope at both ends, with a
+    // bounded slope through the middle to avoid folding the sampled image.
+    float shoulder = 0.13;
+    float lead = min(vfall, shoulder);
+    float tail = max(vfall - (1.0 - shoulder), 0.0);
+    float fall = (lead * lead / (2.0 * shoulder) + max(vfall - shoulder, 0.0)
+                 - tail * tail / (2.0 * shoulder)) / (1.0 - shoulder);
+    float peakSlope = 1.45 / sqrt(1.0 + 1.45 * 1.45);
+    float bend = min(12.0 * density, band * 0.70) * peakSlope * rise * (1.0 - fall);
+    float curvature = 1.0 + 0.18 * abs(2.0 * n.x * n.y);
+    bend *= opticalGain;
+    if (contentPass > 0.0) return backdrop.eval(p - n * bend * contentPass / contentScale);
+    half4 c = backdrop.eval(p - n * bend * curvature);
+    float light = dot(n, float2(-0.48,-0.877));
+    float rim = exp(-depth / max(0.85 * density, 0.01));
+    // V5.4 diagnostic: disable broad grazing highlight only; preserve rim.
+    float glint = rim * (0.12 + 0.18 * abs(light));
+    float shade = 0.10 * t * (1.0-rim) * max(-light,0.0);
+    c.rgb = mix(c.rgb * half(1.0-shade), half3(c.a), half(glint));
+    return c;
+}
+"""
+
         const val REFRACTION_AGSL = """
 uniform shader backdrop;
 uniform float2 viewSize;
@@ -183,12 +261,7 @@ uniform float2 contentScale;
 uniform float clipContour;
 uniform float2 contourWarp;
 uniform float opticalGain;
-
-// Inverse of x -> x + k*(1-x*x); stable also at k=0.
-float2 unwarp(float2 x, float2 k) {
-    float2 z = x - k;
-    return 2.0 * z / (1.0 + sqrt(max(float2(0.0), 1.0 - 4.0 * k * z)));
-}
+""" + UNWARP_AGSL + GLASS_LENS_AGSL + """
 
 half4 main(float2 p) {
     float2 h = viewSize * 0.5;
@@ -222,34 +295,7 @@ half4 main(float2 p) {
     n *= sign(v);
     // Transform the surface normal by the inverse transpose of the warp Jacobian.
     if (warped) n = normalize(n / max(float2(0.6), 1.0 - 2.0 * contourWarp * original));
-    float t = 1.0 - smoothstep(0.0, band, depth);
-    float3 normal = normalize(float3(n * (1.45 * t), 1.0));
-    // Physical displacement, in local pixels. The surface transform scales this
-    // band with the visible pill, preserving the same flat-core fraction.
-    float u = depth / band;
-    float rise = smoothstep(0.0, 0.20, u);
-    float vfall = clamp((u - 0.20) / 0.80, 0.0, 1.0);
-    // Integral of a trapezoidal velocity: zero slope at both ends, with a
-    // bounded slope through the middle to avoid folding the sampled image.
-    float shoulder = 0.13;
-    float lead = min(vfall, shoulder);
-    float tail = max(vfall - (1.0 - shoulder), 0.0);
-    float fall = (lead * lead / (2.0 * shoulder) + max(vfall - shoulder, 0.0)
-                 - tail * tail / (2.0 * shoulder)) / (1.0 - shoulder);
-    float peakSlope = 1.45 / sqrt(1.0 + 1.45 * 1.45);
-    float bend = min(12.0 * density, band * 0.70) * peakSlope * rise * (1.0 - fall);
-    float curvature = 1.0 + 0.18 * abs(2.0 * n.x * n.y);
-    bend *= opticalGain;
-    if (contentPass > 0.0) return backdrop.eval(p - n * bend * contentPass / contentScale);
-    half4 c = backdrop.eval(p - n * bend * curvature);
-    float grazing = 1.0 - normal.z;
-    float light = dot(n, float2(-0.48,-0.877));
-    float rim = exp(-depth / max(0.85 * density, 0.01));
-    // V5.4 diagnostic: disable broad grazing highlight only; preserve rim.
-    float glint = rim * (0.12 + 0.18 * abs(light));
-    float shade = 0.10 * t * (1.0-rim) * max(-light,0.0);
-    c.rgb = mix(c.rgb * half(1.0-shade), half3(c.a), half(glint));
-    return c;
+    return shadeGlass(p, n, depth, band, contentPass, contentScale);
 }
 """
     }

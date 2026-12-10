@@ -101,9 +101,10 @@ internal class ToolbarController(
         private set
 
     private lateinit var rail: FrameLayout
-    private lateinit var railGlass: View
+    private lateinit var railGlass: LiquidGlassBlurView
     private lateinit var railScroll: ScrollView
     private lateinit var railColumn: LinearLayout
+    private lateinit var railFusion: RailFusionRenderer
     private val sideRailButtons: List<View> get() = listOf(tabBtn, pageMenuBtn, menuBtn, orbSlot)
     val sideRailRows: Int get() = sideRailButtons.size
     lateinit var orbSlot: FrameLayout
@@ -357,6 +358,11 @@ internal class ToolbarController(
     }
 
     fun attachSideDock(root: FrameLayout) {
+        val fusionGlass = GlassSystem.createRailFusionBlurView(activity, host.blurTarget, host.density).apply {
+            visibility = View.INVISIBLE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        root.addView(fusionGlass, FrameLayout.LayoutParams(0, 0))
         sideSearchButton = glassToolbarButton(
             GlassSystem.Preset.TOOLBAR_BUTTON, Icons.SEARCH, 13, "Tìm kiếm hoặc nhập địa chỉ"
         ).apply {
@@ -377,7 +383,9 @@ internal class ToolbarController(
             visibility = View.GONE
         }
         addGlassLayer(rail, GlassSystem.Preset.TOOLBAR_BUTTON)
-        railGlass = rail.getChildAt(0)
+        railGlass = rail.getChildAt(0) as LiquidGlassBlurView
+        railFusion = RailFusionRenderer(fusionGlass, sideSearchButton, sideSearchButton.getChildAt(0) as LiquidGlassBlurView,
+            rail, railGlass, padding = dp(14))
         railColumn = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         orbSlot = FrameLayout(activity)
         railScroll = ScrollView(activity).apply {
@@ -474,6 +482,7 @@ internal class ToolbarController(
         }
         val searchMoved = place(sideSearchButton, touch, position.bottom)
         val railMoved = place(rail, position.railHeight, position.bottom + touch + railGap)
+        railFusion.layout(position, touch, railGap)
         if (searchMoved || railMoved) updateRail(animate = false)
     }
 
@@ -533,7 +542,8 @@ internal class ToolbarController(
             popScale = 1f,
             popTowardTarget = 0f,
             popDelayMs = 0L,
-            hideVirtualSeed = true
+            hideVirtualSeed = true,
+            surfaceEffect = railFusion
         )
         fun settle() {
             if (!railMorph.settle(transition)) return

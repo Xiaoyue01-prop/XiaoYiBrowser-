@@ -106,6 +106,7 @@ internal object LiquidMotionEngine {
         var q = 0f
         val completionGate = MotionCompletion()
         var direction = 1f
+        var morphStartVelocity = 0f
         var pop: AnimationSystem.FloatSpringHandle? = null
         var morph: AnimationSystem.FloatSpringHandle? = null
         var delayed: Runnable? = null
@@ -174,6 +175,7 @@ internal object LiquidMotionEngine {
         proportionalContentViews: (() -> List<View>)? = null,
         upperEdgeAnchor: View? = null,
         hideVirtualSeed: Boolean = false,
+        surfaceEffect: GlassMorphRenderer.SurfaceEffect? = null,
     ): Boolean {
         val target = boundsOnScreen(view) ?: return false
         sessions[view]?.let {
@@ -203,6 +205,7 @@ internal object LiquidMotionEngine {
                 contentViews,
                 fillContent,
                 proportionalContentViews,
+                surfaceEffect,
             )
         val s =
             Session(
@@ -313,7 +316,8 @@ internal object LiquidMotionEngine {
                 OpticalRenderConfig.SOFT_MORPH,
             )
         val content = ((s.p - s.start) / s.span.coerceAtLeast(.001f)).coerceIn(0f, 1f)
-        s.renderer.draw(f, content * content * (3f - 2f * content), s.p)
+        s.renderer.draw(f, content * content * (3f - 2f * content), s.p,
+            s.morph?.velocity ?: s.morphStartVelocity)
         val src = s.source?.get()
         val othersHolding = (hidden[src]?.owners ?: 0) > (if (s.held) 1 else 0)
         val sourceAlpha = s.sourceBase?.get(4) ?: hidden[src]?.alpha ?: src?.alpha ?: 0f
@@ -416,6 +420,7 @@ internal object LiquidMotionEngine {
         val popVelocity = s.pop?.takeIf { it.isRunning }?.velocity ?: 0f
         val morphVelocity = s.morph?.takeIf { it.isRunning }?.velocity ?: 0f
         stop(s)
+        s.morphStartVelocity = morphVelocity
         if (to == 1f) s.dismissing = false
         s.direction = to
         if (to == 0f && s.source?.get() != null && s.sourceScaleX == 1f && s.sourceScaleY == 1f) {

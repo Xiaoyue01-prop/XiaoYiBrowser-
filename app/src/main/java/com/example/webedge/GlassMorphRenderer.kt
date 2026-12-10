@@ -15,7 +15,14 @@ internal class GlassMorphRenderer(
     private val contentViews: (() -> List<View>)?,
     private val fillContent: Boolean = false,
     private val proportionalContentViews: (() -> List<View>)? = null,
+    private val surfaceEffect: SurfaceEffect? = null,
 ) {
+    /** Opt-in shell drawing. The engine still owns the contour and all content transforms. */
+    interface SurfaceEffect {
+        fun draw(contour: LiquidGeometry.Contour, progress: Float, velocity: Float): Boolean
+        fun clear()
+    }
+
     private val originalOutline = view.outlineProvider
     private val originalClip = view.clipToOutline
     private val glassOutline = glass?.outlineProvider
@@ -144,7 +151,7 @@ internal class GlassMorphRenderer(
         }
     }
 
-    fun draw(frame: LiquidGeometry.Frame, contentAlpha: Float, progress: Float) {
+    fun draw(frame: LiquidGeometry.Frame, contentAlpha: Float, progress: Float, velocity: Float) {
         // Outline, rim and shader use the same bounded warp of a rounded rectangle.
         val f = frame.contour
         val l = f.left.roundToInt(); val t = f.top.roundToInt()
@@ -158,6 +165,7 @@ internal class GlassMorphRenderer(
         view.clipToOutline = true
         view.invalidateOutline()
         rim?.setMorphBounds(c)
+        val drawsGlass = surfaceEffect?.draw(c, progress, velocity) == true
         glass?.let { g ->
             val gc = if (g.parent === view) c.translated(-g.x, -g.y) else c
             localGlassContour = gc
@@ -166,7 +174,7 @@ internal class GlassMorphRenderer(
             g.invalidateOutline()
             glassRim?.setMorphBounds(gc)
             g.setSourceTint(sourceTint, (1f - progress * 2f).coerceIn(0f, 1f))
-            g.setMovingContour(gc, LiquidGeometry.opticalGain(progress))
+            if (!drawsGlass) g.setMovingContour(gc, LiquidGeometry.opticalGain(progress))
         }
         // Never scale the live backdrop sampler. Only its sibling content is transformed.
         val scale = LiquidGeometry.contentScale(view.width.toFloat(), view.height.toFloat(), c, fillContent)
@@ -191,6 +199,7 @@ internal class GlassMorphRenderer(
 
     fun restore() {
         if (!active) return
+        surfaceEffect?.clear()
         proportional.values.forEach { it.restore() }
         content.values.forEach { it.restore() }
         proportional.clear()
