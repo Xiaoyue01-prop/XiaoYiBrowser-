@@ -876,8 +876,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         readerSuggestion.dismiss(animate = false)
         orbController?.dismissForRotation()
         pillBackdropSampler?.reset()
-        if (!isLockUiActive() && readerModeController?.isActive != true &&
-            !isFullscreenVideoShowing() && !isInPictureInPictureMode) {
+        val revealDock = !isLockUiActive() && readerModeController?.isActive != true &&
+            !isFullscreenVideoShowing() && !isInPictureInPictureMode
+        if (dockEdge.isSide) {
+            toolbar.resetSideRailForLayout(reveal = revealDock)
+        } else if (revealDock) {
             setBarHidden(false)
         }
         return true
@@ -1391,6 +1394,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(dockDisplayListener, handler)
         root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                toolbar.resetSideRailForLayout(reveal = false)
                 layoutDock(addressIme.currentBottom)
             }
         }

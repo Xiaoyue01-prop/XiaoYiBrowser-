@@ -1,5 +1,6 @@
 package com.example.webedge
 
+import android.animation.ValueAnimator
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -100,6 +101,8 @@ internal class ToolbarController(
         private set
 
     private lateinit var rail: FrameLayout
+    private lateinit var railGlass: View
+    private lateinit var railScroll: ScrollView
     private lateinit var railColumn: LinearLayout
     private val sideRailButtons: List<View> get() = listOf(tabBtn, pageMenuBtn, menuBtn, orbSlot)
     val sideRailRows: Int get() = sideRailButtons.size
@@ -111,7 +114,7 @@ internal class ToolbarController(
     private var sideChromeVisible = true
     private var railSuppressed = false
     private var railInteractive = false
-    private var offscreenX = 0f
+    private val railMorph = RailMorphState()
     private var addressOpen = false
     private var addressClosing = false
     private var addressLayout: OneShotPreDrawListener? = null
@@ -365,8 +368,8 @@ internal class ToolbarController(
         root.addView(sideSearchButton, FrameLayout.LayoutParams(0, 0))
 
         rail = object : FrameLayout(activity) {
-            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean =
-                !railInteractive || super.onInterceptTouchEvent(ev)
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+                railInteractive && super.dispatchTouchEvent(ev)
         }.apply {
             val radius = dp(DockLayout.TOUCH_DP / 2)
             background = roundedDrawable(radius.toFloat(), Color.TRANSPARENT)
@@ -374,14 +377,15 @@ internal class ToolbarController(
             visibility = View.GONE
         }
         addGlassLayer(rail, GlassSystem.Preset.TOOLBAR_BUTTON)
+        railGlass = rail.getChildAt(0)
         railColumn = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         orbSlot = FrameLayout(activity)
-        val scroll = ScrollView(activity).apply {
+        railScroll = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             addView(railColumn, FrameLayout.LayoutParams(-1, -2))
         }
-        rail.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        rail.addView(railScroll, FrameLayout.LayoutParams(-1, -1))
         root.addView(rail, FrameLayout.LayoutParams(0, 0))
     }
 
@@ -389,11 +393,9 @@ internal class ToolbarController(
         if (edge == dockEdge) return
         val wasSide = dockEdge.isSide
         cancelSideAddress(keepEditor = urlBar.hasFocus())
+        snapRail(show = false)
         dockEdge = edge
         barHidden = false
-        AnimationSystem.cancel(rail)
-        rail.translationX = 0f
-        railInteractive = false
         if (wasSide != edge.isSide) {
             searchAnim?.cancel()
             searchAnim = null
@@ -458,27 +460,30 @@ internal class ToolbarController(
     }
 
     fun updateSideDock(position: DockLayout.Side, touch: Int, railGap: Int) {
-        fun place(view: View, height: Int, bottom: Int) {
+        fun place(view: View, height: Int, bottom: Int): Boolean {
             val lp = view.layoutParams as FrameLayout.LayoutParams
             if (lp.width == touch && lp.height == height && lp.leftMargin == position.x &&
-                lp.bottomMargin == bottom && lp.gravity == (Gravity.LEFT or Gravity.BOTTOM)) return
+                lp.bottomMargin == bottom && lp.gravity == (Gravity.LEFT or Gravity.BOTTOM)) return false
             lp.width = touch
             lp.height = height
             lp.gravity = Gravity.LEFT or Gravity.BOTTOM
             lp.leftMargin = position.x
             lp.bottomMargin = bottom
             view.layoutParams = lp
+            return true
         }
-        place(sideSearchButton, touch, position.bottom)
-        place(rail, position.railHeight, position.bottom + touch + railGap)
-        if (offscreenX != position.offscreenX.toFloat()) {
-            offscreenX = position.offscreenX.toFloat()
-            if (barHidden) {
-                AnimationSystem.cancel(rail)
-                rail.translationX = offscreenX
-                rail.visibility = View.INVISIBLE
-            }
+        val searchMoved = place(sideSearchButton, touch, position.bottom)
+        val railMoved = place(rail, position.railHeight, position.bottom + touch + railGap)
+        if (searchMoved || railMoved) updateRail(animate = false)
+    }
+
+    fun resetSideRailForLayout(reveal: Boolean) {
+        if (!dockEdge.isSide) return
+        if (reveal) {
+            barHidden = DockLayout.railHidden(barHidden, requested = false,
+                autoHide = host.store.autoHideBar, blocked = !host.canChangeRailOnScroll)
         }
+        updateRail(animate = false)
     }
 
     fun syncSideVisibility(chromeVisible: Boolean, suppressRail: Boolean) {
@@ -500,25 +505,81 @@ internal class ToolbarController(
 
     private fun updateRail(animate: Boolean) {
         val available = sideChromeVisible && !railSuppressed
-        fun setInteractive(interactive: Boolean) {
-            railInteractive = interactive
-            rail.importantForAccessibility = if (interactive) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        }
-        AnimationSystem.cancel(rail)
-        val target = if (barHidden) offscreenX else 0f
-        if (!available || !animate) {
-            setInteractive(available && !barHidden)
-            rail.translationX = target
-            rail.visibility = if (railInteractive) View.VISIBLE else View.INVISIBLE
+        val show = available && !barHidden
+        if (!available || !animate || !ValueAnimator.areAnimatorsEnabled()) {
+            snapRail(show)
             return
         }
-        setInteractive(false)
-        rail.visibility = View.VISIBLE
-        AnimationSystem.spring(rail, DynamicAnimation.TRANSLATION_X, target, AnimationSystem.MENU_MORPH) {
-            if (barHidden || railSuppressed || !sideChromeVisible) rail.visibility = View.INVISIBLE
-            else setInteractive(true)
+        val origin = LiquidMotionEngine.boundsOnScreen(sideSearchButton)
+        if (origin == null || rail.height < origin.height() || rail.width < origin.width()) {
+            snapRail(show)
+            return
         }
+        val transition = railMorph.animateTo(show) ?: return
+        presentRail(visible = true, interactive = false)
+
+        fun openRail(onEnd: (() -> Unit)? = null) = LiquidMotionEngine.open(
+            rail,
+            origin = null,
+            originRect = origin,
+            endCornerRadiusPx = dp(DockLayout.TOUCH_DP / 2).toFloat(),
+            onEnd = onEnd,
+            glass = railGlass,
+            springSpec = AnimationSystem.MENU_MORPH,
+            // The scroll viewport is a direct child and carries all the rows, including Orb.
+            contentViews = { listOf(railScroll) },
+            contentStart = .5f,
+            contentSpan = .5f,
+            popScale = 1f,
+            popTowardTarget = 0f,
+            popDelayMs = 0L,
+            hideVirtualSeed = true
+        )
+        fun settle() {
+            if (!railMorph.settle(transition)) return
+            presentRail(visible = show, interactive = show)
+            if (show && ValueAnimator.areAnimatorsEnabled()) {
+                // The morph contour stops at the final size. Continue with a small spring stretch.
+                rail.pivotY = rail.height * .5f
+                AnimationSystem.spring(rail, DynamicAnimation.SCALE_Y, 1f, AnimationSystem.SETTLE, velocity = .5f)
+            } else {
+                resetRailStretch()
+            }
+        }
+        if (show) {
+            if (!openRail(::settle)) snapRail(show = true)
+        } else {
+            if (LiquidMotionEngine.popCenterOnScreen(rail) == null) {
+                // A rail shown by layout has no session yet. Seed the open endpoint before closing.
+                if (!openRail()) {
+                    snapRail(show = false)
+                    return
+                }
+                LiquidMotionEngine.finish(rail)
+            }
+            LiquidMotionEngine.close(rail, AnimationSystem.MENU_MORPH_CLOSE, ::settle)
+        }
+    }
+
+    private fun snapRail(show: Boolean) {
+        railMorph.snapTo(show)
+        LiquidMotionEngine.cancel(rail)
+        resetRailStretch()
+        presentRail(visible = show, interactive = show)
+    }
+
+    private fun resetRailStretch() {
+        AnimationSystem.cancel(rail, DynamicAnimation.SCALE_Y)
+        rail.scaleY = 1f
+    }
+
+    private fun presentRail(visible: Boolean, interactive: Boolean) {
+        railInteractive = interactive
+        rail.importantForAccessibility = if (interactive) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        rail.descendantFocusability = if (interactive) ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            else ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        rail.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
     private fun setSideSearchContent() {
@@ -606,7 +667,7 @@ internal class ToolbarController(
     fun dispose() {
         cancelSideAddress()
         searchAnim?.cancel()
-        if (::rail.isInitialized) AnimationSystem.cancel(rail)
+        if (::rail.isInitialized) snapRail(show = false)
     }
 
     private var searchProgress = 0f
