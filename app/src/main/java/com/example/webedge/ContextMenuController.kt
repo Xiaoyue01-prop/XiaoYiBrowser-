@@ -349,11 +349,17 @@ class ContextMenuController(
             isClickable = true
             isFocusable = true
         }
-        val blur = GlassSystem.createBlurView(activity, menuBackdrop, GlassSystem.Preset.MENU_CARD, density, isNight(), rim = false)
-        // This lab intentionally strengthens only the overlapping menu's local blur,
-        // not its tint, refraction, motion, or any other glass surface.
-        if (menuBackdrop !== blurTarget) {
-            (blur as? LiquidGlassBlurView)?.configureLocalBackdropBlur(12f)
+        val layeredBackdrop = menuBackdrop !== blurTarget
+        val blur = GlassSystem.createBlurView(activity, menuBackdrop, GlassSystem.Preset.MENU_CARD,
+            density, isNight(), rim = false, layeredBackdrop = layeredBackdrop)
+        if (layeredBackdrop) {
+            // Physical blur radius: the dedicated sampler uses scaleFactor=1, not 4.
+            // Retain the live composite of WebView + Suggestions, including its color detail.
+            (blur as? LiquidGlassBlurView)?.configureLocalBackdropBlur(
+                blurDp = 8f,
+                tintScale = .85f,
+                opticalGain = 1f
+            )
         }
         blur.isClickable = false
         panel.addView(blur, FrameLayout.LayoutParams(-1, -1))
@@ -469,6 +475,14 @@ class ContextMenuController(
             // Chờ layout xong (khung thật của panel) rồi mới morph từ điểm ngón tay, giống menu ba chấm.
             panel.doOnLayout {
                 if (card !== panel) return@doOnLayout
+                if (layeredBackdrop) {
+                    // Structural diagnostic after the final menu placement, not a pixel test.
+                    val source = IntArray(2).also { menuBackdrop.getLocationOnScreen(it) }
+                    val dest = IntArray(2).also { blur.getLocationOnScreen(it) }
+                    android.util.Log.d("SummitLayeredGlass", "target=${menuBackdrop.width}x${menuBackdrop.height} " +
+                        "menu=${blur.width}x${blur.height} offset=${dest[0] - source[0]},${dest[1] - source[1]} " +
+                        "hardware=${blur.isHardwareAccelerated} scaleFactor=1 radiusDp=8 noise=false")
+                }
                 // touchX/touchY tính theo root; Origin dùng toạ độ màn hình.
                 val rootLoc = IntArray(2).also { root.getLocationOnScreen(it) }
                 val half = dp(14).toFloat()

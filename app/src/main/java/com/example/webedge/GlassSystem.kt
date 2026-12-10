@@ -919,7 +919,8 @@ half4 main(float2 coord) {
         preset: Preset,
         density: Float,
         isNight: Boolean,
-        rim: Boolean = true
+        rim: Boolean = true,
+        layeredBackdrop: Boolean = false
     ): BlurView {
         val shape = roundedDrawable(preset.radiusDp * density, Color.TRANSPARENT)
 
@@ -933,7 +934,13 @@ half4 main(float2 coord) {
             }
             outlineProvider = ViewOutlineProvider.BACKGROUND
             clipToOutline = true
-            setupWith(target).setBlurRadius(GLASS_BLUR_RADIUS_DP * density)
+            // BlurView 3.2.0 multiplies the hardware radius by scaleFactor (default 4).
+            // A layered menu needs a physical-pixel radius and no second blue-noise pass.
+            if (layeredBackdrop) {
+                setupWith(target, 1f, false).setBlurRadius(GLASS_BLUR_RADIUS_DP * density)
+            } else {
+                setupWith(target).setBlurRadius(GLASS_BLUR_RADIUS_DP * density)
+            }
         }
         return registerBlurSurface(view, ownsForeground = preset != Preset.SUGGESTIONS)
     }

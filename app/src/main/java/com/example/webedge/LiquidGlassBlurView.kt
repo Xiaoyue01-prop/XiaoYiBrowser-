@@ -36,11 +36,21 @@ internal open class LiquidGlassBlurView(
     private var effectHeight = 0
     private var transientBlurDp: Float? = null
     private var localBackdropBlurDp: Float? = null
+    private var localBackdropTintScale = 1f
+    private var localBackdropOpticalGain = 1f
 
-    /** Per-instance sampling strength, independent of material tint and the optical pass. */
-    fun configureLocalBackdropBlur(blurDp: Float) {
+    /** Per-instance layered-glass tuning; the underlying target remains untouched. */
+    fun configureLocalBackdropBlur(
+        blurDp: Float,
+        tintScale: Float = 1f,
+        opticalGain: Float = 1f
+    ) {
         localBackdropBlurDp = blurDp
+        localBackdropTintScale = tintScale.coerceIn(0f, 1f)
+        localBackdropOpticalGain = opticalGain.coerceIn(1f, 1.15f)
         setBlurRadius(blurDp * density)
+        applyMaterialTint()
+        if (opticalActive) updateOpticalEffect(force = true)
     }
     private var movingContour: LiquidGeometry.Contour? = null
     private var movingGain = 1f
@@ -71,7 +81,16 @@ internal open class LiquidGlassBlurView(
             opticalActive -> (Color.alpha(tint) * (0.85f / 3f)).roundToInt()
             else -> Color.alpha(tint)
         }
-        val material = (tint and 0x00ffffff) or (alpha shl 24)
+        // A layered backdrop must not silently become a high-alpha solid-looking
+        // panel when the optional AGSL pass is unavailable. The managed blur still
+        // samples the composite; keep its tint translucent on this path as well.
+        // Other glass surfaces and the source tint during morph remain unchanged.
+        val materialAlpha = when {
+            opticalActive -> (alpha * localBackdropTintScale).roundToInt()
+            localBackdropBlurDp != null -> (Color.alpha(tint) * .35f * localBackdropTintScale).roundToInt()
+            else -> alpha
+        }
+        val material = (tint and 0x00ffffff) or (materialAlpha shl 24)
         setOverlayColor(sourceColor?.let { GlassTonePalette.blend(material, it, sourceWeight) } ?: material)
     }
 
@@ -118,7 +137,7 @@ internal open class LiquidGlassBlurView(
             program.setFloatUniform("clipContour", if (movingContour != null) 1f else 0f)
             val contour = movingContour
             program.setFloatUniform("contourWarp", contour?.warpX ?: 0f, contour?.warpY ?: 0f)
-            program.setFloatUniform("opticalGain", movingGain)
+            program.setFloatUniform("opticalGain", movingGain * localBackdropOpticalGain)
             val w = contour?.let { it.right - it.left } ?: width.toFloat()
             val h = contour?.let { it.bottom - it.top } ?: height.toFloat()
             program.setFloatUniform("viewSize", w, h)
@@ -133,13 +152,20 @@ internal open class LiquidGlassBlurView(
             if (newlyInstalled) {
                 setBlurRadius((localBackdropBlurDp ?: transientBlurDp ?: OPTICAL_BLUR_RADIUS_DP) * density)
                 applyMaterialTint()
+                if (localBackdropBlurDp != null) {
+                    Log.d("SummitLayeredGlass", "optical=active radiusDp=$localBackdropBlurDp")
+                }
             }
             effectWidth = width
             effectHeight = height
         } catch (error: RuntimeException) {
             opticalFailed = true
             clearOpticalEffect()
-            Log.w("LiquidGlass", "Local optical effect unavailable; using managed blur", error)
+            if (localBackdropBlurDp != null) {
+                Log.w("SummitLayeredGlass", "optical=failed; using translucent managed backdrop", error)
+            } else {
+                Log.w("LiquidGlass", "Local optical effect unavailable; using managed blur", error)
+            }
         }
     }
 
