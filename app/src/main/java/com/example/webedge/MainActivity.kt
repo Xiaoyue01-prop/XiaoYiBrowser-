@@ -86,6 +86,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var fullscreenVideoController: BrowserFullscreenController? = null
     private lateinit var webPermissions: WebPermissionController
     private lateinit var blurTarget: BlurTarget
+    private var browserChoiceMenu: AnchoredChoiceMenu? = null
     private lateinit var addressMenuBackdrop: BlurTarget
     private var screenTranslate: ScreenTranslateController? = null
     private var pageTranslate: PageTranslateController? = null
@@ -782,6 +783,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        browserChoiceMenu?.dismiss()
+        readerModeController?.dismissSpeechChoices()
         updateSecureRecentsAppearance(BrowserLockPolicy.enabled(this))
         if (readerModeController?.isActive == true) {
             WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.statusBars())
@@ -1093,6 +1096,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var lastVideoAspect = 0f
 
     private fun createControllers() {
+        browserChoiceMenu = AnchoredChoiceMenu(root, blurTarget, d)
         fullscreenVideoController = BrowserFullscreenController(
             activity = this,
             container = fullscreenContainer,
@@ -1312,6 +1316,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
 
             override fun handleOnBackPressed() {
+                if (!glassDialog.isShowing && browserChoiceMenu?.handleBack() == true) return
                 if (::menu.isInitialized && menu.dismissTranslationBanner(animate = true)) return
                 if (screenTranslate?.stop() == true) return
                 if (orbController?.closeLiveCard() == true) return
@@ -1343,6 +1348,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun overlaysIdle(): Boolean =
         readerModeController?.isActive != true &&
             !isFullscreenVideoShowing() && !isInPictureInPictureMode &&
+            browserChoiceMenu?.isShowing != true &&
             !(::glassDialog.isInitialized && glassDialog.isShowing) && !popup.isShowing &&
             !(::menu.isInitialized && (menu.isOpen || menu.isTranslationBannerShowing)) && !findBarController.isShown && !urlBar.hasFocus() &&
             !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing)
@@ -1379,8 +1385,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         val target = web
         val url = web.url
-        glassDialog.choose("Live Translate sang tiếng Việt", ScreenTranslateController.scripts, 0) { index ->
-            if (web !== target || web.url != url || isLockUiActive()) return@choose
+        val onChoice: (Int) -> Unit = choice@{ index ->
+            if (web !== target || web.url != url || isLockUiActive()) return@choice
             val controller = screenTranslate ?: ScreenTranslateController(
                 activity = this, root = root, webProvider = { web },
                 captureBounds = {
@@ -1396,6 +1402,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 }, dialogs = { glassDialog }, toast = ::toast
             ).also { screenTranslate = it }
             controller.start(target, index)
+        }
+        val heading = "Live Translate sang tiếng Việt"
+        val labels = ScreenTranslateController.scripts
+        // The translation banner has closed. Prefer the page menu button that launched it.
+        val anchors = listOf(toolbar.pageMenuBtn, urlPillFrame, menuBtn)
+        if (anchors.none { it.alpha >= .5f && browserChoiceMenu?.show(it, heading, labels, 0, onChoice) == true }) {
+            glassDialog.choose(heading, labels, 0, onChoice)
         }
     }
 
@@ -1608,6 +1621,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         screenTranslate?.stop()
         pageTranslate?.stop()
         if (::menu.isInitialized) menu.dismissTranslationBanner()
+        browserChoiceMenu?.dismiss()
         contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)
         if (::pageTransition.isInitialized) pageTransition.cancelNow()
@@ -1901,6 +1915,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         screenTranslate?.stop()
         pageTranslate?.stop()
         if (::menu.isInitialized) menu.dismissTranslationBanner()
+        browserChoiceMenu?.dismiss()
         updateSecureRecentsAppearance(enabled)
         if (enabled && ::pipController.isInitialized) pipController.setAutoEnter(false)
         if (enabled) {
@@ -2128,6 +2143,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         screenTranslate?.stop()
         pageTranslate?.stop()
         if (::menu.isInitialized) menu.dismissTranslationBanner()
+        browserChoiceMenu?.dismiss()
+        readerModeController?.dismissSpeechChoices()
         if (::web.isInitialized) selectionPill.close()
         readerModeController?.closeSelection()
         contextMenuController?.closeVisual()
@@ -2423,6 +2440,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onDestroy() {
         if (!browserStarted) { super.onDestroy(); return }
         isActivityDestroyed = true
+        browserChoiceMenu?.dismiss()
+        browserChoiceMenu = null
         pageTranslate?.destroy()
         pageTranslate = null
         screenTranslate?.destroy()

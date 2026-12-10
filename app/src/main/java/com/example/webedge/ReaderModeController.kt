@@ -101,6 +101,7 @@ internal class ReaderModeController(
     private var overlay: FrameLayout? = null
     private var speechBanner: FrameLayout? = null
     private var closingSpeechBanner: FrameLayout? = null
+    private var speechChoiceMenu: AnchoredChoiceMenu? = null
     private var speechDialog: GlassDialogController? = null
     private var readerToaster: ToastController? = null
     private var speechBannerLabel: TextView? = null
@@ -355,6 +356,7 @@ internal class ReaderModeController(
     fun handleBack(): Boolean {
         if (!isActive) return false
         if (speechDialog?.isShowing == true) { speechDialog?.cancelCurrent(); return true }
+        if (speechChoiceMenu?.handleBack() == true) return true
         if (readerSelection?.hasActiveSession == true) { closeSelection(); return true }
         if (surface != null) {
             closeSurface()
@@ -402,7 +404,7 @@ internal class ReaderModeController(
         val layer = overlay ?: return
         if (exiting) return
         closeSelection()
-        speechDialog?.cancelAll(); speechDialog = null
+        dismissSpeechChoices()
         readerToaster?.clear(); readerToaster = null
         if (surface != null) closeSurface(immediate = true)
         val bar = toolbar
@@ -428,7 +430,7 @@ internal class ReaderModeController(
 
     fun destroy() {
         closeSelection()
-        speechDialog?.cancelAll(); speechDialog = null
+        dismissSpeechChoices()
         readerToaster?.clear(); readerToaster = null
         removeSpeechBanner()
         val layer = overlay ?: return
@@ -457,7 +459,7 @@ internal class ReaderModeController(
     private fun clearViews() {
         closeSelection()
         readerSelection = null
-        speechDialog?.cancelAll(); speechDialog = null
+        dismissSpeechChoices()
         readerToaster?.clear(); readerToaster = null
         speechBannerHandler.removeCallbacks(syncTick)
         clearSpeechHighlight()
@@ -1105,12 +1107,12 @@ internal class ReaderModeController(
                 }, LinearLayout.LayoutParams(-1, dp(48)))
                 if (sameArticle && speech != null && !speech.preparing) {
                     body.addView(menuRow(Icons.TUNE, "Tốc độ đọc", panelText(ReaderSpeechService.speedLabel(speech.speed), 13f, false, secondary = true)) {
-                        closeSurface()
-                        readerSpeechDialog()?.let { showReaderSpeechSpeedPicker(activity, it, speech.sessionKey) }
+                        showReaderSpeechSpeedPicker(this, speech.sessionKey, ::showSpeechChoices)
                     }, LinearLayout.LayoutParams(-1, dp(48)))
-                    body.addView(menuRow(Icons.TUNE, "Hẹn giờ dừng đọc", null) {
-                        closeSurface()
-                        readerSpeechDialog()?.let { showReaderSpeechTimerPicker(activity, it, speech.sessionKey) }
+                    val minutesLeft = readerSpeechTimerMinutesLeft(speech.timerDeadline)
+                    val timerValue = if (minutesLeft > 0) panelText("Còn $minutesLeft phút", 13f, false, secondary = true) else null
+                    body.addView(menuRow(Icons.TUNE, "Hẹn giờ dừng đọc", timerValue) {
+                        showReaderSpeechTimerPicker(this, speech.sessionKey, ::showSpeechChoices)
                     }, LinearLayout.LayoutParams(-1, dp(48)))
                     body.addView(menuRow(Icons.TUNE, if (followSpeech) "Tắt tự cuộn" else "Bật tự cuộn", null) {
                         followSpeech = !followSpeech
@@ -1157,7 +1159,7 @@ internal class ReaderModeController(
             AnimationSystem.press(this, Constants.PRESS_SCALE_CELL)
         }
 
-    private fun menuRow(iconPath: String, label: String, valueView: TextView?, onClick: () -> Unit): LinearLayout =
+    private fun menuRow(iconPath: String, label: String, valueView: TextView?, onClick: View.() -> Unit): LinearLayout =
         LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1355,12 +1357,31 @@ internal class ReaderModeController(
         speechBannerHandler.post(speechBannerTick)
     }
 
-    private fun readerSpeechDialog(): GlassDialogController? {
-        val layer = overlay ?: return null
-        val target = readerBlurTarget ?: return null
-        return speechDialog ?: GlassDialogController(activity, layer, target, density,
+    private fun showSpeechChoices(anchor: View, heading: String, labels: List<String>, selected: Int, onChoice: (Int) -> Unit) {
+        val layer = overlay ?: return
+        val target = readerBlurTarget ?: return
+        val state = surface ?: return
+        if (exiting || state.closing || !LiquidMotionEngine.acceptsInput(state.card)) return
+
+        val menu = speechChoiceMenu ?: AnchoredChoiceMenu(layer, target, density).also { speechChoiceMenu = it }
+        val shown = menu.show(anchor, heading, labels, selected) { index ->
+            closeSurface()
+            onChoice(index)
+        }
+        if (shown) return
+
+        closeSurface()
+        val dialog = speechDialog ?: GlassDialogController(activity, layer, target, density,
             { theme == ReaderTheme.DARK }, primaryColor(), Theme.safariButtonBlue(theme == ReaderTheme.DARK))
             .also { speechDialog = it }
+        dialog.choose(heading, labels, selected, onChoice)
+    }
+
+    fun dismissSpeechChoices() {
+        speechChoiceMenu?.dismiss()
+        speechChoiceMenu = null
+        speechDialog?.cancelAll()
+        speechDialog = null
     }
 
     private fun clearClosingSpeechBanner() {

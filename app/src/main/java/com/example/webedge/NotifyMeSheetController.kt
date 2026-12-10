@@ -205,7 +205,7 @@ internal class NotifyMeSheetController(
                 if (!allowed()) return@setOnClickListener
                 val intervals = NotifyMeDraft.intervals.toList()
                 val owner = AuthManager.account(activity)
-                sheet.choose("Chu kỳ kiểm tra", intervals.map(::intervalLabel), intervals.indexOf(draft.intervalMinutes)) { index ->
+                sheet.chooseMenu(this, "Chu kỳ kiểm tra", intervals.map(::intervalLabel), intervals.indexOf(draft.intervalMinutes)) { index ->
                     if (allowed() && sheet.isShowing && AuthManager.account(activity) == owner) {
                         val minutes = intervals[index]
                         change(draft.copy(intervalMinutes = minutes))

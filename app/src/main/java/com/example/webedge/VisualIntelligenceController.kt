@@ -245,7 +245,7 @@ internal class VisualIntelligenceController(
         val script = button(scriptNames[selectedScript] + "  ▾").apply {
             setOnClickListener {
                 if (sheet !== owner || !owner.isShowing || !valid(target)) return@setOnClickListener
-                owner.choose("Chọn hệ chữ", scriptNames, selectedScript) { index ->
+                owner.chooseMenu(this, "Chọn hệ chữ", scriptNames, selectedScript) { index ->
                     if (sheet === owner && owner.isShowing && valid(target) && isEnabled) {
                         selectedScript = index
                         text = scriptNames[index] + "  ▾"

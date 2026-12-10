@@ -459,9 +459,9 @@ internal class SmartOrganizerController(
                 val existingGroups = tabs.getGroups().filter { it.id != TabManager.MAIN_GROUP_ID }
                 if (existingGroups.isNotEmpty()) {
                     card.addView(text("Chọn nhóm hiện có ›", 13f).apply {
-                        setTextColor(accent)
+                        GlassSystem.setGlassTextPalette(this)
                         setOnClickListener {
-                            sheet.choose("Nhóm hiện có", existingGroups.map { it.name }, -1) { j ->
+                            sheet.chooseMenu(this, "Nhóm hiện có", existingGroups.map { it.name }, -1) { j ->
                                 existingGroups.getOrNull(j)?.let { name.setText(it.name) }
                             }
                         }
@@ -484,7 +484,7 @@ internal class SmartOrganizerController(
                     row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
                     label.setOnClickListener {
                         val others = p.groups.filter { it !== g }
-                        if (others.isNotEmpty()) sheet.choose("Chuyển tab sang nhóm", others.map { it.name.ifBlank { "Chưa đặt tên" } }, -1) { j ->
+                        if (others.isNotEmpty()) sheet.chooseMenu(label, "Chuyển tab sang nhóm", others.map { it.name.ifBlank { "Chưa đặt tên" } }, -1) { j ->
                             others.getOrNull(j)?.let { target -> g.ids.remove(id); target.ids.add(id); render() }
                         }
                     }

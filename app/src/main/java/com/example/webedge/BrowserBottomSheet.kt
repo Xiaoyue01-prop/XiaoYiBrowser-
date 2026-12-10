@@ -36,6 +36,7 @@ class BrowserBottomSheet(
     private var scrimView: View? = null
     private var closing = false
     private var glassDialog: GlassDialogController? = null
+    private var choices: SheetChoiceNavigation? = null
     private var releaseNow: (() -> Unit)? = null
 
     val isShowing: Boolean get() = dialog?.isShowing == true
@@ -70,8 +71,12 @@ class BrowserBottomSheet(
             destructive = destructive, secure = secure) { if (it) onConfirm() }
     }
 
-    fun choose(title: String, labels: List<String>, selectedIndex: Int, onChoice: (Int) -> Unit) {
-        glassDialog?.choose(title, labels, selectedIndex, onChoice)
+    fun chooseMenu(anchor: View, title: String, labels: List<String>, selectedIndex: Int, onChoice: (Int) -> Unit) {
+        choices?.showMenu(anchor, title, labels, selectedIndex, onChoice)
+    }
+
+    fun choosePage(title: String, labels: List<String>, selectedIndex: Int, onChoice: (Int) -> Unit) {
+        choices?.pushChoices(title, labels, selectedIndex, onChoice)
     }
 
     @Suppress("ClickableViewAccessibility")
@@ -227,6 +232,8 @@ class BrowserBottomSheet(
             sheet.addView(content, contentLp)
         }
         sheet.addView(dragZone, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        val navigation = SheetChoiceNavigation(activity, density, windowRoot, blurTarget, sheet,
+            if (onChromeReady != null) contentTarget else content, header, titleView, closeButton, headerPx)
         onChromeReady?.invoke(Chrome(sheet, header, titleView, closeButton, contentTarget))
 
         // Nội dung phải tràn tới sát đáy màn hình (xuyên qua thanh điều hướng) như popup website:
@@ -257,6 +264,7 @@ class BrowserBottomSheet(
             sheet.layoutParams = sheetLp
             // Chỉ nhường vùng bàn phím; không đẩy nội dung lên khỏi navigation bar.
             detents.onInsets(ime.bottom)
+            navigation.onInsets(bars.bottom, ime.bottom)
             // ime.bottom đã gồm thanh điều hướng khi bàn phím mở; khi đóng thì dùng bars.bottom.
             lastChild?.let {
                 it.setPadding(
@@ -271,7 +279,7 @@ class BrowserBottomSheet(
         dlg.onBackPressedDispatcher.addCallback(dlg) {
             val gd = glassDialog
             if (gd != null && gd.isShowing) gd.cancelCurrent()
-            else if (onCloseRequest?.invoke() != true) animateClose()
+            else if (!navigation.handleBack() && onCloseRequest?.invoke() != true) animateClose()
         }
         dlg.setContentView(windowRoot)
         dlg.window?.let { window ->
@@ -312,7 +320,9 @@ class BrowserBottomSheet(
                 GlassSystem.unbindForegroundRoot(windowRoot)
                 // Hủy hộp thoại CỦA SHEET NÀY, không đọc field chung (có thể đã là sheet mới).
                 gd.cancelAll()
+                navigation.dispose()
                 if (dialog === dlg) {
+                    choices = null
                     glassDialog = null
                     dialog = null
                     sheetView = null
@@ -327,6 +337,7 @@ class BrowserBottomSheet(
             (activity as? BiometricBrowserActivity)?.unregisterBrowserWindow(dlg)
             release()
         }
+        choices = navigation
         glassDialog = gd
         releaseNow = release
         dialog = dlg
@@ -350,7 +361,7 @@ class BrowserBottomSheet(
             }
             (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
             dlg.window?.let { BrowserSheetMotion.configureWindow(it, windowRoot, dark) }
-            if (!subtitle.isNullOrBlank()) titleView.text = headerText(color)
+            if (!navigation.hasPage && !subtitle.isNullOrBlank()) titleView.text = headerText(color)
             onPageToneChanged?.invoke(color)
             sheet.invalidate()
         }

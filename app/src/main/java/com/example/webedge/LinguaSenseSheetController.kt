@@ -278,7 +278,7 @@ internal class LinguaSenseSheetController(
                 if (!active() || privateTab || modelBusy || downloaded == null) return@setOnClickListener
                 val available = languages.filter { !ready(it) }
                 if (available.isEmpty()) return@setOnClickListener
-                owner.choose("Tải model ngôn ngữ", available.map { name(it) }, -1) { i ->
+                owner.choosePage("Tải model ngôn ngữ", available.map { name(it) }, -1) { i ->
                     if (active() && !privateTab && !modelBusy && i in available.indices) {
                         val tag = available[i]
                         owner.confirm("Tải ${name(tag)}?", "Model có thể chiếm vài chục MB. Chỉ tải qua Wi-Fi và dùng chung cho dịch hình ảnh.", "Tải qua Wi-Fi") {
@@ -391,7 +391,7 @@ internal class LinguaSenseSheetController(
             }
             fun choose(isSource: Boolean) {
                 if (!active() || busy || swapping) return
-                owner.choose(if (isSource) "Ngôn ngữ gốc" else "Ngôn ngữ đích", languages.map { name(it) }, languages.indexOf(if (isSource) source else target)) { i ->
+                owner.choosePage(if (isSource) "Ngôn ngữ gốc" else "Ngôn ngữ đích", languages.map { name(it) }, languages.indexOf(if (isSource) source else target)) { i ->
                     if (active() && !busy && !swapping && i in languages.indices) {
                         if (isSource) source = languages[i] else target = languages[i]
                         updatePickerButtons(); translate()
@@ -537,7 +537,7 @@ internal class LinguaSenseSheetController(
             add(card("Kết quả", converted))
             add(copy)
             targetPicker.setOnClickListener {
-                if (active()) owner.choose("Đơn vị đích", choices.map { it.symbol }, choices.indexOf(target)) { i ->
+                if (active()) owner.chooseMenu(targetPicker, "Đơn vị đích", choices.map { it.symbol }, choices.indexOf(target)) { i ->
                     if (active() && i in choices.indices) { target = choices[i]; render() }
                 }
             }

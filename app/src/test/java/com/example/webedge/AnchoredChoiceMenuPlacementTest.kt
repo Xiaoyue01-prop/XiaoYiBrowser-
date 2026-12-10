@@ -1,0 +1,49 @@
+package com.example.webedge
+
+import com.example.webedge.AnchoredChoiceMenuPlacement.Bounds
+import com.example.webedge.AnchoredChoiceMenuPlacement.place
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class AnchoredChoiceMenuPlacementTest {
+    private val viewport = Bounds(12, 36, 388, 764)
+
+    @Test fun opensBelowAndAlignsRightEdgeToAnchor() {
+        val anchor = Bounds(280, 100, 328, 148)
+        assertEquals(Bounds(104, 154, 328, 262), place(1f, viewport, anchor, viewport.top, 90, 2))
+    }
+
+    @Test fun opensAboveBottomToolbarAndCapsLongList() {
+        val anchor = Bounds(300, 700, 348, 748)
+        assertEquals(Bounds(124, 476, 348, 694), place(1f, viewport, anchor, viewport.top, 90, 20))
+    }
+
+    @Test fun clampsWidthAndXToSafeEdges() {
+        val narrow = Bounds(38, 36, 288, 764)
+        assertEquals(Bounds(38, 154, 288, 214),
+            place(1f, narrow, Bounds(48, 100, 96, 148), narrow.top, 400, 1))
+        assertEquals(Bounds(108, 154, 388, 214),
+            place(1f, viewport, Bounds(365, 100, 400, 148), viewport.top, 400, 1))
+    }
+
+    @Test fun clampsToSheetTopAtLowerDetent() {
+        val anchor = Bounds(260, 630, 308, 678)
+        assertEquals(Bounds(84, 600, 308, 764), place(1f, viewport, anchor, 600, 90, 20))
+        assertNull(place(1f, viewport, anchor, 710, 90, 20))
+    }
+
+    @Test fun keyboardReducesUsableHeightAndMayRequireFallback() {
+        val aboveKeyboard = Bounds(12, 36, 388, 480)
+        val anchor = Bounds(300, 400, 348, 448)
+        assertEquals(Bounds(124, 261, 348, 394), place(1f, aboveKeyboard, anchor, aboveKeyboard.top, 90, 20))
+        val compact = Bounds(12, 36, 388, 225)
+        assertNull(place(1f, compact, Bounds(300, 160, 348, 208), compact.top, 90, 20))
+    }
+
+    @Test fun dpDimensionsScaleWithDensity() {
+        val larger = Bounds(24, 72, 776, 1528)
+        val anchor = Bounds(560, 200, 656, 296)
+        assertEquals(Bounds(208, 308, 656, 524), place(2f, larger, anchor, larger.top, 180, 2))
+    }
+}
