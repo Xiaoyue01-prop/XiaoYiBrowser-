@@ -73,19 +73,35 @@ internal object LiquidMotionEngine {
         // A geometric seed, never a real source: the search pill must stay visible.
         val upperEdgeAnchor: WeakReference<View>?,
         val hideVirtualSeed: Boolean,
+        val followLayout: Boolean,
+        val finishWhenSourceLands: Boolean,
     ) : View.OnAttachStateChangeListener {
         var originRadius = minOf(anchor.width(), anchor.height()) / 2
         var dirty = false
         val preDraw =
             android.view.ViewTreeObserver.OnPreDrawListener {
-                if (dirty) {
+                if (dirty || followLayout) {
                     dirty = false
                     // The IME can move the pill during the same morph.
-                    if (upperEdgeAnchor != null) refresh(this)
+                    if (upperEdgeAnchor != null || followLayout) refresh(this)
                     draw(this)
+                    if (finishWhenSourceLands && dismissing && sourceHasLanded()) {
+                        completion?.invoke()
+                    }
                 }
                 true
             }
+
+        private fun sourceHasLanded(): Boolean {
+            val src = source?.get() ?: return false
+            val base = sourceBase ?: return false
+            val pixel = view.resources.displayMetrics.density
+            // The source is fully opaque and already within one dp of its resting shape.
+            return view.alpha <= .001f && abs(src.translationX - base[0]) <= pixel &&
+                abs(src.translationY - base[1]) <= pixel &&
+                abs(src.scaleX - base[2]) * src.width <= pixel &&
+                abs(src.scaleY - base[3]) * src.height <= pixel
+        }
 
         fun changed() {
             if (!dirty) view.invalidate()
@@ -176,6 +192,8 @@ internal object LiquidMotionEngine {
         upperEdgeAnchor: View? = null,
         hideVirtualSeed: Boolean = false,
         surfaceEffect: GlassMorphRenderer.SurfaceEffect? = null,
+        followLayout: Boolean = false,
+        finishWhenSourceLands: Boolean = false,
     ): Boolean {
         val target = boundsOnScreen(view) ?: return false
         sessions[view]?.let {
@@ -223,6 +241,8 @@ internal object LiquidMotionEngine {
                 contentSpan,
                 upperEdgeAnchor?.let { WeakReference(it) },
                 hideVirtualSeed,
+                followLayout,
+                finishWhenSourceLands,
             )
         s.followsCenter = originRect == null && origin == null && upperEdgeAnchor == null
         sessions[view] = s

@@ -101,6 +101,7 @@ internal class ToolbarController(
         private set
 
     private lateinit var rail: FrameLayout
+    val sideRailView: View get() = rail
     private lateinit var railGlass: LiquidGlassBlurView
     private lateinit var railScroll: ScrollView
     private lateinit var railColumn: LinearLayout
@@ -115,11 +116,15 @@ internal class ToolbarController(
     private var sideChromeVisible = true
     private var railSuppressed = false
     private var railInteractive = false
+    private var pageMenuCoversRail = false
     private val railMorph = RailMorphState()
     private var addressOpen = false
     private var addressClosing = false
     private var addressLayout: OneShotPreDrawListener? = null
+    private val addressRailReturn = SideAddressRailReturn()
+    private var railRestoreLayout: OneShotPreDrawListener? = null
     val isSideAddressShowing: Boolean get() = addressOpen || addressClosing
+    val hasSideAddressHandoff: Boolean get() = isSideAddressShowing || addressRailReturn.saved != null
 
     /** Toàn bộ view của thanh được dựng cùng lúc trong [createToolbar]. */
     val isCreated: Boolean get() = ::bar.isInitialized
@@ -344,7 +349,10 @@ internal class ToolbarController(
         urlPill.addView(pageMenuBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
 
         // Thanh dưới: chế độ thường có Back / Pill / Menu; Search Mode chuyển thành Pill / Cancel.
-        bar = LinearLayout(activity)
+        bar = object : LinearLayout(activity) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+                (!dockEdge.isSide || !addressClosing) && super.dispatchTouchEvent(ev)
+        }
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.clipChildren = false
@@ -365,7 +373,7 @@ internal class ToolbarController(
         root.addView(fusionGlass, FrameLayout.LayoutParams(0, 0))
         sideSearchButton = glassToolbarButton(
             GlassSystem.Preset.TOOLBAR_BUTTON, Icons.SEARCH, 13, "Tìm kiếm hoặc nhập địa chỉ"
-        ).apply {
+        ) { sideSearchButton.isEnabled && sideSearchButton.alpha > .05f }.apply {
             visibility = View.GONE
             setOnClickListener { openSideAddress() }
             AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
@@ -375,7 +383,7 @@ internal class ToolbarController(
 
         rail = object : FrameLayout(activity) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
-                railInteractive && super.dispatchTouchEvent(ev)
+                railInteractive && !pageMenuCoversRail && super.dispatchTouchEvent(ev)
         }.apply {
             val radius = dp(DockLayout.TOUCH_DP / 2)
             background = roundedDrawable(radius.toFloat(), Color.TRANSPARENT)
@@ -397,13 +405,25 @@ internal class ToolbarController(
         root.addView(rail, FrameLayout.LayoutParams(0, 0))
     }
 
+    fun coverSideRail(covered: Boolean) {
+        if (pageMenuCoversRail == covered) return
+        pageMenuCoversRail = covered
+        if (covered) resetRailStretch()
+        val visibility = if (covered) View.INVISIBLE else View.VISIBLE
+        railGlass.visibility = visibility
+        for (button in sideRailButtons) if (button !== pageMenuBtn) button.visibility = visibility
+        rail.clipToOutline = !covered
+        presentRail(rail.visibility == View.VISIBLE, railInteractive)
+    }
+
     fun setDockEdge(edge: DockEdge) {
         if (edge == dockEdge) return
         val wasSide = dockEdge.isSide
+        val rememberedRail = addressRailReturn.saved
         cancelSideAddress(keepEditor = urlBar.hasFocus())
         snapRail(show = false)
         dockEdge = edge
-        barHidden = false
+        barHidden = wasSide && edge.isSide && rememberedRail == false
         if (wasSide != edge.isSide) {
             searchAnim?.cancel()
             searchAnim = null
@@ -500,13 +520,19 @@ internal class ToolbarController(
         val changed = sideChromeVisible != chromeVisible || railSuppressed != suppressRail
         sideChromeVisible = chromeVisible
         railSuppressed = suppressRail
-        if (!chromeVisible && isSideAddressShowing) {
+        if (!chromeVisible && hasSideAddressHandoff) {
             cancelSideAddress()
             if (urlBar.hasFocus()) leaveEdit()
         }
         sideSearchButton.visibility = if (chromeVisible) View.VISIBLE else View.GONE
-        sideSearchButton.isEnabled = !isSideAddressShowing && !host.isFindBarShown
+        sideSearchButton.isEnabled = !addressOpen && !host.isFindBarShown
+        sideSearchButton.importantForAccessibility = if (sideSearchButton.isEnabled && !addressClosing)
+            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         bar.visibility = if (chromeVisible && isSideAddressShowing) View.VISIBLE else View.INVISIBLE
+        if (chromeVisible && !suppressRail && !isSideAddressShowing && addressRailReturn.saved != null) {
+            restoreSideRailAfterAddress()
+            return
+        }
         if (changed || !barHidden && rail.visibility != View.VISIBLE && chromeVisible && !suppressRail) {
             updateRail(animate = false)
         }
@@ -514,7 +540,7 @@ internal class ToolbarController(
 
     private fun updateRail(animate: Boolean) {
         val available = sideChromeVisible && !railSuppressed
-        val show = available && !barHidden
+        val show = available && !barHidden && addressRailReturn.saved == null
         if (!available || !animate || !ValueAnimator.areAnimatorsEnabled()) {
             snapRail(show)
             return
@@ -588,9 +614,9 @@ internal class ToolbarController(
 
     private fun presentRail(visible: Boolean, interactive: Boolean) {
         railInteractive = interactive
-        rail.importantForAccessibility = if (interactive) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        rail.importantForAccessibility = if (interactive && !pageMenuCoversRail) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
             else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        rail.descendantFocusability = if (interactive) ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        rail.descendantFocusability = if (interactive && !pageMenuCoversRail) ViewGroup.FOCUS_BEFORE_DESCENDANTS
             else ViewGroup.FOCUS_BLOCK_DESCENDANTS
         rail.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
@@ -609,20 +635,30 @@ internal class ToolbarController(
     }
 
     private fun openSideAddress() {
-        if (!dockEdge.isSide || isSideAddressShowing || !sideChromeVisible) return
+        if (!dockEdge.isSide || addressOpen || !sideChromeVisible) return
+        val reversing = addressClosing
+        addressClosing = false
+        addressRailReturn.remember(!barHidden)
+        railRestoreLayout?.removeListener()
+        railRestoreLayout = null
         addressOpen = true
         setSideSearchContent()
         bar.visibility = View.VISIBLE
         host.syncOrbMenuVisibility()
         host.syncBlur(750)
+        if (reversing && LiquidMotionEngine.expandFromSource(urlPillFrame, AnimationSystem.MENU_MORPH) {
+                if (addressOpen && dockEdge.isSide) urlBar.requestFocus()
+            }) return
         morphSideAddress(animate = true)
     }
 
     fun resetSideAddressForLayout() {
         if (!dockEdge.isSide) return
         val editing = urlBar.hasFocus() && sideChromeVisible
+        val restoreRail = addressRailReturn.saved ?: !barHidden
         cancelSideAddress(keepEditor = editing)
         if (!editing) return
+        addressRailReturn.remember(restoreRail)
         addressOpen = true
         bar.visibility = View.VISIBLE
         morphSideAddress(animate = false)
@@ -640,7 +676,8 @@ internal class ToolbarController(
             val started = LiquidMotionEngine.open(urlPillFrame, origin = sideSearchButton,
                 endCornerRadiusPx = dp(GlassSystem.Preset.ADDRESS_BAR.radiusDp).toFloat(),
                 glass = urlPillFrame.getChildAt(0), contentViews = { listOf(urlPill) },
-                preset = LiquidMotionEngine.Preset.CAPSULE, onEnd = ::focus)
+                preset = LiquidMotionEngine.Preset.CAPSULE, onEnd = ::focus, followLayout = true,
+                finishWhenSourceLands = true)
             if (!started) focus()
             if (!animate) {
                 LiquidMotionEngine.finish(urlPillFrame)
@@ -656,12 +693,31 @@ internal class ToolbarController(
         addressLayout?.removeListener()
         addressLayout = null
         host.syncBlur(600)
+        host.syncOrbMenuVisibility()
         LiquidMotionEngine.close(urlPillFrame) {
+            if (!addressClosing) return@close
             addressClosing = false
             urlPillFrame.alpha = 1f
             sideSearchButton.alpha = 1f
             bar.visibility = View.INVISIBLE
             host.syncOrbMenuVisibility()
+        }
+    }
+
+    private fun restoreSideRailAfterAddress() {
+        if (railRestoreLayout != null) return
+        // Inset delivery can precede the final layout. Seed fusion from the laid-out dock.
+        railRestoreLayout = OneShotPreDrawListener.add(rail) {
+            railRestoreLayout = null
+            val ready = dockEdge.isSide && sideChromeVisible && !railSuppressed && !isSideAddressShowing
+            if (!ready) return@add
+            if (rail.isLayoutRequested || sideSearchButton.isLayoutRequested) {
+                restoreSideRailAfterAddress()
+                return@add
+            }
+            val restore = addressRailReturn.takeWhenReady(ready = true) ?: return@add
+            barHidden = !restore
+            updateRail(animate = restore)
         }
     }
 
@@ -671,6 +727,9 @@ internal class ToolbarController(
         addressClosing = false
         addressLayout?.removeListener()
         addressLayout = null
+        railRestoreLayout?.removeListener()
+        railRestoreLayout = null
+        addressRailReturn.clear()
         LiquidMotionEngine.cancel(urlPillFrame)
         urlPillFrame.alpha = 1f
         sideSearchButton.alpha = 1f
@@ -819,8 +878,12 @@ internal class ToolbarController(
         preset: GlassSystem.Preset,
         iconPath: String,
         iconPaddingDp: Int,
-        description: String
-    ): FrameLayout = FrameLayout(activity).apply {
+        description: String,
+        acceptsTouch: () -> Boolean = { true }
+    ): FrameLayout = object : FrameLayout(activity) {
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+            acceptsTouch() && super.dispatchTouchEvent(ev)
+    }.apply {
         isClickable = true
         isFocusable = true
         clipChildren = true
@@ -857,7 +920,8 @@ internal class ToolbarController(
     // "Ẩn" nghĩa là thu gọn: ô địa chỉ co nhỏ, hai nút tròn mờ đi; chạm hoặc vuốt lên để mở lại
     fun setBarHidden(hide: Boolean) {
         if (dockEdge.isSide) {
-            val hidden = DockLayout.railHidden(barHidden, hide, host.store.autoHideBar, !host.canChangeRailOnScroll)
+            val blocked = addressRailReturn.saved != null || !host.canChangeRailOnScroll
+            val hidden = DockLayout.railHidden(barHidden, hide, host.store.autoHideBar, blocked)
             if (hidden != barHidden) {
                 barHidden = hidden
                 updateRail(animate = true)
@@ -890,7 +954,7 @@ internal class ToolbarController(
     fun revealDockAfterNavigation() {
         if (!dockEdge.isSide) {
             setBarHidden(false)
-        } else if (barHidden && (railSuppressed || host.canChangeRailOnScroll)) {
+        } else if (addressRailReturn.saved == null && barHidden && (railSuppressed || host.canChangeRailOnScroll)) {
             barHidden = false
             updateRail(animate = true)
         }

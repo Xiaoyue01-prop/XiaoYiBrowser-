@@ -12,6 +12,7 @@ import android.view.autofill.AutofillManager
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.dynamicanimation.animation.DynamicAnimation
@@ -35,7 +36,7 @@ import eightbitlab.com.blurview.BlurTarget
 import kotlinx.coroutines.launch
 
 /** Những thứ menu cần hỏi lại Activity; luôn đọc giá trị mới nhất vì chúng đổi theo thời gian. */
-interface MenuHost {
+internal interface MenuHost {
     val web: WebView
     val currentUrl: String
     val insetTop: Int
@@ -44,6 +45,9 @@ interface MenuHost {
     val insetRight: Int
     val imeBottom: Int
     val dockEdge: DockEdge
+    val sidePageMenuInsets: DockLayout.Insets
+    val sidePageMenuCutouts: List<DockLayout.Box>
+    fun coverSideRail(covered: Boolean)
     fun onLandscapeDockChanged(): Boolean
     fun rotationRecording(): Boolean
     fun rotationSummary(): String
@@ -59,7 +63,7 @@ interface MenuHost {
 
     fun toast(msg: String)
     fun load(input: String)
-    fun openFind()
+    fun openFind(origin: View?)
     fun isDesktopMode(): Boolean
     fun toggleDesktopMode()
     fun applyInsets()
@@ -84,7 +88,7 @@ interface MenuHost {
 // Chiều cao (dp) dải mờ dần ở mép trên và dưới của danh sách trong menu.
 private const val EDGE_ZONE_DP = 16
 
-class MenuController(
+internal class MenuController(
     private val activity: ComponentActivity,
     private val root: FrameLayout,
     private val blurTarget: BlurTarget,
@@ -211,6 +215,14 @@ class MenuController(
 
     /** Nút menu trang trong viên thuốc địa chỉ: menu trang bung ra từ đây và thu ngược về đây. */
     var pageOriginView: View? = null
+    var sideRailView: View? = null
+    private var sideRailCovered = false
+
+    private fun setSideRailCovered(covered: Boolean) {
+        if (sideRailCovered == covered) return
+        sideRailCovered = covered
+        host.coverSideRail(covered)
+    }
 
     /** Menu ba chấm (MAIN) hoặc menu trang (PAGE); mỗi loại có nút gốc và nội dung riêng. */
     enum class Kind { MAIN, PAGE }
@@ -399,9 +411,14 @@ class MenuController(
             close()
             return
         }
+        discardClosingMenu()
         kind = requested
         activeOrigin = if (requested == Kind.PAGE) pageOriginView else originView
-        val layer = FrameLayout(activity)
+        val sidePageMenu = requested == Kind.PAGE && host.dockEdge.isSide
+        val layer = object : FrameLayout(activity) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+                (!sidePageMenu || menuLayer === this) && super.dispatchTouchEvent(ev)
+        }
         layer.setOnClickListener { close() }
 
         val card = MenuCardLayout(activity).apply {
@@ -474,6 +491,7 @@ class MenuController(
                 popTowardTarget = if (toolbarCompact) 0f else Constants.MENU_POP_TOWARD,
                 popDelayMs = Constants.MENU_POP_DELAY_MS
             )
+            if (sidePageMenu) setSideRailCovered(true)
             // Đoạn 2: ngay sau đó viên thuốc bị hút vào khung nảy trên không.
             // Menu trang nằm đè lên viên thuốc nên không hút nó (và orb) vào thẻ như menu ba chấm.
             if (morphing && kind == Kind.MAIN && !host.dockEdge.isSide) startPillAbsorb(card)
@@ -642,6 +660,7 @@ class MenuController(
         layer.getChildAt(0)?.let(LiquidMotionEngine::cancel)
         root.removeView(layer)
         restorePillNow()
+        setSideRailCovered(false)
     }
 
     fun close(immediate: Boolean = false) {
@@ -659,6 +678,7 @@ class MenuController(
             card?.let(LiquidMotionEngine::cancel)
             restorePillNow()
             root.removeView(layer)
+            setSideRailCovered(false)
             onVisibilityChanged()
             return
         }
@@ -681,6 +701,7 @@ class MenuController(
         LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
             if (closingMenuLayer === layer) closingMenuLayer = null
             root.removeView(layer)
+            setSideRailCovered(false)
             // Thẻ đã về lại nút: viên thuốc nảy ra trước, orb nảy ra sau.
             returnAbsorbed()
             activeOrigin?.let { source ->
@@ -707,6 +728,23 @@ class MenuController(
         layer.setPadding(0, top, 0, 0)
         val lp = card.layoutParams as FrameLayout.LayoutParams
         val originBounds = activeOrigin?.takeIf { !toolbarCompact }?.let { LiquidMotionEngine.boundsOnScreen(it) }
+        val rail = if (kind == Kind.PAGE && host.dockEdge.isSide) sideRailView else null
+        if (rail != null && rail.width > 0 && root.width > 0) {
+            val bounds = DockLayout.Box(rail.left, rail.top, rail.right, rail.bottom)
+            val safe = host.sidePageMenuInsets
+            val railTop = minOf(top, bounds.top)
+            layer.setPadding(0, railTop, 0, 0)
+            val placement = DockLayout.pageCard(host.dockEdge, root.width, root.height,
+                pageWidthPx, bounds, safe.copy(top = railTop, bottom = maxOf(safe.bottom, host.imeBottom)),
+                host.sidePageMenuCutouts)
+            lp.gravity = Gravity.LEFT or Gravity.BOTTOM
+            lp.leftMargin = placement.left
+            lp.rightMargin = 0
+            lp.bottomMargin = placement.bottom
+            card.maxHeightPx = placement.maxHeight
+            card.layoutParams = lp
+            return
+        }
         if (host.dockEdge.isSide && originBounds != null && root.width > 0) {
             val location = IntArray(2).also(root::getLocationOnScreen)
             val gap = dp(8)
@@ -772,7 +810,9 @@ class MenuController(
         val card = menuCard as? MenuCardLayout ?: return
         val width = root.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
         val anchor = activeOrigin?.let(LiquidMotionEngine::boundsOnScreen)
-        val maxW = if (host.dockEdge.isSide && anchor != null) {
+        val maxW = if (host.dockEdge.isSide && kind == Kind.PAGE) {
+            (width - host.insetLeft - host.insetRight - dp(16)).coerceAtLeast(1)
+        } else if (host.dockEdge.isSide && anchor != null) {
             val location = IntArray(2).also(root::getLocationOnScreen)
             DockLayout.inwardSpace(host.dockEdge, anchor.left.toInt() - location[0],
                 anchor.right.toInt() - location[0], host.insetLeft + dp(8), width - host.insetRight - dp(8))
@@ -898,7 +938,11 @@ class MenuController(
             box.addView(buildTextSizeRow(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
 
             gap()
-            item("Tìm trong trang", Icons.SEARCH, true) { host.openFind() }
+            item("Tìm trong trang", Icons.SEARCH, false) {
+                val source = activeOrigin
+                close(immediate = true)
+                host.openFind(source)
+            }
             item("In / PDF", Icons.PRINT, true) {
                 // Chờ thẻ menu thu về xong rồi mới mở hộp thoại in của hệ thống.
                 root.postDelayed({ printPage() }, 360L)

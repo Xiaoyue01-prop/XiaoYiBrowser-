@@ -2,12 +2,12 @@ package com.example.webedge
 
 import android.app.Activity
 import android.graphics.Color
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -48,6 +48,9 @@ class FindBarController(
     /** Trạng thái đích của FindBar (khác visibility vì lúc đang mờ dần view vẫn VISIBLE). */
     var isShown = false
         private set
+    private var closing = false
+    val ownsToolbar: Boolean get() = isShown || closing
+    private var openingLayout: OneShotPreDrawListener? = null
 
     val hasInput: Boolean get() = ::input.isInitialized
     val hasContainer: Boolean get() = ::container.isInitialized
@@ -128,7 +131,10 @@ class FindBarController(
 
     /** Vỏ kính chứa thanh tìm; Activity tự addView vào root với LayoutParams phù hợp. */
     fun createContainer(blurTarget: BlurTarget, density: Float, isNight: Boolean): FrameLayout {
-        container = FrameLayout(activity)
+        container = object : FrameLayout(activity) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+                this@FindBarController.isShown && super.dispatchTouchEvent(ev)
+        }
         container.visibility = View.GONE
         val glass = GlassSystem.createBlurView(
             activity, blurTarget, GlassSystem.Preset.FIND_BAR, density, isNight
@@ -141,7 +147,10 @@ class FindBarController(
         return container
     }
 
-    fun open(origin: RectF? = null) {
+    fun open(origin: View?) {
+        if (isShown) return
+        closing = false
+        LiquidMotionEngine.cancel(container)
         // Hide OrbMenu before requesting the keyboard so neither its ring nor its sub-buttons
         // can remain visible/touchable over FindBar during the IME animation.
         isShown = true
@@ -150,13 +159,14 @@ class FindBarController(
             LiquidMotionEngine.enter(container, 16f, GlassSystem.Preset.FIND_BAR.radiusDp, LiquidMotionEngine.Preset.CAPSULE)
         } else {
             container.alpha = 0f
-            OneShotPreDrawListener.add(container) {
+            openingLayout = OneShotPreDrawListener.add(container) {
+                openingLayout = null
                 if (isShown) {
                     container.alpha = 1f
-                    LiquidMotionEngine.open(container, origin = null, originRect = origin,
+                    LiquidMotionEngine.open(container, origin = origin,
                         endCornerRadiusPx = dp(GlassSystem.Preset.FIND_BAR.radiusDp).toFloat(),
                         glass = container.getChildAt(0), contentViews = { listOf(bar) },
-                        preset = LiquidMotionEngine.Preset.CAPSULE)
+                        preset = LiquidMotionEngine.Preset.CAPSULE, followLayout = true)
                 }
             }
         }
@@ -167,12 +177,21 @@ class FindBarController(
     }
 
     fun close() {
+        if (!isShown) return
         web().clearMatches()
         input.setText("")
         isShown = false
-        LiquidMotionEngine.close(container) { if (!isShown) container.visibility = View.GONE }
-        onVisibilityChanged()
+        closing = true
+        openingLayout?.removeListener()
+        openingLayout = null
         root().requestFocus()
         WindowCompat.getInsetsController(activity.window, input).hide(WindowInsetsCompat.Type.ime())
+        LiquidMotionEngine.close(container) {
+            if (!closing) return@close
+            closing = false
+            container.alpha = 1f
+            container.visibility = View.GONE
+            onVisibilityChanged()
+        }
     }
 }

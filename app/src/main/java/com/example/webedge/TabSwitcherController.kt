@@ -8,6 +8,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.ViewGroup
@@ -879,6 +880,7 @@ class TabSwitcherController(
         // và hằng số nảy với menu trang. Dựng ngay trong container (bảng tab nổi trên menuLayer của MenuController).
         var groupLayer: FrameLayout? = null
         var groupCard: MenuCardLayout? = null
+        var closingGroupLayer: FrameLayout? = null
 
         fun afterGroupChanged() {
             updateGroupPill()
@@ -897,14 +899,23 @@ class TabSwitcherController(
             v.scaleY = 1f
         }
 
+        fun discardClosingGroupMenu() {
+            val layer = closingGroupLayer ?: return
+            closingGroupLayer = null
+            layer.getChildAt(0)?.let(LiquidMotionEngine::cancel)
+            glassOverlay.removeView(layer)
+        }
+
         fun dismissGroupMenu(animate: Boolean = true) {
+            if (!animate) discardClosingGroupMenu()
             val card = groupCard ?: return
             val layer = groupLayer
             groupCard = null
             groupLayer = null
             if (animate) {
-
+                closingGroupLayer = layer
                 LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
+                    if (closingGroupLayer === layer) closingGroupLayer = null
                     layer?.let { glassOverlay.removeView(it) }
                 }
             } else {
@@ -973,24 +984,40 @@ class TabSwitcherController(
 
         fun showGroupMenu() {
             if (groupCard != null || tabManager.isPrivateMode) return
+            discardClosingGroupMenu()
             val d = activity.resources.displayMetrics.density
             val night = GlassSystem.isDarkPage()
             val fg = GlassSystem.pagePrimaryText()
             val radiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * d
 
-            val layer = FrameLayout(activity).apply { setOnClickListener { dismissGroupMenu() } }
-            val maxPanelWidth = (container.width - dp(24)).coerceAtLeast(dp(160))
-            val panelWidth = (container.width * 0.55f).toInt()
-                .coerceIn(minOf(dp(180), maxPanelWidth), maxPanelWidth)
-            val containerLocForTop = IntArray(2).also { container.getLocationOnScreen(it) }
-            val anchorLocForTop = IntArray(2).also { groupPill.getLocationOnScreen(it) }
-            val anchorTop = anchorLocForTop[1] - containerLocForTop[1]
-            val availableHeight = (container.height - anchorTop - dp(16)).coerceAtLeast(dp(120))
+            val layer = object : FrameLayout(activity) {
+                override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+                    (!landscape || groupLayer === this) && super.dispatchTouchEvent(ev)
+            }.apply { setOnClickListener { dismissGroupMenu() } }
+            val containerLoc = IntArray(2).also(container::getLocationOnScreen)
+            val anchorLoc = IntArray(2).also(groupPill::getLocationOnScreen)
+            val anchorTop = anchorLoc[1] - containerLoc[1]
+            val anchorRight = anchorLoc[0] - containerLoc[0] + groupPill.width
+            val preferredHeight =
+                (activity.resources.displayMetrics.heightPixels * Constants.MENU_MAX_HEIGHT_FRACTION).toInt()
+            val placement = if (landscape) {
+                val insets = ViewCompat.getRootWindowInsets(container)
+                val safe = insets?.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+                        WindowInsetsCompat.Type.ime()) ?: androidx.core.graphics.Insets.NONE
+                TabGroupMenuLayout.landscape(dp(TabGroupMenuLayout.LANDSCAPE_WIDTH_DP),
+                    DockLayout.Box(anchorRight - groupPill.width, anchorTop, anchorRight, anchorTop + groupPill.height),
+                    DockLayout.Box(safe.left + dp(12), safe.top + dp(6),
+                        container.width - safe.right - dp(12), container.height - safe.bottom - dp(8)),
+                    dp(99), preferredHeight)
+            } else null
+            val panelWidth = placement?.width ?: run {
+                val maxPanelWidth = (container.width - dp(24)).coerceAtLeast(dp(160))
+                (container.width * 0.55f).toInt().coerceIn(minOf(dp(180), maxPanelWidth), maxPanelWidth)
+            }
             val card = MenuCardLayout(activity).apply {
-                maxHeightPx = minOf(
-                    (activity.resources.displayMetrics.heightPixels * Constants.MENU_MAX_HEIGHT_FRACTION).toInt(),
-                    availableHeight
-                )
+                maxHeightPx = placement?.height
+                    ?: minOf(preferredHeight, (container.height - anchorTop - dp(16)).coerceAtLeast(dp(120)))
                 background = GlassSystem.create(GlassSystem.Preset.MENU_CARD, d, night)
                 clipToOutline = true
                 clipChildren = true
@@ -1006,15 +1033,16 @@ class TabSwitcherController(
             }
             card.addView(glass, FrameLayout.LayoutParams(-1, -1))
 
-            // Nội dung có chiều rộng cố định theo tỷ lệ màn hình; chiều cao tự nhiên theo số nhóm.
-            // Chỉ danh sách nhóm cuộn khi vượt giới hạn, còn hành động tạo nhóm luôn nằm bên dưới.
+            // Lists scroll within the measured card. Very short windows also scroll the action row.
+            val scrollAll = placement != null && placement.height < dp(99)
             val content = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
             }
             val groupScroll = object : ScrollView(activity) {
                 override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                     // Chừa chỗ cho đường phân cách và hàng tạo nhóm để chúng luôn nhìn thấy được.
-                    val maxGroupHeight = (card.maxHeightPx - dp(53)).coerceAtLeast(dp(46))
+                    val minGroupHeight = if (placement != null) 1 else dp(46)
+                    val maxGroupHeight = (card.maxHeightPx - dp(53)).coerceAtLeast(minGroupHeight)
                     val parentMode = View.MeasureSpec.getMode(heightMeasureSpec)
                     val parentSize = View.MeasureSpec.getSize(heightMeasureSpec)
                     val heightCap = if (parentMode == View.MeasureSpec.UNSPECIFIED) {
@@ -1037,8 +1065,12 @@ class TabSwitcherController(
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, dp(6), 0, 0)
             }
-            groupScroll.addView(groupList, FrameLayout.LayoutParams(-1, -2))
-            content.addView(groupScroll, LinearLayout.LayoutParams(-1, -2))
+            if (scrollAll) {
+                content.addView(groupList, LinearLayout.LayoutParams(-1, -2))
+            } else {
+                groupScroll.addView(groupList, FrameLayout.LayoutParams(-1, -2))
+                content.addView(groupScroll, LinearLayout.LayoutParams(-1, -2))
+            }
 
             fun addRow(
                 target: LinearLayout,
@@ -1127,18 +1159,25 @@ class TabSwitcherController(
                 icon = StrokeGlyph(StrokeGlyph.Kind.PLUS, fg, dp(2).toFloat()),
                 onClick = { askNewGroup() }
             )
-            card.addView(content, FrameLayout.LayoutParams(-1, -2))
+            val page = if (scrollAll) ScrollView(activity).apply {
+                addView(content, FrameLayout.LayoutParams(-1, -2))
+            } else content
+            card.addView(page, FrameLayout.LayoutParams(-1, -2))
 
             // Thẻ mọc ĐÚNG tại chỗ viên (góc trên-phải của thẻ trùng góc trên-phải của viên, che luôn viên)
             // rồi bung xuống/sang trái. Đặt bằng margin (x/y sẽ bị spring translation của morph ghi đè).
-            val containerLoc = IntArray(2).also { container.getLocationOnScreen(it) }
-            val anchorLoc = IntArray(2).also { groupPill.getLocationOnScreen(it) }
-            val anchorRight = anchorLoc[0] + groupPill.width - containerLoc[0]
             layer.addView(
                 card,
                 FrameLayout.LayoutParams(panelWidth, -2, Gravity.TOP or Gravity.END).apply {
-                    topMargin = anchorLoc[1] - containerLoc[1]
-                    marginEnd = (container.width - anchorRight).coerceAtLeast(0)
+                    if (placement == null) {
+                        topMargin = anchorTop
+                        marginEnd = (container.width - anchorRight).coerceAtLeast(0)
+                    } else {
+                        gravity = Gravity.LEFT or if (placement.above) Gravity.BOTTOM else Gravity.TOP
+                        leftMargin = placement.left
+                        if (placement.above) bottomMargin = container.height - placement.pinY
+                        else topMargin = placement.pinY
+                    }
                 }
             )
             // Giữ thẻ gần như vô hình trong lúc BlurView vẽ khung thật đầu tiên, để lớp kính dự phòng không nháy.
@@ -1159,7 +1198,7 @@ class TabSwitcherController(
                     endCornerRadiusPx = radiusPx,
                     springSpec = AnimationSystem.MENU_MORPH,
                     glass = glass,
-                    contentViews = { listOf<View>(content) },
+                    contentViews = { listOf(page) },
                     contentStart = 0f,
                     contentSpan = 0.25f,
                     popScale = Constants.MENU_POP_SCALE,

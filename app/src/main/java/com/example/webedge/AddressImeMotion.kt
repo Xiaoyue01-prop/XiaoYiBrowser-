@@ -9,12 +9,20 @@ internal class AddressImeMotion {
         private set
     private var addressFocused = false
     private var animating = false
+    private var visibleDelivered = false
     var targetBottom = 0
         private set
     var currentBottom = 0
         private set
 
     val pageBottom: Int get() = if (addressSession) 0 else targetBottom
+    /** The end-state inset announces a hide before the physical keyboard has finished moving. */
+    fun takeHideSignal(): Boolean {
+        if (targetBottom > 0 && currentBottom > 0) visibleDelivered = true
+        if (targetBottom > 0 || !visibleDelivered) return false
+        visibleDelivered = false
+        return true
+    }
 
     fun focusChanged(focused: Boolean) {
         addressFocused = focused
@@ -46,4 +54,18 @@ internal class AddressImeMotion {
             addressSession = false
         }
     }
+}
+
+/** Remembers the rail intent across repeated opening, closing and keyboard callbacks. */
+internal class SideAddressRailReturn {
+    var saved: Boolean? = null
+        private set
+
+    fun remember(visible: Boolean) {
+        if (saved == null) saved = visible
+    }
+
+    fun takeWhenReady(ready: Boolean): Boolean? = if (ready) saved.also { clear() } else null
+
+    fun clear() { saved = null }
 }

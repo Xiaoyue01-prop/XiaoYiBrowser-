@@ -24,6 +24,12 @@ internal object DockLayout {
 
     data class Insets(val left: Int, val top: Int, val right: Int, val bottom: Int)
     data class Margins(val left: Int, val right: Int, val bottom: Int)
+    data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        fun overlaps(x: Int, y: Int, r: Int, b: Int): Boolean =
+            r > left && x < right && b > top && y < bottom
+    }
+
+    data class PageCard(val left: Int, val bottom: Int, val maxHeight: Int)
 
     fun bottom(
         windowHeight: Int,
@@ -53,20 +59,54 @@ internal object DockLayout {
         touch: Int,
         gap: Int,
         railGap: Int,
-        rows: Int
+        rows: Int,
+        cutouts: List<Box> = emptyList()
     ): Side {
         val left = edge == DockEdge.LEFT
         val bottom = bottom(height, insets, imeBottom, touch, 0, gap).bottom
-        val x = (if (left) insets.left + gap else width - insets.right - gap - touch)
-            .coerceIn(0, (width - touch).coerceAtLeast(0))
         val railHeight = (height - insets.top - gap - bottom - touch - railGap).coerceIn(0, rows * touch)
+        val searchBottom = height - bottom
+        val searchTop = searchBottom - touch
+        val railBottom = searchTop - railGap
+        val railTop = railBottom - railHeight
+        val minX = insets.left.coerceIn(0, (width - touch).coerceAtLeast(0))
+        val maxX = (width - insets.right - touch).coerceAtLeast(minX)
+        var x = (if (left) minX + gap else maxX - gap).coerceIn(minX, maxX)
+        // Search and rail share one x. A cutout in the clear gap does not move either.
+        for (pass in cutouts.indices) {
+            val previous = x
+            for (cutout in cutouts) {
+                if (!cutout.overlaps(x, searchTop, x + touch, searchBottom) &&
+                    (railHeight == 0 || !cutout.overlaps(x, railTop, x + touch, railBottom))) continue
+                x = (if (left) cutout.right else cutout.left - touch).coerceIn(minX, maxX)
+            }
+            if (x == previous) break
+        }
         val offscreenX = if (left) -x - touch else width - x
         return Side(x, bottom, railHeight, offscreenX)
     }
 
-    fun sideReserve(edge: DockEdge, insets: Insets, touch: Int, gap: Int): Insets = when (edge) {
-        DockEdge.LEFT -> insets.copy(left = insets.left + touch + 2 * gap)
-        DockEdge.RIGHT -> insets.copy(right = insets.right + touch + 2 * gap)
+    fun pageCard(
+        edge: DockEdge, width: Int, height: Int, panelWidth: Int, rail: Box,
+        safe: Insets, cutouts: List<Box>
+    ): PageCard {
+        val minX = safe.left
+        val maxX = (width - safe.right - panelWidth).coerceAtLeast(minX)
+        val left = (if (edge == DockEdge.LEFT) rail.left else rail.right - panelWidth).coerceIn(minX, maxX)
+        val bottom = minOf(rail.bottom, height - safe.bottom)
+        var top = safe.top
+        for (cutout in cutouts) {
+            // If the rail clears the camera vertically, limit the extra space above it.
+            if (cutout.bottom <= rail.top && cutout.overlaps(left, top, left + panelWidth, bottom)) {
+                top = cutout.bottom
+            }
+        }
+        return PageCard(left, height - bottom, (bottom - top).coerceAtLeast(1))
+    }
+
+    fun sideReserve(edge: DockEdge, insets: Insets, side: Side, width: Int, touch: Int, gap: Int): Insets = when (edge) {
+        DockEdge.LEFT -> insets.copy(left = maxOf(insets.left, side.x + touch + gap))
+        DockEdge.RIGHT -> insets.copy(right = maxOf(insets.right, width - side.x + gap))
         DockEdge.BOTTOM -> insets
     }
 

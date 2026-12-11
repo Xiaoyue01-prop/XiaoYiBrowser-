@@ -98,7 +98,6 @@ class OrbMenuController internal constructor(
     }
 
     private val subBtns = mutableListOf<FrameLayout>()
-    private val SUB_ANGLES = listOf(-90.0, -45.0, 0.0)
 
     /**
      * Tấm chắn trong suốt phủ toàn màn hình CHỈ khi các nút con đang bung: chặn mọi tương tác với trang / thanh dưới
@@ -714,12 +713,16 @@ class OrbMenuController internal constructor(
 
         val radius = dp(Constants.ORB_EXPAND_RADIUS_DP).toFloat()
         val edge = dockEdge()
-        val angles = if (edge.isSide) listOf(-64.0, -32.0, 0.0) else SUB_ANGLES
-        val sign = if (edge == DockEdge.RIGHT) -1 else 1
+        updatePosition()
+        val button = subBtns.first().layoutParams as FrameLayout.LayoutParams
+        val half = dp(Constants.ORB_SUB_BUTTON_DP) / 2f
+        val insets = dockInsets()
+        val safe = DockLayout.Box(insets.left, insets.top,
+            rootLayout.width - insets.right, rootLayout.height - insets.bottom)
+        val offsets = OrbFanLayout.offsets(edge, radius, button.leftMargin + half, button.topMargin + half,
+            safe, half + dp(4))
         for (i in subBtns.indices) {
-            val angle = Math.toRadians(angles[i])
-            val dx = sign * (radius * kotlin.math.cos(angle)).toFloat()
-            val dy = (radius * kotlin.math.sin(angle)).toFloat()
+            val (dx, dy) = offsets[i]
             val btn = subBtns[i]
             AnimationSystem.cancel(btn)
             btn.visibility = View.VISIBLE
