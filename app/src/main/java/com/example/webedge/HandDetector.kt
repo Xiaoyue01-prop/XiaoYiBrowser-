@@ -152,9 +152,11 @@ internal class SmartReach(parameters: GripParameters = GripParameters()) : Reach
         const val QUIET_MS = 250L
         const val SESSION_MS = 30_000L
 
-        fun blocked(down: Boolean, touchQuiet: Long, scrollQuiet: Long, ui: String?): String? = when {
-            down || touchQuiet < QUIET_MS -> "TOUCH"
-            scrollQuiet < QUIET_MS -> "SCROLL"
+        // Touch/scroll quietness gates departure, not a transfer already in flight.
+        // Real UI blockers remain authoritative throughout the transfer.
+        fun blocked(down: Boolean, touchQuiet: Long, scrollQuiet: Long, ui: String?, inFlight: Boolean = false): String? = when {
+            !inFlight && (down || touchQuiet < QUIET_MS) -> "TOUCH"
+            !inFlight && scrollQuiet < QUIET_MS -> "SCROLL"
             else -> ui
         }
 

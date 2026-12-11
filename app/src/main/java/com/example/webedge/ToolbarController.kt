@@ -137,6 +137,15 @@ internal class ToolbarController(
     val reachMoving get() = reachGuard != null
     val dockMotionBusy get() = reachMoving || railMorph.running || railStretch || hasSideAddressHandoff
 
+    fun recheckReachMove() {
+        if (reachMoving) sideSearchButton.rootView.postInvalidateOnAnimation()
+    }
+
+    private fun syncReachInput() {
+        updateRailInput()
+        updateSideSearchAccessibility()
+    }
+
     fun cancelReachMove() {
         val guard = reachGuard ?: return
         reachGuard = null
@@ -146,9 +155,11 @@ internal class ToolbarController(
         placeReach(0)
         reachFold = false
         updateRail(animate = false)
+        syncReachInput()
     }
 
-    fun moveReach(edge: DockEdge, targetX: Int, allowed: () -> Boolean, uiAvailable: () -> Boolean, phase: (String) -> Unit, commit: () -> Unit) {
+    fun moveReach(edge: DockEdge, targetX: Int, allowed: () -> Boolean, uiAvailable: () -> Boolean,
+                  canFinish: () -> Boolean, phase: (String) -> Unit, commit: () -> Unit) {
         if (dockMotionBusy || !allowed()) return
         val distance = targetX - sideSearchButton.left
         var offset = 0
@@ -161,13 +172,19 @@ internal class ToolbarController(
         fun finish() {
             if (!slideDone || !railDone || reachGuard !== guard) return
             if (!allowed()) { cancelReachMove(); return }
+            // Visually arrive without rewinding. Commit the new layout after the active
+            // pointer stream ends; ACTION_UP/CANCEL requests a new pre-draw.
+            if (!canFinish()) return
             rail.viewTreeObserver.removeOnPreDrawListener(guard)
             reachGuard = null
             reachSlide = null
             reachFold = false
             dockEdge = edge
             committingReach = true
-            try { commit() } finally { committingReach = false }
+            try { commit() } finally {
+                committingReach = false
+                syncReachInput()
+            }
             phase("COMMIT")
         }
         fun openRail() {
@@ -210,12 +227,15 @@ internal class ToolbarController(
         guard = android.view.ViewTreeObserver.OnPreDrawListener {
             if (!uiAvailable() || !allowed()) cancelReachMove()
             else {
-                if (sliding) placeReach(offset)
-                if (!sliding && railFusion.morphProgress <= .4f) slide()
+                if (sliding) {
+                    placeReach(offset)
+                    finish()
+                } else if (railFusion.morphProgress <= .4f) slide()
             }
             true
         }
         reachGuard = guard
+        syncReachInput()
         rail.viewTreeObserver.addOnPreDrawListener(guard)
         reachFold = true
         phase("START")
@@ -475,10 +495,11 @@ internal class ToolbarController(
         }
         root.addView(fusionGlass, FrameLayout.LayoutParams(0, 0))
         sideSearchButton = glassToolbarButton(
-            GlassSystem.Preset.TOOLBAR_BUTTON, Icons.SEARCH, 13, "Tìm kiếm hoặc nhập địa chỉ"
+            GlassSystem.Preset.TOOLBAR_BUTTON, Icons.SEARCH, 13, "Tìm kiếm hoặc nhập địa chỉ",
+            blockTouch = { reachMoving }
         ) { sideSearchButton.isEnabled && sideSearchButton.alpha > .05f }.apply {
             visibility = View.GONE
-            setOnClickListener { openSideAddress() }
+            setOnClickListener { if (!reachMoving) openSideAddress() }
             AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
         }
         addGlassLayer(sideSearchButton, GlassSystem.Preset.TOOLBAR_BUTTON)
@@ -486,7 +507,7 @@ internal class ToolbarController(
 
         rail = object : FrameLayout(activity) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
-                railAcceptsInput && super.dispatchTouchEvent(ev)
+                (reachMoving && railInteractive) || (railAcceptsInput && super.dispatchTouchEvent(ev))
         }.apply {
             val radius = dp(DockLayout.TOUCH_DP / 2)
             background = roundedDrawable(radius.toFloat(), Color.TRANSPARENT)
@@ -628,8 +649,7 @@ internal class ToolbarController(
         }
         sideSearchButton.visibility = if (chromeVisible) View.VISIBLE else View.GONE
         sideSearchButton.isEnabled = !addressOpen && !host.isFindBarShown
-        sideSearchButton.importantForAccessibility = if (sideSearchButton.isEnabled && !addressClosing)
-            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        updateSideSearchAccessibility()
         bar.visibility = if (chromeVisible && isSideAddressShowing) View.VISIBLE else View.INVISIBLE
         if (chromeVisible && !suppressRail && !isSideAddressShowing && addressRailReturn.saved != null) {
             restoreSideRailAfterAddress()
@@ -726,7 +746,12 @@ internal class ToolbarController(
         rail.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
-    private val railAcceptsInput: Boolean get() = railInteractive && !sideMenuBlocksRailInput
+    private fun updateSideSearchAccessibility() {
+        sideSearchButton.importantForAccessibility = if (sideSearchButton.isEnabled && !addressClosing && !reachMoving)
+            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    private val railAcceptsInput: Boolean get() = railInteractive && !sideMenuBlocksRailInput && !reachMoving
 
     private fun updateRailInput() {
         rail.importantForAccessibility = if (railAcceptsInput) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -994,10 +1019,11 @@ internal class ToolbarController(
         iconPath: String,
         iconPaddingDp: Int,
         description: String,
+        blockTouch: () -> Boolean = { false },
         acceptsTouch: () -> Boolean = { true }
     ): FrameLayout = object : FrameLayout(activity) {
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
-            acceptsTouch() && super.dispatchTouchEvent(ev)
+            blockTouch() || (acceptsTouch() && super.dispatchTouchEvent(ev))
     }.apply {
         isClickable = true
         isFocusable = true

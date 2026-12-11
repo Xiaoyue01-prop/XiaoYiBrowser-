@@ -55,6 +55,16 @@ class SmartReachTest {
         assertEquals(GripSide.RIGHT, reach.proposal(switched))
     }
 
+    @Test fun ordinaryTouchAndScrollGateDepartureButNeverRewindAnActiveTransfer() {
+        assertEquals("TOUCH", SmartReach.blocked(true, 0, 0, null))
+        assertEquals("SCROLL", SmartReach.blocked(false, 500, 0, null))
+        assertNull(SmartReach.blocked(true, 0, 0, null, inFlight = true))
+        assertNull(SmartReach.blocked(false, 0, 0, null, inFlight = true))
+        for (reason in listOf("MENU", "IME", "WINDOW", "PAGE_UI", "VIDEO", "TABS", "FIND", "READER")) {
+            assertEquals(reason, SmartReach.blocked(true, 0, 0, reason, inFlight = true))
+        }
+    }
+
     @Test fun rotationOrSessionBoundaryInvalidatesPendingSwitch() {
         val reach = SmartReach()
         repeat(8) { reach.vote(right, GripSide.LEFT) }

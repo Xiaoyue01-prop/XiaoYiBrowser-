@@ -367,7 +367,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         toolbar.moveReach(edge, target, allowed = {
             store.landscapeDockPreference == LandscapeDockPreference.AUTO && smartGrip.canCommit(side) &&
                 target == sidePosition(0, edge).x
-        }, uiAvailable = ::gripUiIdle, phase = { rotationDiagnostics.mark("REACH_$it", "edge=$edge") }) {
+        }, uiAvailable = ::gripUiIdle, canFinish = smartGrip::canFinishMove, phase = { rotationDiagnostics.mark("REACH_$it", "edge=$edge") }) {
             dockEdge = edge
             refreshDockFrame("smartGrip")
             store.rememberGripSide(side)
@@ -2441,7 +2441,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (smartGripDelegate.isInitialized()) smartGrip.observeWindowTouch(ev.actionMasked)
+        if (smartGripDelegate.isInitialized()) {
+            smartGrip.observeWindowTouch(ev.actionMasked)
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                toolbar.recheckReachMove()
+            }
+        }
         screenTranslate?.onTouch(ev)
         if (isLockUiActive()) return super.dispatchTouchEvent(ev)
         // Reader owns its native surface; do not feed taps into hidden browser chrome gestures.

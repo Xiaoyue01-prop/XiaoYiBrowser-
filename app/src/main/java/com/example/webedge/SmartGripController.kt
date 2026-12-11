@@ -105,10 +105,14 @@ internal class SmartGripController(
         if (auto && reach.proposal(gripContext()) != null) handler.postDelayed(retry, UI_QUIET_MS)
     }
 
-    private fun block(now: Long) = SmartReach.blocked(windowDown, now - lastTouchAt, now - lastScrollAt, uiBlock())
+    private fun block(now: Long, inFlight: Boolean = false) =
+        SmartReach.blocked(windowDown, now - lastTouchAt, now - lastScrollAt, uiBlock(), inFlight)
 
     fun canCommit(side: GripSide): Boolean = auto && currentWeb() != null && gripContext().landscape &&
-        reach.proposal(gripContext()) == side && block(SystemClock.elapsedRealtime()) == null
+        reach.proposal(gripContext()) == side && block(SystemClock.elapsedRealtime(), inFlight = moving()) == null
+
+    // Do not change WebView reserves/layout while a finger is still down.
+    fun canFinishMove(): Boolean = !windowDown
 
     fun committed() {
         if (isRecording) {
@@ -268,10 +272,7 @@ internal class SmartGripController(
         if (!isRecording && !auto) return
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                if (auto) {
-                    cancelMove()
-                    handler.removeCallbacks(expiry)
-                }
+                if (auto) handler.removeCallbacks(expiry)
                 val now = SystemClock.elapsedRealtime()
                 if (!windowDown && !idleBoundaryRecorded && now - lastTouchAt >= SESSION_IDLE_MS) {
                     if (auto) resetReach()
@@ -339,7 +340,7 @@ internal class SmartGripController(
             active = Gesture(view, view.width, view.height, event.x, event.y, event.eventTime, slop,
                 GripGestureFilter.minimumDistance(density, slop),
                 (DockLayout.TOUCH_DP + DockLayout.SIDE_GAP_DP) * density / view.width,
-                context, condition, reject, !uiIdle())
+                context, condition, reject, !uiIdle() || moving())
             return
         }
         val gesture = active?.takeIf { it.web === view } ?: return
@@ -391,7 +392,7 @@ internal class SmartGripController(
 
     private fun record(gesture: Gesture, dy: Float?, rejection: GripReject?) {
         val x = (gesture.x / gesture.width).coerceIn(0f, 1f)
-        if (auto && gesture.context.landscape && rejection == null && GripGestureFilter.zone(x, gesture.edge) == null) {
+        if (auto && !moving() && gesture.context.landscape && rejection == null && GripGestureFilter.zone(x, gesture.edge) == null) {
             reach.vote(gesture.context, GripGestureFilter.sideAt(x))
         }
         if (!isRecording) return
