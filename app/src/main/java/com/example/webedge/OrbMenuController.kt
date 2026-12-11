@@ -26,6 +26,7 @@ class OrbMenuController internal constructor(
     private val onHome: () -> Unit,
     private val onLiveMediaAction: (LiveEvent, LiveMediaAction) -> Unit,
     private val onOpenLive: (LiveEvent) -> Unit,
+    private val liveRailCover: LiveRailCover,
     private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM },
     private val dockInsets: () -> DockLayout.Insets = { DockLayout.Insets(0, 0, 0, 0) }
 ) {
@@ -263,14 +264,14 @@ class OrbMenuController internal constructor(
         // mép trái/đáy của Live Activity theo chính nút Orb.
         val anchorLeft = orbWindow[0] - rootWindow[0]
         val anchorRight = anchorLeft + mainBtn.width
-        val available = if (edge.isSide) {
-            DockLayout.inwardSpace(edge, anchorLeft, anchorRight, safeLeft, safeRight) - dp(6)
-        } else safeRight - safeLeft
-        val width = minOf(dp(420), available.coerceAtLeast(1))
+        val width = minOf(dp(420), (safeRight - safeLeft).coerceAtLeast(1))
         val height = card.preferredHeightPx
         val visibleHeight = if (edge.isSide) minOf(height, maxHeight) else height
-        val left = if (edge.isSide) DockLayout.inwardLeft(edge, anchorLeft - dp(6), anchorRight + dp(6), width)
-            else (anchorLeft - dp(2)).coerceIn(safeLeft, (safeRight - width).coerceAtLeast(safeLeft))
+        val left = (when (edge) {
+            DockEdge.RIGHT -> anchorRight - width
+            DockEdge.LEFT -> anchorLeft
+            DockEdge.BOTTOM -> anchorLeft - dp(2)
+        }).coerceIn(safeLeft, (safeRight - width).coerceAtLeast(safeLeft))
         val anchorBottom = orbWindow[1] - rootWindow[1] + mainBtn.height + dp(2)
         fun topFor(heightPx: Int): Int =
             (anchorBottom - heightPx).coerceIn(safeTop, (safeBottom - heightPx).coerceAtLeast(safeTop))
@@ -299,6 +300,7 @@ class OrbMenuController internal constructor(
         card.scaleY = 1f
         card.acceptsInput = false
         liveCard = card
+        if (edge.isSide) liveRailCover.bind(card)
         liveBlurSync = GlassSystem.BlurSync(blurTarget, card.glassView)
         rootLayout.addView(card, FrameLayout.LayoutParams(width, visibleHeight).apply {
             gravity = Gravity.TOP or Gravity.LEFT
@@ -333,6 +335,7 @@ class OrbMenuController internal constructor(
                 // Reveal proportional content only after the capsule has opened far enough.
 
                 glass = card.glassView,
+                surfaceEffect = if (edge.isSide) liveRailCover else null,
                 contentViews = { card.contentViews },
                 contentStart = 0.38f,
                 contentSpan = 0.42f,
@@ -403,6 +406,7 @@ class OrbMenuController internal constructor(
         LiquidMotionEngine.cancel(card)
         AnimationSystem.cancel(card)
         if (card.parent === rootLayout) rootLayout.removeView(card)
+        liveRailCover.bind(null)
         liveCard = null
         liveCardClosing = false
         hideScrim()

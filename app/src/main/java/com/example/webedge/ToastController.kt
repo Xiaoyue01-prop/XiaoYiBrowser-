@@ -27,7 +27,8 @@ class ToastController(
     /** Khoảng chừa phía trên (thanh trạng thái). Lấy lớn hơn giữa giá trị này và inset hệ thống đọc từ cửa sổ. */
     private val topInset: () -> Int,
     /** Phần đầu màn hình đang bị chiếm bởi hộp hỏi tải xuống (px); toast xếp ngay dưới để không đè lên nút bấm. */
-    private val occupiedTop: () -> Int = { 0 }
+    private val occupiedTop: () -> Int = { 0 },
+    private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM }
 ) {
     private var toastView: View? = null
 
@@ -107,6 +108,7 @@ class ToastController(
             topMargin = maxOf(topInset(), systemTop) + dp(12) + occupiedTop()
         }
         host.addView(t, lp)
+        CompactBanner.bind(host, t, dockEdge, dp(14))
         toastView = t
         LiquidMotionEngine.enter(t, offsetDp = 36f, preset = LiquidMotionEngine.Preset.TOAST)
         t.postDelayed({ dismiss() },

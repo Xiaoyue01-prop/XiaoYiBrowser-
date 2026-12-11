@@ -1720,9 +1720,21 @@ class TabSwitcherController(
             }
             changed
         }
-        bottomBar.addView(countPill, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+        // Keep the outer actions in their weighted row. Only the segmented control is capped.
+        val pillSlot = object : FrameLayout(activity) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val available = View.MeasureSpec.getSize(widthMeasureSpec)
+                val portraitChrome = 2 * dp(12) + bottomBar.paddingLeft + bottomBar.paddingRight +
+                    2 * (dp(52) + dp(4) + dp(8) + dp(8))
+                countPill.layoutParams.width = if (hostRoot.width > hostRoot.height)
+                    (hostRoot.height - portraitChrome).coerceIn(0, available) else -1
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply { clipChildren = false; clipToPadding = false }
+        bottomBar.addView(pillSlot, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
             setMargins(dp(8), 0, dp(8), 0)
         })
+        pillSlot.addView(countPill, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
 
         val doneButton = createDoneButton { if (selectMode) exitSelectMode() else dismissAnimated() }
         bottomBar.addView(doneButton, LinearLayout.LayoutParams(dp(52), dp(52)).apply {

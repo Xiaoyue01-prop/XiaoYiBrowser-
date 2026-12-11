@@ -1386,7 +1386,7 @@ internal class ReaderModeController(
         }
         val toaster = readerToaster ?: ToastController(activity, { layer }, { target },
             { primaryColor() }, { density }, { theme == ReaderTheme.DARK }, topInset,
-            { speechBanner?.height?.let { it + dp(8) } ?: 0 }).also { readerToaster = it }
+            { speechBanner?.height?.let { it + dp(8) } ?: 0 }, dockEdge).also { readerToaster = it }
         toaster.show(message)
     }
 
@@ -1494,6 +1494,7 @@ internal class ReaderModeController(
             layer.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
                 leftMargin = dp(14) + leftInset(); rightMargin = dp(14) + rightInset(); topMargin = topInset() + dp(12)
             })
+            CompactBanner.bind(layer, card, dockEdge, dp(14))
             speechBanner = card; speechBannerLabel = label; speechBannerProgress = bar
             LiquidMotionEngine.enter(card, offsetDp = -52f, preset = LiquidMotionEngine.Preset.BANNER)
         }

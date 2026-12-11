@@ -875,7 +875,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         density = { d },
         isNight = { isNight },
         topInset = { insetTop },
-        occupiedTop = { downloadPromptController?.occupiedHeight() ?: 0 }
+        occupiedTop = { downloadPromptController?.occupiedHeight() ?: 0 },
+        dockEdge = { dockEdge }
     )
 
     private fun toast(msg: String) = toaster.show(msg)
@@ -912,7 +913,6 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             bottomInset = { maxOf(insetBottom, imeBottom) },
             bottomBarHeightDp = BOTTOM_BAR_HEIGHT_DP,
             dockEdge = { dockEdge },
-            sideInsets = ::sideDockInsets,
             onOpen = { origin -> openReader(origin) }
         )
     }
@@ -2916,6 +2916,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onForward = { goForwardAnimated() },
             onHome = { load(store.homeUrl) },
             onLiveMediaAction = ::onLiveMediaAction,
+            liveRailCover = toolbar.liveRailCover,
             dockEdge = { dockEdge },
             dockInsets = ::dockInsets,
             onOpenLive = { event ->

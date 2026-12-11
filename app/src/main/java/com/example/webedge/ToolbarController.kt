@@ -124,16 +124,6 @@ internal class ToolbarController(
     private var reachGuard: android.view.ViewTreeObserver.OnPreDrawListener? = null
     private var reachSlide: AnimationSystem.FloatSpringHandle? = null
 
-    private fun placeReach(offset: Int) {
-        fun place(view: View) {
-            val base = (view.layoutParams as FrameLayout.LayoutParams).leftMargin
-            view.offsetLeftAndRight(base + offset - view.left)
-        }
-        place(sideSearchButton)
-        place(rail)
-        railFusion.placeSampler(offset)
-    }
-
     val reachMoving get() = reachGuard != null
     val dockMotionBusy get() = reachMoving || railMorph.running || railStretch || hasSideAddressHandoff
 
@@ -152,7 +142,7 @@ internal class ToolbarController(
         if (rail.viewTreeObserver.isAlive) rail.viewTreeObserver.removeOnPreDrawListener(guard)
         reachSlide?.cancel()
         reachSlide = null
-        placeReach(0)
+        sideSearchButton.translationX = 0f
         reachFold = false
         updateRail(animate = false)
         syncReachInput()
@@ -162,76 +152,56 @@ internal class ToolbarController(
                   canFinish: () -> Boolean, phase: (String) -> Unit, commit: () -> Unit) {
         if (dockMotionBusy || !allowed()) return
         val distance = targetX - sideSearchButton.left
-        var offset = 0
-        var sliding = false
-        var opening = false
-        var slideDone = false
-        var railDone = barHidden
+        val transfer = ReachTransfer(reopen = !barHidden)
         lateinit var guard: android.view.ViewTreeObserver.OnPreDrawListener
 
-        fun finish() {
-            if (!slideDone || !railDone || reachGuard !== guard) return
-            if (!allowed()) { cancelReachMove(); return }
-            // Visually arrive without rewinding. Commit the new layout after the active
-            // pointer stream ends; ACTION_UP/CANCEL requests a new pre-draw.
-            if (!canFinish()) return
+        fun release() {
+            if (reachGuard !== guard) return
             rail.viewTreeObserver.removeOnPreDrawListener(guard)
             reachGuard = null
             reachSlide = null
             reachFold = false
-            dockEdge = edge
-            committingReach = true
-            try { commit() } finally {
-                committingReach = false
-                syncReachInput()
-            }
-            phase("COMMIT")
+            syncReachInput()
         }
-        fun openRail() {
-            if (opening || barHidden || reachGuard !== guard) return
-            opening = true
-            phase("OPEN")
-            reachFold = false
-            // Seed a fresh virtual anchor at the moving button, even if close is still settling.
-            snapRail(false)
-            updateRail(animate = true) { railDone = true; finish() }
-        }
-        fun slide() {
-            if (sliding || reachGuard !== guard) return
-            sliding = true
-            phase("SLIDE")
-            if (!ValueAnimator.areAnimatorsEnabled() || distance == 0) {
-                placeReach(distance)
-                slideDone = true
-                openRail()
-                finish()
+        fun handoff() {
+            if (reachGuard !== guard) return
+            if (transfer.commit(canFinish())) {
+                dockEdge = edge
+                // Keep the button at its visual destination across the layout traversal.
+                sideSearchButton.translationX = 0f
+                sideSearchButton.offsetLeftAndRight(targetX - sideSearchButton.left)
+                committingReach = true
+                try { commit() } finally { committingReach = false }
+                phase("COMMIT")
+                rail.requestLayout()
                 return
             }
+            val ready = !rail.isLayoutRequested && !sideSearchButton.isLayoutRequested &&
+                rail.left == targetX && sideSearchButton.left == targetX
+            if (!transfer.layoutReady(ready)) return
+            if (transfer.stage == ReachTransfer.Stage.DONE) { release(); return }
+            reachFold = false
+            phase("OPEN")
+            updateRail(animate = true) { if (transfer.opened()) release() }
+        }
+        fun slide() {
+            if (reachGuard !== guard || !transfer.startSlide()) return
+            phase("SLIDE")
+            fun land() {
+                sideSearchButton.translationX = distance.toFloat()
+                if (!transfer.land()) return
+                handoff()
+            }
+            if (!ValueAnimator.areAnimatorsEnabled() || distance == 0) { land(); return }
             reachSlide = AnimationSystem.springFloat(0f, distance.toFloat(), AnimationSystem.SETTLE,
                 onUpdate = { value ->
-                    if (reachGuard === guard) {
-                        offset = kotlin.math.round(value).toInt()
-                        placeReach(offset)
-                        if (value / distance >= .8f) openRail()
-                    }
+                    if (reachGuard === guard) sideSearchButton.translationX = ReachTransfer.boundedOffset(value, distance)
                 }, onEnd = { canceled, _, _ ->
-                    if (!canceled && reachGuard === guard) {
-                        offset = distance
-                        placeReach(offset)
-                        slideDone = true
-                        openRail()
-                        finish()
-                    }
+                    if (!canceled && reachGuard === guard) land()
                 })
         }
         guard = android.view.ViewTreeObserver.OnPreDrawListener {
-            if (!uiAvailable() || !allowed()) cancelReachMove()
-            else {
-                if (sliding) {
-                    placeReach(offset)
-                    finish()
-                } else if (railFusion.morphProgress <= .4f) slide()
-            }
+            if (!uiAvailable() || transfer.stage < ReachTransfer.Stage.LAYOUT && !allowed()) cancelReachMove() else handoff()
             true
         }
         reachGuard = guard
@@ -488,6 +458,8 @@ internal class ToolbarController(
         bar.addView(cancelSearchBtn, LinearLayout.LayoutParams(dp(bottomBarHeightDp), dp(bottomBarHeightDp)))
     }
 
+    val liveRailCover = LiveRailCover { rail.invalidate() }
+
     fun attachSideDock(root: FrameLayout) {
         val fusionGlass = GlassSystem.createRailFusionBlurView(activity, host.blurTarget, host.density).apply {
             visibility = View.INVISIBLE
@@ -506,6 +478,13 @@ internal class ToolbarController(
         root.addView(sideSearchButton, FrameLayout.LayoutParams(0, 0))
 
         rail = object : FrameLayout(activity) {
+            override fun draw(canvas: android.graphics.Canvas) {
+                val save = canvas.save()
+                liveRailCover.clip(canvas, this)
+                super.draw(canvas)
+                canvas.restoreToCount(save)
+            }
+
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
                 (reachMoving && railInteractive) || (railAcceptsInput && super.dispatchTouchEvent(ev))
         }.apply {

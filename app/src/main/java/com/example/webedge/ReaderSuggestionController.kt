@@ -34,7 +34,6 @@ internal class ReaderSuggestionController(
     private val bottomInset: () -> Int,
     private val bottomBarHeightDp: Int,
     private val dockEdge: () -> DockEdge,
-    private val sideInsets: () -> DockLayout.Insets,
     /** Người dùng bấm banner: mở Reader và bung ra từ [origin]. */
     private val onOpen: (origin: View) -> Unit
 ) {
@@ -112,7 +111,7 @@ internal class ReaderSuggestionController(
         val label = TextView(context).apply {
             text = "Bài báo này mở được ở chế độ đọc"
             textSize = 14f
-            maxLines = 2
+            if (!dockEdge().isSide) maxLines = 2
             setTextColor(fg)
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
         }
@@ -159,15 +158,11 @@ internal class ReaderSuggestionController(
             rightMargin = dp(14)
             val edge = dockEdge()
             if (edge.isSide) {
-                val safe = sideInsets()
-                leftMargin = safe.left + dp(14)
-                rightMargin = safe.right + dp(14)
-                width = minOf(dp(420), (parent.width - leftMargin - rightMargin).coerceAtLeast(1))
-                gravity = Gravity.BOTTOM or if (edge == DockEdge.LEFT) Gravity.LEFT else Gravity.RIGHT
                 bottomMargin = bottomInset() + dp(14)
             } else bottomMargin = bottomInset() + dp(10) + dp(bottomBarHeightDp) + dp(14)
         }
         parent.addView(c, lp)
+        CompactBanner.bind(parent, c, dockEdge, dp(14))
         card = c
         LiquidMotionEngine.enter(c, offsetDp = 44f, preset = LiquidMotionEngine.Preset.BANNER)
         val hide = Runnable { if (card === c && !opening) dismiss(animate = true) }

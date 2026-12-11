@@ -1107,6 +1107,7 @@ internal class MenuController(
         translationBannerCard = card
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
         relayoutTranslationBanner()
+        CompactBanner.bind(root, card, { host.dockEdge }, dp(14))
         GlassSystem.observePageTone(card) { color ->
             surfaces.forEach { it.setColor(GlassSystem.pageSheetButtonColor(color)) }
             icon.setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(color)))
@@ -1134,17 +1135,9 @@ internal class MenuController(
         val system = androidx.core.view.ViewCompat.getRootWindowInsets(root)?.getInsets(
             WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         lp.topMargin = maxOf(host.insetTop, system?.top ?: 0) + dp(12)
-        lp.leftMargin = maxOf(host.insetLeft, system?.left ?: 0) + dp(14)
-        lp.rightMargin = maxOf(host.insetRight, system?.right ?: 0) + dp(14)
-        val source = if (host.dockEdge.isSide) pageOriginView?.let(LiquidMotionEngine::boundsOnScreen) else null
-        if (source != null && root.width > 0) {
-            val location = IntArray(2).also(root::getLocationOnScreen)
-            val left = source.left.toInt() - location[0] - dp(8)
-            val right = source.right.toInt() - location[0] + dp(8)
-            val width = DockLayout.inwardSpace(host.dockEdge, left, right, lp.leftMargin, root.width - lp.rightMargin)
-            lp.width = width.coerceIn(1, dp(440))
-            lp.gravity = Gravity.LEFT or Gravity.TOP
-            lp.leftMargin = DockLayout.inwardLeft(host.dockEdge, left, right, lp.width).coerceAtLeast(lp.leftMargin)
+        if (!host.dockEdge.isSide) {
+            lp.leftMargin = maxOf(host.insetLeft, system?.left ?: 0) + dp(14)
+            lp.rightMargin = maxOf(host.insetRight, system?.right ?: 0) + dp(14)
         }
         card.layoutParams = lp
     }
