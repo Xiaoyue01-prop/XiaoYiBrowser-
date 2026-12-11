@@ -32,7 +32,8 @@ class PullToRefreshController(
     iconColor: Int,
     private val webProvider: () -> WebView?,
     private val canStart: () -> Boolean,
-    private val onRefresh: () -> Unit
+    private val onRefresh: () -> Unit,
+    private val onGestureClaimed: () -> Unit = {},
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -57,6 +58,7 @@ class PullToRefreshController(
     private var tracking = false
     private var pulling = false
     private var refreshing = false
+    internal val isInteractionActive: Boolean get() = pulling || refreshing
     private var reachedThreshold = false
     private var pageHandlesTouch = false
     private var topOverscrolled = false
@@ -144,6 +146,7 @@ class PullToRefreshController(
 
     private fun beginPull(rawY: Float) {
         pulling = true
+        onGestureClaimed()
         pullOrigin = rawY
         damped = 0f
         reachedThreshold = false

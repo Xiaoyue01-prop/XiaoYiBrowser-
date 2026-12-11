@@ -56,6 +56,12 @@ internal interface MenuHost {
     fun stopRotationRecording()
     fun copyRotationReport()
     fun exportRotationReport()
+    fun gripStatus(): SmartGripController.Status
+    fun gripFixedDock(): GripSide
+    fun setGripCondition(condition: GripCondition)
+    fun startGripRecording(new: Boolean): Boolean
+    fun stopGripRecording()
+    fun exportGripReport()
 
     fun cookieManagerFor(view: WebView): CookieManager
     fun webStorageFor(view: WebView): WebStorage
@@ -2030,6 +2036,7 @@ internal class MenuController(
         addRow("Test Live Update", "DEMO", fg) { showNotifyMeProbe() }
         // Available in trial/release too; no debug signing, ADB or system log permission required.
         addRow("Rotation Lab", if (host.rotationRecording()) "ĐANG ĐO" else "DEBUG", fg) { showRotationLab() }
+        addRow("Smart Grip Lab", if (host.gripStatus().recording) "ĐANG ĐO" else "LAB", fg) { showSmartGripLab() }
         // Selection Lab is declared and compiled only in the debug source set.
         if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             addRow("Selection Lab", "DEBUG", fg) { openSelectionLab() }
@@ -2098,6 +2105,64 @@ internal class MenuController(
         paragraph("Chỉ đo callback và frame của app, không đo chính xác thời điểm WindowManager chụp hoặc kết thúc xoay.")
         addButtons(p, null, panelButton("Xong", accent) { close() })
         showPanel(p)
+    }
+
+    private fun showSmartGripLab() {
+        val status = host.gripStatus()
+        val panel = makePanel("Smart Grip Lab", null, 340) { showSettings() }
+        fun paragraph(message: String) {
+            panel.body.addView(TextView(activity).apply {
+                text = message
+                textSize = 13f
+                styleSecondary(this)
+                setPadding(dp(20), dp(8), dp(20), dp(8))
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        fun action(label: String, onClick: () -> Unit) {
+            panel.body.addView(panelButton(label, accent, onClick), LinearLayout.LayoutParams(-1, dp(44)).apply {
+                setMargins(dp(18), dp(4), dp(18), dp(4))
+            })
+        }
+        fun choose(label: String, selected: Boolean, value: GripCondition) {
+            panel.body.addView(createChoiceRow(activity, d, label, selected) {
+                host.setGripCondition(value)
+                showSmartGripLab()
+            }, LinearLayout.LayoutParams(-1, dp(48)))
+        }
+        fun start(new: Boolean) {
+            if (host.startGripRecording(new)) {
+                close()
+                host.toast("Đang đo · vuốt dọc trong trang khi xoay ngang")
+            } else host.toast("Không thể bắt đầu đo · hãy dùng tab thường")
+        }
+
+        paragraph(if (status.recording) "Đang đo" else if (status.samples > 0) "Đã dừng" else "Chưa có mẫu")
+        paragraph("${status.accepted}/${status.samples} phiếu hợp lệ · quyết định ${status.prediction.label}" +
+            "\nDock mô phỏng ${status.simulatedDock.label} · ${status.applied} lần đổi")
+        if (status.recording) {
+            action("Dừng đo") { host.stopGripRecording(); showSmartGripLab() }
+            action("Tiếp tục thử nghiệm") { close() }
+        } else {
+            if (status.samples > 0) {
+                action("Xuất TXT") { host.exportGripReport() }
+                if (!status.limited) action("Ghi tiếp vào báo cáo") { start(new = false) }
+            }
+            action(if (status.samples > 0) "Đo phiên mới (xóa mẫu cũ)" else "Bắt đầu đo") { start(new = true) }
+        }
+        if (status.limited) paragraph("Đã đạt giới hạn bộ nhớ. Có thể xuất báo cáo hoặc bắt đầu phiên mới.")
+        paragraph("Nhãn tay")
+        GripLabel.entries.forEach { hand ->
+            choose(hand.label, status.condition.hand == hand, status.condition.copy(hand = hand))
+        }
+        val fixedDock = host.gripFixedDock()
+        paragraph("Nhãn dock đang cố định · cài đặt hiện tại ${fixedDock.label}")
+        listOf(GripSide.LEFT, GripSide.RIGHT).forEach { side ->
+            choose(side.label, status.condition.dock == side, status.condition.copy(dock = side))
+        }
+        paragraph("Để đo với dock thật ở cạnh khác, đổi vị trí thanh công cụ trong Cài đặt rồi cập nhật nhãn." +
+            " Lab ghi riêng vị trí thật và nhãn. Dữ liệu ở trong RAM cho đến khi bạn xuất TXT.")
+        addButtons(panel, null, panelButton("Xong", accent) { close() })
+        showPanel(panel)
     }
 
     private fun openSelectionLab() {

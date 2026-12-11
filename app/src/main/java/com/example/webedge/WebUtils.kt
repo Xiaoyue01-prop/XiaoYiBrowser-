@@ -168,8 +168,26 @@ fun Activity.openExternalUrl(url: String, fallbackView: WebView, hasGesture: Boo
 class SummitWebView(context: android.content.Context) : WebView(context) {
     var onTopOverscroll: (() -> Unit)? = null
     internal var selectionPill: SelectionPillController? = null
+    internal var gripTouchObserver: ((SummitWebView, android.view.MotionEvent) -> Unit)? = null
+    internal var gripScrollObserver: ((SummitWebView) -> Unit)? = null
+    internal var onGripSelection: (() -> Unit)? = null
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        val observer = gripTouchObserver ?: return super.dispatchTouchEvent(event)
+        val completing = event.actionMasked == android.view.MotionEvent.ACTION_UP
+        if (!completing) observer(this, event)
+        val handled = super.dispatchTouchEvent(event)
+        if (completing) observer(this, event)
+        return handled
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        if (l != oldl || t != oldt) gripScrollObserver?.invoke(this)
+    }
 
     override fun startActionMode(callback: android.view.ActionMode.Callback, type: Int): android.view.ActionMode? {
+        if (type == android.view.ActionMode.TYPE_FLOATING) onGripSelection?.invoke()
         val controller = selectionPill
         if (type != android.view.ActionMode.TYPE_FLOATING || controller == null) {
             return super.startActionMode(callback, type)

@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.Surface
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -227,6 +228,45 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var layoutOrientation = Configuration.ORIENTATION_UNDEFINED
     private var layoutRotation: Int? = null
     private val rotationDiagnostics = RotationDiagnostics(this)
+    private val smartGripDelegate = lazy(LazyThreadSafetyMode.NONE) {
+        SmartGripController(applicationContext, configuredGripDock(), ::gripWeb, ::gripContext, ::gripUiIdle)
+    }
+    private val smartGrip by smartGripDelegate
+    private var exportingGripReport = false
+
+    private fun configuredGripDock(): GripSide =
+        if (store.landscapeDockPreference == LandscapeDockPreference.LEFT) GripSide.LEFT else GripSide.RIGHT
+
+    private fun gripWeb(): SummitWebView? =
+        if (::web.isInitialized && !tabManager.isPrivateMode) web as? SummitWebView else null
+
+    private fun gripContext(): GripContext {
+        val rotation = when (root.display?.rotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        val dock = when (dockEdge) {
+            DockEdge.LEFT -> GripSide.LEFT
+            DockEdge.RIGHT -> GripSide.RIGHT
+            DockEdge.BOTTOM -> GripSide.UNKNOWN
+        }
+        return GripContext(rotation, dock)
+    }
+
+    private fun gripUiIdle(): Boolean =
+        hasWindowFocus() && !isLockUiActive() && gripWeb() != null &&
+            imeBottom == 0 && addressIme.currentBottom == 0 && overlaysIdle() &&
+            (!::menu.isInitialized || !menu.hasClosingMenu) && orbController?.isOpen != true &&
+            contextMenuController?.isShowing != true && !selectionPill.hasActiveSession &&
+            screenTranslate?.isActive != true && pullRefresh?.isInteractionActive != true &&
+            (!::tabSwipe.isInitialized || !tabSwipe.isRunning) &&
+            (!::pageTransition.isInitialized || !pageTransition.isRunning)
+
+    private fun markGripUiOwned() {
+        if (smartGripDelegate.isInitialized()) smartGrip.markUiOwned()
+    }
     private val dockDisplayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
         override fun onDisplayRemoved(displayId: Int) = Unit
@@ -651,6 +691,29 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
         }
 
+        override fun gripStatus(): SmartGripController.Status = smartGrip.status()
+        override fun gripFixedDock(): GripSide = configuredGripDock()
+        override fun setGripCondition(condition: GripCondition) = smartGrip.setCondition(condition)
+        override fun startGripRecording(new: Boolean): Boolean =
+            !isLockUiActive() && gripWeb() != null && smartGrip.start(new)
+        override fun stopGripRecording() = smartGrip.stop()
+
+        override fun exportGripReport() {
+            if (exportingGripReport || smartGrip.isRecording || isLockUiActive() || smartGrip.status().samples == 0) return
+            val snapshot = smartGrip.snapshot()
+            exportingGripReport = true
+            lifecycleScope.launch {
+                try {
+                    val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { RotationReportExport.save(applicationContext, snapshot.report(), "SmartGrip") }
+                    }
+                    toast(result.fold({ "Đã lưu Downloads/$it" }, { "Không xuất được báo cáo Smart Grip" }))
+                } finally {
+                    exportingGripReport = false
+                }
+            }
+        }
+
         override fun cookieManagerFor(view: WebView): CookieManager {
             val isPrivate = tabManager.getForWebView(view)?.isPrivate == true
             return privateProfileManager.cookieManagerFor(view, isPrivate)
@@ -870,6 +933,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         if (!hasFocus) {
+            markGripUiOwned()
             readerModeController?.closeSelection()
             screenTranslate?.stop()
             if (::menu.isInitialized) menu.dismissTranslationBanner()
@@ -913,6 +977,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         layoutOrientation = orientation
         if (rotation != null) layoutRotation = rotation
         if (!changed) return false
+        if (smartGripDelegate.isInitialized()) smartGrip.contextChanged(rotation = true)
         rotationDiagnostics.mark("DISMISS_ENTER")
 
         browserChoiceMenu?.dismiss()
@@ -951,6 +1016,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         menu.close(immediate = true)
         orbController?.dismissForRotation()
         dockEdge = edge
+        if (smartGripDelegate.isInitialized()) smartGrip.contextChanged(rotation = false)
         rotationDiagnostics.mark("DOCK_EDGE", "edge=$edge")
         toolbar.setDockEdge(edge)
         orbController?.setDockSlot(if (edge.isSide) toolbar.orbSlot else null)
@@ -1056,6 +1122,19 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             createWebView = { tab ->
                 SummitWebView(webViewContext(store.webDarkMode)).also { view ->
                     view.selectionPill = selectionPill
+                    if (!tab.isPrivate) {
+                        view.gripTouchObserver = { owner, event ->
+                            if (smartGripDelegate.isInitialized()) smartGrip.observe(owner, event)
+                        }
+                        view.gripScrollObserver = { owner ->
+                            if (smartGripDelegate.isInitialized()) smartGrip.observeScroll(owner)
+                        }
+                        view.onGripSelection = ::markGripUiOwned
+                        view.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+                            if (smartGripDelegate.isInitialized() &&
+                                (l != oldL || t != oldT || r != oldR || b != oldB)) smartGrip.layoutChanged(view)
+                        }
+                    }
                     if (store.webDarkMode && HomePage.isHome(tab.url.ifBlank { store.homeUrl })) {
                         view.setBackgroundColor(0xFF141416.toInt())
                     }
@@ -1220,7 +1299,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                     !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing) &&
                     !(::menu.isInitialized && menu.isOpen)
             },
-            onRefresh = { web.reload() }
+            onRefresh = { web.reload() },
+            onGestureClaimed = ::markGripUiOwned
         )
 
         // Nền kính của hai nút tròn lấy blur từ cùng BlurTarget như thanh địa chỉ/Orb.
@@ -1404,7 +1484,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 !isActivityDestroyed && !isLockUiActive() },
             isPrivateWebView = { candidate -> tabManager.getForWebView(candidate)?.isPrivate != false },
             dialogs = { glassDialog },
-            selectionActive = { selectionPill.hasActiveSession }
+            selectionActive = { selectionPill.hasActiveSession },
+            onPageLongPress = { view ->
+                if (smartGripDelegate.isInitialized()) smartGrip.markLongPress(view)
+            }
         )
         if (::web.isInitialized) contextMenuController?.attach(web)
         glassDialog = GlassDialogController(
@@ -1453,6 +1536,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(dockDisplayListener, handler)
         root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                if (smartGripDelegate.isInitialized()) gripWeb()?.let(smartGrip::layoutChanged)
                 rotationDiagnostics.mark("ROOT_LAYOUT_ENTER", "oldW=${oldRight - oldLeft} oldH=${oldBottom - oldTop} newW=${right - left} newH=${bottom - top}")
                 toolbar.resetSideRailForLayout(reveal = false)
                 layoutDock(addressIme.currentBottom)
@@ -1530,6 +1614,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             // Cử chỉ Back của hệ thống (vuốt từ cạnh trái/phải): trang trượt theo ngón tay như Safari.
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                markGripUiOwned()
                 if (screenTranslate?.isActive == true || orbController?.isLiveCardShowing == true ||
                     dockEdge.isSide && orbController?.isOpen == true || readerModeController?.isActive == true) return
                 if (pageSwipeAvailable()) {
@@ -1883,6 +1968,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     private fun activateTab(tab: TabManager.Tab) {
+        if (smartGripDelegate.isInitialized()) {
+            if (tab.isPrivate) smartGrip.stop(GripBoundary.PRIVATE_TAB)
+            else smartGrip.cancelPageGesture()
+        }
         screenTranslate?.stop()
         pageTranslate?.stop()
         if (::menu.isInitialized) menu.dismissTranslationBanner()
@@ -2226,6 +2315,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (smartGripDelegate.isInitialized()) smartGrip.observeWindowTouch(ev.actionMasked)
         screenTranslate?.onTouch(ev)
         if (isLockUiActive()) return super.dispatchTouchEvent(ev)
         // Reader owns its native surface; do not feed taps into hidden browser chrome gestures.
@@ -2236,6 +2326,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::web.isInitialized) {
             selectionPill.observeTouch(ev)
             if (selectionPill.hasActiveSession) {
+                markGripUiOwned()
                 // Cancel only browser gesture tracking; do not synthesize CANCEL into WebView.
                 pullRefresh?.setPageHandlesTouch(true)
                 if (::tabSwipe.isInitialized) tabSwipe.cancelNow()
@@ -2254,6 +2345,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::tabSwipe.isInitialized) {
             when (tabSwipe.onTouch(ev)) {
                 TabSwipeController.Touch.BEGAN -> {
+                    markGripUiOwned()
                     // Cử chỉ vuốt viên thuốc bắt đầu: huỷ chạm đang gửi cho các view con (EditText, nút) rồi giữ sự kiện lại.
                     val cancel = android.view.MotionEvent.obtain(ev)
                     cancel.action = android.view.MotionEvent.ACTION_CANCEL
@@ -2409,6 +2501,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onPause() {
         rotationDiagnostics.stop("activity_pause")
+        if (smartGripDelegate.isInitialized()) smartGrip.stop(GripBoundary.ACTIVITY_PAUSE)
         if (::menu.isInitialized) menu.pauseOrganizer()
         screenTranslate?.stop()
         pageTranslate?.stop()
@@ -2715,6 +2808,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onDestroy() {
         rotationDiagnostics.stop("activity_destroy")
+        if (smartGripDelegate.isInitialized()) smartGrip.stop(GripBoundary.ACTIVITY_PAUSE)
         if (!browserStarted) { super.onDestroy(); return }
         isActivityDestroyed = true
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(dockDisplayListener)

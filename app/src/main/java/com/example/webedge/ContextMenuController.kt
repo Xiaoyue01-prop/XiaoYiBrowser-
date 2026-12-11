@@ -108,7 +108,8 @@ class ContextMenuController(
     private val isCurrentWebView: (WebView) -> Boolean,
     private val isPrivateWebView: (WebView) -> Boolean,
     private val dialogs: () -> GlassDialogController,
-    private val selectionActive: () -> Boolean
+    private val selectionActive: () -> Boolean,
+    private val onPageLongPress: (WebView) -> Unit = {},
 ) {
     private val visual = VisualIntelligenceController(
         activity,
@@ -200,6 +201,7 @@ class ContextMenuController(
         webView.setOnLongClickListener { view ->
             val targetWebView = view as? WebView ?: return@setOnLongClickListener false
             if (!isCurrentWebView(targetWebView) || selectionActive()) return@setOnLongClickListener false
+            onPageLongPress(targetWebView)
             val target = currentDomTarget(targetWebView)
             // Missing/ambiguous DOM evidence is not permission to consume native selection.
             if (target?.kind == "text" || target == null || target.kind == "unknown") {

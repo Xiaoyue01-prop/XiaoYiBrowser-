@@ -10,9 +10,9 @@ import java.util.Locale
 
 /** Explicit user export via scoped storage; no storage permission or ADB. Call on IO dispatcher. */
 internal object RotationReportExport {
-    fun save(context: Context, report: String): String {
+    fun save(context: Context, report: String, reportName: String = "Rotation"): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
-        val name = "Summit-Rotation-$stamp.txt"
+        val name = "Summit-$reportName-$stamp.txt"
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
