@@ -48,7 +48,7 @@ internal class LiveCapsuleProbe(private val test: Instrumentation) {
                     .apply { marginStart = dp(16); bottomMargin = dp(24) })
                 activity.setContentView(root)
                 orb = OrbMenuController(root, blur, density, false, 46, {}, {}, {},
-                    { _, action -> actions.add(action) }, { opens.add(it.kind) })
+                    { _, action -> actions.add(action) }, { opens.add(it.kind) }, liveRailCover = LiveRailCover { root.invalidate() })
                 orb.alignWith(anchor)
                 LiveEventHub.setActiveTab(901L)
                 LiveEventHub.post(media)
