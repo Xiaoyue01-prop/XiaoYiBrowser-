@@ -103,7 +103,7 @@ jobs:
       - name: Build debug APK and run Android lint
         env:
           SUMMIT_GOOGLE_WEB_CLIENT_ID: ${{ vars.SUMMIT_GOOGLE_WEB_CLIENT_ID }}
-        run: ./gradlew --no-daemon --refresh-dependencies --info --stacktrace assembleDebug assembleDebugAndroidTest testDebugUnitTest lintDebug
+        run: ./gradlew --no-daemon --info --stacktrace assembleDebug assembleDebugAndroidTest testDebugUnitTest lintDebug
 
       - name: Upload Selection Lab debug APK
         uses: actions/upload-artifact@v4

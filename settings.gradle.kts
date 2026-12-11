@@ -13,6 +13,11 @@ pluginManagement {
                 excludeGroup("org.jetbrains.kotlin")
             }
         }
+        // Prefer Google's HTTPS mirror to reduce Maven Central rate-limit failures in CI.
+        maven {
+            name = "GoogleMavenCentralMirror"
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -20,6 +25,11 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories {
         google()
+        // Prefer Google's HTTPS mirror to reduce Maven Central rate-limit failures in CI.
+        maven {
+            name = "GoogleMavenCentralMirror"
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         mavenCentral()
         maven { url = uri("https://jitpack.io") }
     }
