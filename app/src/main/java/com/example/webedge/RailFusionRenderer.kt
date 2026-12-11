@@ -35,6 +35,14 @@ internal class RailFusionRenderer(
     private val frame = Frame()
     private var active = false
 
+    var morphProgress = 1f
+        private set
+
+    fun placeSampler(offset: Int) {
+        val base = (sampler.layoutParams as FrameLayout.LayoutParams).leftMargin
+        sampler.offsetLeftAndRight(base + offset - sampler.left)
+    }
+
     fun layout(position: DockLayout.Side, touch: Int, railGap: Int) {
         val lp = sampler.layoutParams as FrameLayout.LayoutParams
         val left = position.x - padding
@@ -52,6 +60,7 @@ internal class RailFusionRenderer(
     }
 
     override fun draw(contour: LiquidGeometry.Contour, progress: Float, velocity: Float): Boolean {
+        morphProgress = progress
         if (search.visibility != View.VISIBLE || search.alpha < 1f || search.height == 0 ||
             !sampler.isAttachedToWindow || sampler.isLayoutRequested) {
             clear()

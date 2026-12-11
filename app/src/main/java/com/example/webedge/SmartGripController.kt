@@ -187,7 +187,27 @@ internal class SmartGripController(
         return Status(isRecording, condition, samples, accepted, prediction, run.virtualDock, applied, limited)
     }
 
-    fun snapshot() = SmartGripReport.Snapshot(events.toList(), limited, realSwitches, deferrals.toMap())
+    fun liveReading(): String? {
+        if (!auto) return null
+        val left = reach.leftVotes
+        val right = reach.rightVotes
+        val reason = when {
+            moving() -> "Đang chuyển cạnh"
+            reach.proposal(gripContext()) == null -> if (left + right < GripParameters().size)
+                "Chưa đủ phiếu" else "Chưa đủ đồng thuận ở phía đối diện"
+            else -> when (val why = block(SystemClock.elapsedRealtime())) {
+                "TOUCH" -> "Đang chạm hoặc vừa nhấc tay"
+                "SCROLL" -> "Trang đang cuộn"
+                null -> if (dockBusy()) "Đang chờ animation" else "Đã đủ điều kiện"
+                else -> "UI chưa rảnh ($why)"
+            }
+        }
+        return "Phiếu trong bộ đệm · Trái $left · Phải $right\nTrạng thái · $reason"
+    }
+
+    private var finalReading: String? = null
+
+    fun snapshot() = SmartGripReport.Snapshot(events.toList(), limited, realSwitches, deferrals.toMap(), if (isRecording) liveReading() else finalReading)
 
     fun setCondition(value: GripCondition) {
         if (condition == value) return
@@ -202,6 +222,7 @@ internal class SmartGripController(
         val now = SystemClock.elapsedRealtime()
         if (new) {
             events.clear()
+            finalReading = null
             realSwitches = 0
             deferrals.clear()
             lastDeferral = null
@@ -225,6 +246,7 @@ internal class SmartGripController(
 
     fun stop(reason: GripBoundary = GripBoundary.STOP) {
         if (!isRecording) return
+        finalReading = liveReading()
         abort(GripReject.CANCEL)
         if (!isRecording) return
         boundary(reason)

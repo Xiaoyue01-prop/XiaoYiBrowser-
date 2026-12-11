@@ -222,14 +222,14 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun refreshDockFrame(reason: String) {
         val live = ViewCompat.getRootWindowInsets(root)?.let(::readDockFrame)
-        // A 90 -> 270 flip can move the camera without changing either root dimension.
-        val holes = root.display?.let { localCutouts(it.cutout?.boundingRects.orEmpty(), true) }
-        currentDockFrame = DockLayout.controlFrame(deliveredDockFrame, live, holes)
+        currentDockFrame = DockLayout.controlFrame(deliveredDockFrame, live)
         if (rotationDiagnostics.isRecording && dockEdge.isSide) {
+            val display = root.display
+            val holes = display?.let { localCutouts(it.cutout?.boundingRects.orEmpty(), true) }
             val x = sidePosition(if (findBarController.ownsToolbar) 0 else addressIme.currentBottom).x
             val maxX = root.width - dp(DockLayout.TOUCH_DP) - dockControlInsets().right
             val detail = "source=$reason edge=$dockEdge saved=$deliveredDockFrame root=$live " +
-                "cutout=$holes x=$x maxX=$maxX searchLeft=${toolbar.sideSearchButton.left} railLeft=${toolbar.sideRailView.left}"
+                "rotation=${display?.rotation} windowCutout=${currentDockFrame.cutouts} displayCutout=$holes x=$x maxX=$maxX searchLeft=${toolbar.sideSearchButton.left} railLeft=${toolbar.sideRailView.left}"
             rotationDiagnostics.mark("DOCK_INSETS", detail)
             if (live != null && live != deliveredDockFrame || holes != null && holes != (live ?: deliveredDockFrame).cutouts)
                 rotationDiagnostics.mark("DOCK_INSETS_MISMATCH", detail)
@@ -301,11 +301,48 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         return GripContext(rotation, dock)
     }
 
+    private var gripReadout: android.widget.TextView? = null
+    private val updateGripReadout = object : Runnable {
+        override fun run() {
+            val label = gripReadout ?: return
+            val reading = if (gripResumed && smartGrip.isRecording && gripWeb() != null) smartGrip.liveReading() else null
+            if (reading == null) {
+                root.removeView(label)
+                gripReadout = null
+                return
+            }
+            label.visibility = if (!overlaysIdle() || !hasWindowFocus() || isLockUiActive()) View.GONE else View.VISIBLE
+            label.translationY = (insetTop + dp(4)).toFloat()
+            if (label.text != reading) label.text = reading
+            handler.postDelayed(this, 250)
+        }
+    }
+
+    private fun syncGripReadout() {
+        handler.removeCallbacks(updateGripReadout)
+        if (gripReadout == null && smartGripDelegate.isInitialized() && smartGrip.isRecording &&
+            smartGrip.liveReading() != null && gripResumed && gripWeb() != null) {
+            val label = android.widget.TextView(this).apply {
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(0xcc202020.toInt())
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                isClickable = false
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            root.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            gripReadout = label
+        }
+        updateGripReadout.run()
+    }
+
     private fun syncAutomaticGrip() {
         if (!::menu.isInitialized || !::root.isInitialized) return
         val enabled = gripResumed && store.landscapeDockPreference == LandscapeDockPreference.AUTO &&
             dockEdge.isSide && gripWeb() != null
         if (enabled || smartGripDelegate.isInitialized()) smartGrip.setAutomatic(enabled)
+        syncGripReadout()
     }
 
     private fun gripUiIdle() = gripUiBlock() == null
@@ -330,8 +367,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         toolbar.moveReach(edge, target, allowed = {
             store.landscapeDockPreference == LandscapeDockPreference.AUTO && smartGrip.canCommit(side) &&
                 target == sidePosition(0, edge).x
-        }, uiAvailable = ::gripUiIdle) {
+        }, uiAvailable = ::gripUiIdle, phase = { rotationDiagnostics.mark("REACH_$it", "edge=$edge") }) {
             dockEdge = edge
+            refreshDockFrame("smartGrip")
             store.rememberGripSide(side)
             smartGrip.committed()
             orbController?.alignWith(toolbar.orbSlot)
@@ -772,12 +810,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
         }
 
+        override fun gripLiveReading() = smartGrip.liveReading()
         override fun gripStatus(): SmartGripController.Status = smartGrip.status()
         override fun gripFixedDock(): GripSide = configuredGripDock()
         override fun setGripCondition(condition: GripCondition) = smartGrip.setCondition(condition)
         override fun startGripRecording(new: Boolean): Boolean =
-            !isLockUiActive() && gripWeb() != null && smartGrip.start(new)
-        override fun stopGripRecording() = smartGrip.stop()
+            !isLockUiActive() && gripWeb() != null && smartGrip.start(new).also { if (it) syncGripReadout() }
+        override fun stopGripRecording() { smartGrip.stop(); syncGripReadout() }
 
         override fun exportGripReport() {
             if (exportingGripReport || smartGrip.isRecording || isLockUiActive() || smartGrip.status().samples == 0) return

@@ -24,11 +24,17 @@ internal data class GripContext(val rotation: Int, val dock: GripSide) {
 internal data class GripCondition(val hand: GripLabel, val dock: GripSide)
 
 internal data class GripParameters(
-    val size: Int = 8,
+    val size: Int = 6,
     val threshold: Double = .8,
     val edgeFraction: Float? = null,
     val resetOnBoundary: Boolean = true,
-)
+    val fastPath: Boolean = FAST_PATH_ENABLED,
+) {
+    companion object {
+        const val FAST_PATH_ENABLED = true
+        const val FAST_STREAK = 4
+    }
+}
 
 internal object GripGestureFilter {
     fun reject(dx: Float, dy: Float, minimum: Float, longPress: Boolean = false): GripReject? = when {
@@ -71,12 +77,18 @@ internal class HandDetector(private val parameters: GripParameters) {
         left = 0
     }
 
-    fun record(side: GripSide): GripDecision {
+    val leftVotes get() = left
+    val rightVotes get() = votes.size - left
+
+    fun record(side: GripSide, dock: GripSide = GripSide.UNKNOWN): GripDecision {
         require(side != GripSide.UNKNOWN)
         if (votes.size == parameters.size && votes.removeFirst() == GripSide.LEFT) left--
         votes.addLast(side)
         if (side == GripSide.LEFT) left++
-        if (votes.size < parameters.size) return GripDecision.EMPTY
+        val k = GripParameters.FAST_STREAK
+        val streak = parameters.fastPath && dock != GripSide.UNKNOWN && side != dock && votes.size >= k &&
+            (votes.size - k until votes.size).all { votes[it] == side }
+        if (votes.size < parameters.size && !streak) return GripDecision.EMPTY
 
         val right = votes.size - left
         val majority = when {
@@ -86,7 +98,7 @@ internal class HandDetector(private val parameters: GripParameters) {
         }
         val count = maxOf(left, right)
         return GripDecision(
-            if (count >= required) majority else GripSide.UNKNOWN,
+            if (streak) side else if (votes.size == parameters.size && count >= required) majority else GripSide.UNKNOWN,
             majority,
             count.toDouble() / votes.size,
         )
@@ -96,13 +108,17 @@ internal class HandDetector(private val parameters: GripParameters) {
 /** One live vote window. A proposal survives a busy UI until replaced, committed or expired. */
 internal interface ReachSource {
     var onChanged: (() -> Unit)?
+    val leftVotes: Int
+    val rightVotes: Int
     fun vote(at: GripContext, side: GripSide) {}
     fun proposal(at: GripContext): GripSide?
     fun reset()
 }
 
-internal class SmartReach : ReachSource {
-    private val detector = HandDetector(GripParameters())
+internal class SmartReach(parameters: GripParameters = GripParameters()) : ReachSource {
+    private val detector = HandDetector(parameters)
+    override val leftVotes get() = detector.leftVotes
+    override val rightVotes get() = detector.rightVotes
     override var onChanged: (() -> Unit)? = null
     private var decision = GripSide.UNKNOWN
     private var context: GripContext? = null
@@ -111,7 +127,7 @@ internal class SmartReach : ReachSource {
         if (!at.landscape) return
         if (context != at) reset()
         context = at
-        decision = detector.record(side).side
+        decision = detector.record(side, at.dock).side
         onChanged?.invoke()
     }
 

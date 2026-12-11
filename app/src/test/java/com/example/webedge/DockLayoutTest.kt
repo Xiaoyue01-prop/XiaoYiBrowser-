@@ -111,14 +111,14 @@ class DockLayoutTest {
     @Test fun consecutiveHalfTurnsDockSwitchFullscreenAndImeUseTheCurrentFrame() {
         var delivered = frame(100, cameraLeft, empty.copy(left = 82))
         fun check(edge: DockEdge, root: DockLayout.ControlFrame, actual: DockLayout.Box?, ime: Int, expected: Int) {
-            val current = DockLayout.controlFrame(delivered, root, listOfNotNull(actual))
+            val current = DockLayout.controlFrame(delivered, root.copy(cutouts = listOfNotNull(actual)))
             assertEquals(expected, side(edge, current.controls, ime = ime, cutouts = current.cutouts).x)
             delivered = root
         }
         val at90 = frame(24, cameraLeft)
         val at270 = frame(100, cameraRight)
         check(DockEdge.LEFT, at90, cameraLeft, 0, 42)
-        check(DockEdge.LEFT, at90, cameraRight, 0, 10) // Display flips before insets dispatch.
+        check(DockEdge.LEFT, at90, cameraRight, 0, 10) // Root insets flip before listener dispatch.
         check(DockEdge.RIGHT, at270, cameraRight, 0, 710)
         check(DockEdge.RIGHT, at270, cameraLeft, 0, 742) // Same dimensions on the return flip.
         check(DockEdge.LEFT, at90, cameraLeft, 240, 10) // Keyboard lifts controls clear of the hole.
@@ -127,6 +127,31 @@ class DockLayoutTest {
         check(DockEdge.RIGHT, navRight, null, 0, 694)
         check(DockEdge.RIGHT, frame(100, null), null, 0, 742) // Bars hidden in fullscreen.
         check(DockEdge.RIGHT, navRight, null, 0, 694)
+    }
+
+    @Test fun windowCutoutControlsBothEdgesAfterEqualSizeHalfTurns() {
+        val leftHole = DockLayout.Box(0, 590, 82, 690)
+        val rightHole = DockLayout.Box(2718, 590, 2800, 690)
+        var saved = frame(0, leftHole)
+        // Same-size 90/270 windows. Exercise each camera installation and an empty window in both.
+        for (installation in listOf(rightHole, leftHole, null)) for (rotation in listOf(90, 270)) {
+            val windowHole = when {
+                installation == null || rotation == 90 -> installation
+                installation == rightHole -> leftHole
+                else -> rightHole
+            }
+            val live = frame(0, windowHole)
+            val current = DockLayout.controlFrame(saved, live)
+            for (edge in listOf(DockEdge.LEFT, DockEdge.RIGHT)) {
+                val position = DockLayout.side(edge, 2800, 1280, current.controls, 0, 168, 35, 28, 4, current.cutouts)
+                val distance = if (edge == DockEdge.LEFT) position.x else 2800 - 168 - position.x
+                val collision = (edge == DockEdge.LEFT && windowHole == leftHole) ||
+                    (edge == DockEdge.RIGHT && windowHole == rightHole)
+                assertEquals("rotation=$rotation hole=$windowHole edge=$edge", if (collision) 117 else 35, distance)
+            }
+            saved = live
+        }
+        assertEquals(saved, DockLayout.controlFrame(saved, null))
     }
 
     private fun side(edge: DockEdge, insets: DockLayout.Insets, height: Int = 360, ime: Int = 0,

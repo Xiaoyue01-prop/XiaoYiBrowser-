@@ -56,6 +56,7 @@ internal interface MenuHost {
     fun stopRotationRecording()
     fun copyRotationReport()
     fun exportRotationReport()
+    fun gripLiveReading(): String?
     fun gripStatus(): SmartGripController.Status
     fun gripFixedDock(): GripSide
     fun setGripCondition(condition: GripCondition)
@@ -2139,6 +2140,23 @@ internal class MenuController(
         paragraph(if (status.recording) "Đang đo" else if (status.samples > 0) "Đã dừng" else "Chưa có mẫu")
         paragraph("${status.accepted}/${status.samples} phiếu hợp lệ · quyết định ${status.prediction.label}" +
             "\nDock mô phỏng ${status.simulatedDock.label} · ${status.applied} lần đổi")
+        host.gripLiveReading()?.let { initial ->
+            val live = TextView(activity).apply {
+                text = initial
+                textSize = 13f
+                styleSecondary(this)
+                setPadding(dp(20), dp(8), dp(20), dp(8))
+            }
+            panel.body.addView(live)
+            live.post(object : Runnable {
+                override fun run() {
+                    if (!live.isAttachedToWindow || !live.isShown) return
+                    val reading = host.gripLiveReading() ?: return
+                    if (live.text != reading) live.text = reading
+                    live.postDelayed(this, 250)
+                }
+            })
+        }
         if (status.recording) {
             action("Dừng đo") { host.stopGripRecording(); showSmartGripLab() }
             action("Tiếp tục thử nghiệm") { close() }

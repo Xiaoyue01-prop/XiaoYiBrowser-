@@ -31,11 +31,8 @@ internal object DockLayout {
             right = minOf(bars.right, tappable.right))
     }
 
-    fun controlFrame(delivered: ControlFrame, root: ControlFrame?, displayCutouts: List<Box>?): ControlFrame {
-        val current = root ?: delivered
-        return if (displayCutouts == null || displayCutouts == current.cutouts) current
-        else current.copy(cutouts = displayCutouts)
-    }
+    // Both frames are window-relative. An empty root cutout is also authoritative.
+    fun controlFrame(delivered: ControlFrame, root: ControlFrame?) = root ?: delivered
 
     data class Margins(val left: Int, val right: Int, val bottom: Int)
     data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {

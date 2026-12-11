@@ -122,7 +122,18 @@ internal class ToolbarController(
     private var reachFold = false
     private var committingReach = false
     private var reachGuard: android.view.ViewTreeObserver.OnPreDrawListener? = null
-    private var reachLayout: OneShotPreDrawListener? = null
+    private var reachSlide: AnimationSystem.FloatSpringHandle? = null
+
+    private fun placeReach(offset: Int) {
+        fun place(view: View) {
+            val base = (view.layoutParams as FrameLayout.LayoutParams).leftMargin
+            view.offsetLeftAndRight(base + offset - view.left)
+        }
+        place(sideSearchButton)
+        place(rail)
+        railFusion.placeSampler(offset)
+    }
+
     val reachMoving get() = reachGuard != null
     val dockMotionBusy get() = reachMoving || railMorph.running || railStretch || hasSideAddressHandoff
 
@@ -130,55 +141,84 @@ internal class ToolbarController(
         val guard = reachGuard ?: return
         reachGuard = null
         if (rail.viewTreeObserver.isAlive) rail.viewTreeObserver.removeOnPreDrawListener(guard)
-        reachLayout?.removeListener()
-        reachLayout = null
-        AnimationSystem.cancel(sideSearchButton, DynamicAnimation.TRANSLATION_X)
-        sideSearchButton.translationX = 0f
+        reachSlide?.cancel()
+        reachSlide = null
+        placeReach(0)
         reachFold = false
         updateRail(animate = false)
     }
 
-    fun moveReach(edge: DockEdge, targetX: Int, allowed: () -> Boolean, uiAvailable: () -> Boolean, commit: () -> Unit) {
+    fun moveReach(edge: DockEdge, targetX: Int, allowed: () -> Boolean, uiAvailable: () -> Boolean, phase: (String) -> Unit, commit: () -> Unit) {
         if (dockMotionBusy || !allowed()) return
-        var arrived = false
-        val guard = android.view.ViewTreeObserver.OnPreDrawListener {
-            if (!uiAvailable() || !arrived && !allowed()) cancelReachMove()
+        val distance = targetX - sideSearchButton.left
+        var offset = 0
+        var sliding = false
+        var opening = false
+        var slideDone = false
+        var railDone = barHidden
+        lateinit var guard: android.view.ViewTreeObserver.OnPreDrawListener
+
+        fun finish() {
+            if (!slideDone || !railDone || reachGuard !== guard) return
+            if (!allowed()) { cancelReachMove(); return }
+            rail.viewTreeObserver.removeOnPreDrawListener(guard)
+            reachGuard = null
+            reachSlide = null
+            reachFold = false
+            dockEdge = edge
+            committingReach = true
+            try { commit() } finally { committingReach = false }
+            phase("COMMIT")
+        }
+        fun openRail() {
+            if (opening || barHidden || reachGuard !== guard) return
+            opening = true
+            phase("OPEN")
+            reachFold = false
+            // Seed a fresh virtual anchor at the moving button, even if close is still settling.
+            snapRail(false)
+            updateRail(animate = true) { railDone = true; finish() }
+        }
+        fun slide() {
+            if (sliding || reachGuard !== guard) return
+            sliding = true
+            phase("SLIDE")
+            if (!ValueAnimator.areAnimatorsEnabled() || distance == 0) {
+                placeReach(distance)
+                slideDone = true
+                openRail()
+                finish()
+                return
+            }
+            reachSlide = AnimationSystem.springFloat(0f, distance.toFloat(), AnimationSystem.SETTLE,
+                onUpdate = { value ->
+                    if (reachGuard === guard) {
+                        offset = kotlin.math.round(value).toInt()
+                        placeReach(offset)
+                        if (value / distance >= .8f) openRail()
+                    }
+                }, onEnd = { canceled, _, _ ->
+                    if (!canceled && reachGuard === guard) {
+                        offset = distance
+                        placeReach(offset)
+                        slideDone = true
+                        openRail()
+                        finish()
+                    }
+                })
+        }
+        guard = android.view.ViewTreeObserver.OnPreDrawListener {
+            if (!uiAvailable() || !allowed()) cancelReachMove()
+            else {
+                if (sliding) placeReach(offset)
+                if (!sliding && railFusion.morphProgress <= .4f) slide()
+            }
             true
         }
         reachGuard = guard
         rail.viewTreeObserver.addOnPreDrawListener(guard)
         reachFold = true
-        fun arrive() {
-            if (reachGuard !== guard) return
-            if (!allowed()) { cancelReachMove(); return }
-            arrived = true
-            dockEdge = edge
-            sideSearchButton.offsetLeftAndRight(targetX - sideSearchButton.left)
-            sideSearchButton.translationX = 0f
-            committingReach = true
-            try { commit() } finally { committingReach = false }
-            reachLayout = OneShotPreDrawListener.add(rail) {
-                reachLayout = null
-                if (reachGuard === guard) {
-                    reachFold = false
-                    if (barHidden) cancelReachMove()
-                    else updateRail(animate = true) {
-                        if (reachGuard === guard) {
-                            rail.viewTreeObserver.removeOnPreDrawListener(guard)
-                            reachGuard = null
-                        }
-                    }
-                }
-            }
-        }
-        fun slide() {
-            if (reachGuard !== guard) return
-            if (!allowed()) { cancelReachMove(); return }
-            if (ValueAnimator.areAnimatorsEnabled()) {
-                AnimationSystem.spring(sideSearchButton, DynamicAnimation.TRANSLATION_X,
-                    (targetX - sideSearchButton.left).toFloat(), AnimationSystem.SETTLE, onEnd = ::arrive)
-            } else arrive()
-        }
+        phase("START")
         if (barHidden) slide() else updateRail(animate = true, onFinished = ::slide)
     }
     private var addressOpen = false

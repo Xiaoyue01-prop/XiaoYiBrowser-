@@ -8,11 +8,11 @@ class SmartReachTest {
     private val right = GripContext(90, GripSide.RIGHT)
     private val left = GripContext(270, GripSide.LEFT)
 
-    @Test fun proposalNeedsSevenOfEightOnTheOppositeSide() {
+    @Test fun fullWindowNeedsFiveOfSixOnTheOppositeSide() {
         for (at in listOf(left, right)) {
-            val reach = SmartReach()
+            val reach = SmartReach(GripParameters(fastPath = false))
             val other = if (at.dock == GripSide.RIGHT) GripSide.LEFT else GripSide.RIGHT
-            repeat(7) { reach.vote(at, other) }
+            repeat(5) { reach.vote(at, other) }
             assertNull(reach.proposal(at))
             reach.vote(at, at.dock)
             assertEquals(other, reach.proposal(at))
@@ -28,7 +28,7 @@ class SmartReachTest {
             assertNull(reach.proposal(left))
         }
         repeat(8) { reach.vote(left, GripSide.LEFT) }
-        repeat(6) { reach.vote(left, GripSide.RIGHT) }
+        repeat(3) { reach.vote(left, GripSide.RIGHT) }
         assertNull(reach.proposal(left))
         reach.vote(left, GripSide.RIGHT)
         assertEquals(GripSide.RIGHT, reach.proposal(left))
@@ -47,7 +47,7 @@ class SmartReachTest {
         assertNull(SmartReach.blocked(false, 250, 250, null))
         reach.reset()
         val switched = right.copy(dock = GripSide.LEFT)
-        repeat(7) {
+        repeat(3) {
             reach.vote(switched, GripSide.RIGHT)
             assertNull(reach.proposal(switched))
         }
@@ -64,8 +64,25 @@ class SmartReachTest {
         assertNull(reach.proposal(flipped))
         assertNull(reach.proposal(right))
         reach.reset()
-        repeat(7) { reach.vote(flipped, GripSide.LEFT) }
+        repeat(3) { reach.vote(flipped, GripSide.LEFT) }
         assertNull(reach.proposal(flipped))
+    }
+
+    @Test fun onlyTheLatestUnbrokenFourOppositeVotesTriggerTheShortcut() {
+        val reach = SmartReach()
+        repeat(3) { reach.vote(right, GripSide.LEFT) }
+        reach.vote(right, GripSide.RIGHT)
+        reach.vote(right, GripSide.LEFT)
+        assertNull(reach.proposal(right))
+        reach.reset()
+        repeat(4) { reach.vote(right, GripSide.LEFT) }
+        assertEquals(GripSide.LEFT, reach.proposal(right))
+        assertEquals(4, reach.leftVotes)
+        reach.vote(right, GripSide.RIGHT)
+        assertNull(reach.proposal(right))
+        assertEquals(1, reach.rightVotes)
+        reach.reset()
+        assertEquals(0, reach.leftVotes + reach.rightVotes)
     }
 
     @Test fun manualSettingOverridesSavedAutoSideAndAutoRestoresIt() {

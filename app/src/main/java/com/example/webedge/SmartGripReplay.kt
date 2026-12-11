@@ -68,7 +68,7 @@ internal class SmartGripRun(private val parameters: GripParameters) {
             else GripGestureFilter.zone(sample.x, parameters.edgeFraction ?: sample.dockEdgeFraction)
         if (rejection != null) return Vote(rejection)
         val side = GripGestureFilter.sideAt(sample.x)
-        val result = detector.record(side)
+        val result = detector.record(side, virtualDock)
         decision = result.side
         return Vote(null, result, side)
     }
@@ -197,7 +197,7 @@ internal object SmartGripReplay {
         for (size in listOf(6, 8, 10, 12)) {
             for (threshold in listOf(.7, .8, .9)) {
                 for (edge in listOf(.10f, .15f, .20f, null)) {
-                    for (reset in listOf(true, false)) yield(GripParameters(size, threshold, edge, reset))
+                    for (reset in listOf(true, false)) yield(GripParameters(size, threshold, edge, reset, fastPath = false))
                 }
             }
         }

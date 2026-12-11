@@ -4,7 +4,7 @@ import java.util.Locale
 
 internal object SmartGripReport {
     data class Snapshot(val events: List<GripEvent>, val limited: Boolean, val realSwitches: Int = 0,
-                        val deferrals: Map<String, Int> = emptyMap()) {
+                        val deferrals: Map<String, Int> = emptyMap(), val liveReading: String? = null) {
         fun report(): String {
             val raw = StringBuilder()
             val reference = GripParameters()
@@ -36,18 +36,19 @@ internal object SmartGripReport {
             return buildString {
                 appendLine("Summit · Smart Grip Lab V0.1")
                 appendLine("Trong phiên đo · đổi dock thật $realSwitches · lượt hoãn theo lý do $deferrals")
+                liveReading?.let { appendLine(it) }
                 appendLine("Cử chỉ đã ghi ${events.count { it is GripEvent.Sample }}")
                 if (limited) appendLine("Đã dừng ở giới hạn bộ nhớ. Báo cáo gồm các sự kiện đã giữ.")
                 appendLine("Vùng giữa 40–60%. Dải loại trừ tính riêng cho mỗi mép.")
                 appendLine("Độ đúng tính trên quyết định có nhãn tay trái/phải. Coverage và UNKNOWN tính trên cử chỉ đạt lọc, kể cả dải không bỏ phiếu.")
                 appendLine("Đổi sai tính trên lần đổi mô phỏng có nhãn một tay. Đảo lại là lần đổi tiếp theo trong cùng hướng xoay và dock thật.")
                 appendLine("Thích ứng đếm cử chỉ đạt lọc và số phiếu từ lần đổi giữa hai nhãn một tay tới quyết định đúng đầu tiên. Dấu ≥ chỉ ca chưa đạt.")
-                appendLine("Cột nhất quán so tỷ lệ phiếu đa số trong bộ đệm đầy với nhãn tay. Điểm nhất quán chỉ là tỷ lệ phiếu.")
+                appendLine("Cột nhất quán so tỷ lệ phiếu đa số trong bộ đệm tại lúc quyết định với nhãn tay. Điểm nhất quán chỉ là tỷ lệ phiếu.")
                 appendLine()
-                appendLine("Tham chiếu N=${reference.size}, ngưỡng=${reference.threshold}, dải=dock+lề, reset=có")
+                appendLine("Tham chiếu N=${reference.size}, ngưỡng=${reference.threshold}, dải=dock+lề, reset=có, chuỗi nhanh=${if (reference.fastPath) GripParameters.FAST_STREAK else 0}")
                 appendMetrics(metrics)
                 appendLine()
-                appendLine("Phát lại 96 cấu hình")
+                appendLine("Phát lại 96 cấu hình theo cửa sổ đầy (tắt chuỗi nhanh)")
                 appendLine("N | ngưỡng | dải mỗi mép | reset phiên | đạt lọc | phiếu | coverage | UNKNOWN | đúng | đổi | đổi sai | đảo lại | thích ứng đã đạt")
                 for (parameters in SmartGripReplay.sweep()) {
                     val m = SmartGripReplay.evaluate(events, parameters)
