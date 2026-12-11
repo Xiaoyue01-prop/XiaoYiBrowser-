@@ -12,13 +12,19 @@ import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
 import kotlin.math.abs
 
-/** Owns an opt-in in-memory capture. No API here changes the toolbar or dock. */
+/** One passive gesture observer feeds the live vote window and optional Lab capture. */
 internal class SmartGripController(
     private val context: Context,
     initialDock: GripSide,
     private val currentWeb: () -> SummitWebView?,
     private val gripContext: () -> GripContext,
     private val uiIdle: () -> Boolean,
+    private val uiBlock: () -> String?,
+    private val dockBusy: () -> Boolean,
+    private val moveDock: (GripSide) -> Unit,
+    private val cancelMove: () -> Unit,
+    private val moving: () -> Boolean,
+    private val reach: ReachSource = SmartReach(),
 ) {
     data class Status(
         val recording: Boolean,
@@ -50,7 +56,6 @@ internal class SmartGripController(
 
     private val handler = Handler(Looper.getMainLooper())
     private val events = ArrayList<GripEvent>()
-    private var reference = SmartGripRun(GripParameters())
     private var condition = GripCondition(GripLabel.UNLABELED, initialDock)
     private var startedAt = 0L
     private var active: Gesture? = null
@@ -60,60 +65,162 @@ internal class SmartGripController(
     private var idleBoundaryRecorded = false
     private var idlePending = false
     private var samples = 0
-    private var accepted = 0
-    private var applied = 0
-    private var prediction = GripSide.UNKNOWN
     private var limited = false
     var isRecording = false
         private set
 
-    private val screenOff = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) stop(GripBoundary.SCREEN_OFF)
+    private var auto = false
+    private var registered = false
+    private var realSwitches = 0
+    private val deferrals = mutableMapOf<String, Int>()
+    private var lastDeferral: String? = null
+    private val expiry = Runnable { resetReach() }
+    private val retry = Runnable { tryReach() }
+
+    fun setAutomatic(enabled: Boolean) {
+        if (auto == enabled) return
+        resetReach()
+        auto = enabled
+        reach.onChanged = if (enabled) ::scheduleReach else null
+        if (!isRecording) {
+            active = null
+            windowDown = false
+        }
+        if (!updateReceiver()) {
+            auto = false
+            reach.onChanged = null
         }
     }
 
-    fun status() = Status(isRecording, condition, samples, accepted, prediction,
-        reference.virtualDock, applied, limited)
+    fun resetReach() {
+        cancelMove()
+        reach.reset()
+        lastDeferral = null
+        handler.removeCallbacks(retry)
+        handler.removeCallbacks(expiry)
+    }
 
-    fun snapshot() = SmartGripReport.Snapshot(events.toList(), limited)
+    private fun scheduleReach() {
+        handler.removeCallbacks(retry)
+        if (auto && reach.proposal(gripContext()) != null) handler.postDelayed(retry, UI_QUIET_MS)
+    }
+
+    private fun block(now: Long) = SmartReach.blocked(windowDown, now - lastTouchAt, now - lastScrollAt, uiBlock())
+
+    fun canCommit(side: GripSide): Boolean = auto && currentWeb() != null && gripContext().landscape &&
+        reach.proposal(gripContext()) == side && block(SystemClock.elapsedRealtime()) == null
+
+    fun committed() {
+        if (isRecording) {
+            realSwitches++
+            boundary(GripBoundary.DOCK)
+        }
+        reach.reset()
+        lastDeferral = null
+        handler.removeCallbacks(retry)
+    }
+
+    private fun tryReach() {
+        if (!auto || currentWeb() == null || !gripContext().landscape) return
+        val target = reach.proposal(gripContext()) ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!windowDown && now - lastTouchAt >= SESSION_IDLE_MS) { resetReach(); return }
+        if (moving()) { scheduleReach(); return }
+        val reason = block(now) ?: if (dockBusy()) "DOCK_ANIMATION" else null
+        if (reason == null) {
+            lastDeferral = null
+            moveDock(target)
+        } else if (isRecording && reason != lastDeferral) {
+            deferrals[reason] = 1 + (deferrals[reason] ?: 0)
+            lastDeferral = reason
+        }
+        scheduleReach()
+    }
+
+    private fun updateReceiver(): Boolean {
+        val needed = auto || isRecording
+        if (registered == needed) return true
+        if (needed) {
+            try {
+                ContextCompat.registerReceiver(context, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF),
+                    ContextCompat.RECEIVER_NOT_EXPORTED)
+            } catch (_: SecurityException) {
+                return false
+            }
+        } else context.unregisterReceiver(screenOff)
+        registered = needed
+        return true
+    }
+
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                setAutomatic(false)
+                stop(GripBoundary.SCREEN_OFF)
+            }
+        }
+    }
+
+    /** Reconstruct the optional simulation when its panel opens. The live observer owns one vote window. */
+    fun status(): Status {
+        val run = SmartGripRun(GripParameters())
+        var accepted = 0
+        var applied = 0
+        var prediction = GripSide.UNKNOWN
+        for (event in events) {
+            when (event) {
+                is GripEvent.Condition -> { run.conditionChanged(); prediction = GripSide.UNKNOWN }
+                is GripEvent.Boundary -> { run.boundary(event.reason); prediction = GripSide.UNKNOWN }
+                is GripEvent.Sample -> {
+                    val vote = run.vote(event)
+                    if (vote.rejection == null) {
+                        accepted++
+                        prediction = vote.decision.side
+                    }
+                }
+                is GripEvent.Idle -> if (run.idle(event.context) != null) {
+                    applied++
+                    prediction = GripSide.UNKNOWN
+                }
+            }
+        }
+        return Status(isRecording, condition, samples, accepted, prediction, run.virtualDock, applied, limited)
+    }
+
+    fun snapshot() = SmartGripReport.Snapshot(events.toList(), limited, realSwitches, deferrals.toMap())
 
     fun setCondition(value: GripCondition) {
         if (condition == value) return
         condition = value
         if (isRecording && append(GripEvent.Condition(elapsed(), value))) {
-            reference.conditionChanged()
-            prediction = GripSide.UNKNOWN
             clearIdleProbe()
         }
     }
 
     fun start(new: Boolean): Boolean {
         if (isRecording || !new && (events.isEmpty() || limited)) return false
-        val registered = runCatching {
-            ContextCompat.registerReceiver(context, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF),
-                ContextCompat.RECEIVER_NOT_EXPORTED)
-        }.isSuccess
-        if (!registered) return false
         val now = SystemClock.elapsedRealtime()
         if (new) {
             events.clear()
+            realSwitches = 0
+            deferrals.clear()
+            lastDeferral = null
             startedAt = now
             samples = 0
-            accepted = 0
-            applied = 0
-            prediction = GripSide.UNKNOWN
             limited = false
-            reference = SmartGripRun(GripParameters())
         }
-        lastTouchAt = now
-        lastScrollAt = 0L
-        windowDown = false
+        if (!auto) {
+            lastTouchAt = now
+            lastScrollAt = 0L
+            windowDown = false
+        }
         idleBoundaryRecorded = false
         isRecording = true
-        val added = append(GripEvent.Condition(elapsed(), condition))
-        if (added) reference.conditionChanged()
-        return added
+        if (!updateReceiver()) {
+            isRecording = false
+            return false
+        }
+        return append(GripEvent.Condition(elapsed(), condition))
     }
 
     fun stop(reason: GripBoundary = GripBoundary.STOP) {
@@ -126,19 +233,26 @@ internal class SmartGripController(
 
     private fun endRecording() {
         isRecording = false
-        active = null
-        windowDown = false
+        if (!auto) {
+            active = null
+            windowDown = false
+        }
         clearIdleProbe()
-        runCatching { context.unregisterReceiver(screenOff) }
+        updateReceiver()
     }
 
     /** Tracks only whether the Activity is being touched. UI coordinates never enter the log. */
     fun observeWindowTouch(action: Int) {
-        if (!isRecording) return
+        if (!isRecording && !auto) return
         when (action) {
             MotionEvent.ACTION_DOWN -> {
+                if (auto) {
+                    cancelMove()
+                    handler.removeCallbacks(expiry)
+                }
                 val now = SystemClock.elapsedRealtime()
                 if (!windowDown && !idleBoundaryRecorded && now - lastTouchAt >= SESSION_IDLE_MS) {
+                    if (auto) resetReach()
                     boundary(GripBoundary.IDLE)
                 }
                 idleBoundaryRecorded = false
@@ -148,6 +262,11 @@ internal class SmartGripController(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 windowDown = false
                 lastTouchAt = SystemClock.elapsedRealtime()
+                if (auto) {
+                    handler.removeCallbacks(expiry)
+                    handler.postDelayed(expiry, SESSION_IDLE_MS)
+                    scheduleReach()
+                }
                 recheckIdle()
             }
         }
@@ -160,7 +279,7 @@ internal class SmartGripController(
     }
 
     fun observeScroll(view: SummitWebView) {
-        if (isRecording && idlePending && view === currentWeb()) lastScrollAt = SystemClock.elapsedRealtime()
+        if ((auto || isRecording && idlePending) && view === currentWeb()) lastScrollAt = SystemClock.elapsedRealtime()
     }
 
     fun cancelPageGesture() = abort(GripReject.UI_OWNED)
@@ -175,16 +294,16 @@ internal class SmartGripController(
     }
 
     fun contextChanged(rotation: Boolean) {
-        if (!isRecording) return
+        if (auto) resetReach()
         abort(if (rotation) GripReject.ROTATION_CHANGED else GripReject.LAYOUT_CHANGED)
         boundary(if (rotation) GripBoundary.ROTATION else GripBoundary.DOCK)
     }
 
     fun observe(view: SummitWebView, event: MotionEvent) {
-        if (!isRecording || view !== currentWeb()) return
+        if ((!isRecording && !auto) || view !== currentWeb()) return
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             abort(GripReject.CANCEL)
-            if (!isRecording || view.width <= 0 || view.height <= 0) return
+            if ((!isRecording && (!auto || !gripContext().landscape)) || view.width <= 0 || view.height <= 0) return
             val density = view.resources.displayMetrics.density
             val slop = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat()
             val context = gripContext()
@@ -249,15 +368,16 @@ internal class SmartGripController(
     }
 
     private fun record(gesture: Gesture, dy: Float?, rejection: GripReject?) {
+        val x = (gesture.x / gesture.width).coerceIn(0f, 1f)
+        if (auto && gesture.context.landscape && rejection == null && GripGestureFilter.zone(x, gesture.edge) == null) {
+            reach.vote(gesture.context, GripGestureFilter.sideAt(x))
+        }
+        if (!isRecording) return
         val sample = GripEvent.Sample(elapsed(), samples + 1, gesture.context, gesture.condition,
-            (gesture.x / gesture.width).coerceIn(0f, 1f), dy, gesture.edge, rejection)
+            x, dy, gesture.edge, rejection)
         if (!append(sample)) return
         samples++
-        val result = reference.vote(sample)
-        if (result.rejection == null) {
-            accepted++
-            prediction = result.decision.side
-        }
+
     }
 
     private val idleProbe = Runnable { checkIdle() }
@@ -279,10 +399,7 @@ internal class SmartGripController(
         val current = gripContext()
         if (currentWeb() == null || !current.landscape) return
         val checkpoint = GripEvent.Idle(elapsed(), current, condition)
-        if (append(checkpoint) && reference.idle(current) != null) {
-            applied++
-            prediction = GripSide.UNKNOWN
-        }
+        append(checkpoint)
     }
 
     fun recheckIdle() {
@@ -294,8 +411,6 @@ internal class SmartGripController(
     private fun boundary(reason: GripBoundary) {
         if (!isRecording || !append(GripEvent.Boundary(elapsed(), reason))) return
         if (reason == GripBoundary.IDLE) idleBoundaryRecorded = true
-        reference.boundary(reason)
-        prediction = GripSide.UNKNOWN
         clearIdleProbe()
     }
 
@@ -307,8 +422,6 @@ internal class SmartGripController(
     private fun append(event: GripEvent): Boolean {
         if (events.size >= MAX_EVENTS) {
             limited = true
-            reference.boundary(GripBoundary.LIMIT)
-            prediction = GripSide.UNKNOWN
             endRecording()
             return false
         }
@@ -319,8 +432,8 @@ internal class SmartGripController(
     private fun elapsed(): Long = SystemClock.elapsedRealtime() - startedAt
 
     private companion object {
-        const val UI_QUIET_MS = 250L
-        const val SESSION_IDLE_MS = 30_000L
+        const val UI_QUIET_MS = SmartReach.QUIET_MS
+        const val SESSION_IDLE_MS = SmartReach.SESSION_MS
         const val MAX_EVENTS = 12_000
     }
 }

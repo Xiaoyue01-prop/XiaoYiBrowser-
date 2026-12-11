@@ -23,6 +23,20 @@ internal object DockLayout {
     data class Side(val x: Int, val bottom: Int, val railHeight: Int, val offscreenX: Int)
 
     data class Insets(val left: Int, val top: Int, val right: Int, val bottom: Int)
+    // Back-gesture strips accept taps. Only a visible, touch-occluding bar reserves side space.
+    data class ControlFrame(
+        val bars: Insets, val tappable: Insets, val gestures: Insets, val cutouts: List<Box>
+    ) {
+        val controls get() = bars.copy(left = minOf(bars.left, tappable.left),
+            right = minOf(bars.right, tappable.right))
+    }
+
+    fun controlFrame(delivered: ControlFrame, root: ControlFrame?, displayCutouts: List<Box>?): ControlFrame {
+        val current = root ?: delivered
+        return if (displayCutouts == null || displayCutouts == current.cutouts) current
+        else current.copy(cutouts = displayCutouts)
+    }
+
     data class Margins(val left: Int, val right: Int, val bottom: Int)
     data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         fun overlaps(x: Int, y: Int, r: Int, b: Int): Boolean =
@@ -78,7 +92,7 @@ internal object DockLayout {
             for (cutout in cutouts) {
                 if (!cutout.overlaps(x, searchTop, x + touch, searchBottom) &&
                     (railHeight == 0 || !cutout.overlaps(x, railTop, x + touch, railBottom))) continue
-                x = (if (left) cutout.right else cutout.left - touch).coerceIn(minX, maxX)
+                x = (if (left) cutout.right + gap else cutout.left - touch - gap).coerceIn(minX, maxX)
             }
             if (x == previous) break
         }

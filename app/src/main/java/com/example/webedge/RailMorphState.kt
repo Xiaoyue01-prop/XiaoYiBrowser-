@@ -7,6 +7,8 @@ internal class RailMorphState {
     private var shown = false
     private var pending: Transition? = null
 
+    val running get() = pending != null
+
     fun animateTo(show: Boolean): Transition? {
         if (show == (pending?.show ?: shown)) return null
         return Transition(show).also { pending = it }

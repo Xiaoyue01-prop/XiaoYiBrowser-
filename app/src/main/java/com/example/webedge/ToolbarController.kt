@@ -118,6 +118,69 @@ internal class ToolbarController(
     private var railInteractive = false
     private var sideMenuBlocksRailInput = false
     private val railMorph = RailMorphState()
+    private var railStretch = false
+    private var reachFold = false
+    private var committingReach = false
+    private var reachGuard: android.view.ViewTreeObserver.OnPreDrawListener? = null
+    private var reachLayout: OneShotPreDrawListener? = null
+    val reachMoving get() = reachGuard != null
+    val dockMotionBusy get() = reachMoving || railMorph.running || railStretch || hasSideAddressHandoff
+
+    fun cancelReachMove() {
+        val guard = reachGuard ?: return
+        reachGuard = null
+        if (rail.viewTreeObserver.isAlive) rail.viewTreeObserver.removeOnPreDrawListener(guard)
+        reachLayout?.removeListener()
+        reachLayout = null
+        AnimationSystem.cancel(sideSearchButton, DynamicAnimation.TRANSLATION_X)
+        sideSearchButton.translationX = 0f
+        reachFold = false
+        updateRail(animate = false)
+    }
+
+    fun moveReach(edge: DockEdge, targetX: Int, allowed: () -> Boolean, uiAvailable: () -> Boolean, commit: () -> Unit) {
+        if (dockMotionBusy || !allowed()) return
+        var arrived = false
+        val guard = android.view.ViewTreeObserver.OnPreDrawListener {
+            if (!uiAvailable() || !arrived && !allowed()) cancelReachMove()
+            true
+        }
+        reachGuard = guard
+        rail.viewTreeObserver.addOnPreDrawListener(guard)
+        reachFold = true
+        fun arrive() {
+            if (reachGuard !== guard) return
+            if (!allowed()) { cancelReachMove(); return }
+            arrived = true
+            dockEdge = edge
+            sideSearchButton.offsetLeftAndRight(targetX - sideSearchButton.left)
+            sideSearchButton.translationX = 0f
+            committingReach = true
+            try { commit() } finally { committingReach = false }
+            reachLayout = OneShotPreDrawListener.add(rail) {
+                reachLayout = null
+                if (reachGuard === guard) {
+                    reachFold = false
+                    if (barHidden) cancelReachMove()
+                    else updateRail(animate = true) {
+                        if (reachGuard === guard) {
+                            rail.viewTreeObserver.removeOnPreDrawListener(guard)
+                            reachGuard = null
+                        }
+                    }
+                }
+            }
+        }
+        fun slide() {
+            if (reachGuard !== guard) return
+            if (!allowed()) { cancelReachMove(); return }
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                AnimationSystem.spring(sideSearchButton, DynamicAnimation.TRANSLATION_X,
+                    (targetX - sideSearchButton.left).toFloat(), AnimationSystem.SETTLE, onEnd = ::arrive)
+            } else arrive()
+        }
+        if (barHidden) slide() else updateRail(animate = true, onFinished = ::slide)
+    }
     private var addressOpen = false
     private var addressClosing = false
     private var addressLayout: OneShotPreDrawListener? = null
@@ -499,7 +562,10 @@ internal class ToolbarController(
         val searchMoved = place(sideSearchButton, touch, position.bottom)
         val railMoved = place(rail, position.railHeight, position.bottom + touch + railGap)
         railFusion.layout(position, touch, railGap)
-        if (searchMoved || railMoved) updateRail(animate = false)
+        if (searchMoved || railMoved) {
+            if (reachMoving && !committingReach) cancelReachMove()
+            updateRail(animate = false)
+        }
     }
 
     fun resetSideRailForLayout(reveal: Boolean) {
@@ -529,24 +595,26 @@ internal class ToolbarController(
             restoreSideRailAfterAddress()
             return
         }
-        if (changed || !barHidden && rail.visibility != View.VISIBLE && chromeVisible && !suppressRail) {
+        if (!reachMoving && (changed || !barHidden && rail.visibility != View.VISIBLE && chromeVisible && !suppressRail)) {
             updateRail(animate = false)
         }
     }
 
-    private fun updateRail(animate: Boolean) {
+    private fun updateRail(animate: Boolean, onFinished: (() -> Unit)? = null) {
         val available = sideChromeVisible && !railSuppressed
-        val show = available && !barHidden && addressRailReturn.saved == null
+        val show = available && !reachFold && !barHidden && addressRailReturn.saved == null
         if (!available || !animate || !ValueAnimator.areAnimatorsEnabled()) {
             snapRail(show)
+            onFinished?.invoke()
             return
         }
         val origin = LiquidMotionEngine.boundsOnScreen(sideSearchButton)
         if (origin == null || rail.height < origin.height() || rail.width < origin.width()) {
             snapRail(show)
+            onFinished?.invoke()
             return
         }
-        val transition = railMorph.animateTo(show) ?: return
+        val transition = railMorph.animateTo(show) ?: run { onFinished?.invoke(); return }
         val diagnosticRail = RotationDiagnostics.railStart(show)
         presentRail(visible = true, interactive = false)
 
@@ -575,18 +643,21 @@ internal class ToolbarController(
             if (show && ValueAnimator.areAnimatorsEnabled()) {
                 // The morph contour stops at the final size. Continue with a small spring stretch.
                 rail.pivotY = rail.height * .5f
-                AnimationSystem.spring(rail, DynamicAnimation.SCALE_Y, 1f, AnimationSystem.SETTLE, velocity = .5f)
+                railStretch = true
+                AnimationSystem.spring(rail, DynamicAnimation.SCALE_Y, 1f, AnimationSystem.SETTLE, velocity = .5f) { railStretch = false }
             } else {
                 resetRailStretch()
             }
+            onFinished?.invoke()
         }
         if (show) {
-            if (!openRail(::settle)) snapRail(show = true)
+            if (!openRail(::settle)) { snapRail(show = true); onFinished?.invoke() }
         } else {
             if (LiquidMotionEngine.popCenterOnScreen(rail) == null) {
                 // A rail shown by layout has no session yet. Seed the open endpoint before closing.
                 if (!openRail()) {
                     snapRail(show = false)
+                    onFinished?.invoke()
                     return
                 }
                 LiquidMotionEngine.finish(rail)
@@ -604,6 +675,7 @@ internal class ToolbarController(
     }
 
     private fun resetRailStretch() {
+        railStretch = false
         AnimationSystem.cancel(rail, DynamicAnimation.SCALE_Y)
         rail.scaleY = 1f
     }
@@ -739,6 +811,7 @@ internal class ToolbarController(
     }
 
     fun dispose() {
+        cancelReachMove()
         cancelSideAddress()
         searchAnim?.cancel()
         if (::rail.isInitialized) snapRail(show = false)
@@ -921,6 +994,7 @@ internal class ToolbarController(
 
     // "Ẩn" nghĩa là thu gọn: ô địa chỉ co nhỏ, hai nút tròn mờ đi; chạm hoặc vuốt lên để mở lại
     fun setBarHidden(hide: Boolean) {
+        if (reachMoving) return
         if (dockEdge.isSide) {
             val blocked = addressRailReturn.saved != null || !host.canChangeRailOnScroll
             val hidden = DockLayout.railHidden(barHidden, hide, host.store.autoHideBar, blocked)
@@ -954,6 +1028,7 @@ internal class ToolbarController(
     }
 
     fun revealDockAfterNavigation() {
+        cancelReachMove()
         if (!dockEdge.isSide) {
             setBarHidden(false)
         } else if (addressRailReturn.saved == null && barHidden && (railSuppressed || host.canChangeRailOnScroll)) {

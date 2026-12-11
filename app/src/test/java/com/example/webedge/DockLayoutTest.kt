@@ -41,12 +41,12 @@ class DockLayoutTest {
         }
     }
 
-    @Test fun clearsActualRailAndSearchCollisionsByOnlyTheOverlap() {
+    @Test fun keepsTheEdgeGapAfterAnActualRailOrSearchCollision() {
         val bars = DockLayout.Insets(0, 24, 0, 16)
         val rightCamera = DockLayout.Box(768, 150, 800, 170)
         val leftCamera = DockLayout.Box(0, 300, 32, 320)
-        assertEquals(DockLayout.Side(720, 26, 192, 80), side(DockEdge.RIGHT, bars, cutouts = listOf(rightCamera)))
-        assertEquals(DockLayout.Side(32, 26, 192, -80), side(DockEdge.LEFT, bars, cutouts = listOf(leftCamera)))
+        assertEquals(DockLayout.Side(710, 26, 192, 90), side(DockEdge.RIGHT, bars, cutouts = listOf(rightCamera)))
+        assertEquals(DockLayout.Side(42, 26, 192, -90), side(DockEdge.LEFT, bars, cutouts = listOf(leftCamera)))
         assertEquals(side(DockEdge.LEFT, bars), side(DockEdge.LEFT, bars, cutouts = listOf(rightCamera)))
         assertEquals(side(DockEdge.RIGHT, bars), side(DockEdge.RIGHT, bars, cutouts = listOf(leftCamera)))
     }
@@ -61,18 +61,18 @@ class DockLayoutTest {
         val bars = DockLayout.Insets(0, 24, 0, 16)
         val camera = DockLayout.Box(768, 260, 800, 280)
         val withIme = side(DockEdge.RIGHT, bars, ime = 80, cutouts = listOf(camera))
-        assertEquals(DockLayout.Side(720, 90, 180, 80), withIme)
+        assertEquals(DockLayout.Side(710, 90, 180, 90), withIme)
     }
 
-    @Test fun reservesBackGestureClearanceAndOnlyTheActiveSideForPageContent() {
-        val gestureClearance = DockLayout.Insets(24, 24, 24, 16)
-        assertEquals(DockLayout.Side(718, 26, 192, 82), side(DockEdge.RIGHT, gestureClearance))
+    @Test fun reservesPhysicalSideBarsAndOnlyTheActiveDockForPageContent() {
+        val barClearance = DockLayout.Insets(24, 24, 24, 16)
+        assertEquals(DockLayout.Side(718, 26, 192, 82), side(DockEdge.RIGHT, barClearance))
         assertEquals(DockLayout.Insets(24, 24, 92, 16),
-            DockLayout.sideReserve(DockEdge.RIGHT, gestureClearance,
-                side(DockEdge.RIGHT, gestureClearance), 800, 48, 10))
+            DockLayout.sideReserve(DockEdge.RIGHT, barClearance,
+                side(DockEdge.RIGHT, barClearance), 800, 48, 10))
         assertEquals(DockLayout.Insets(92, 24, 24, 16),
-            DockLayout.sideReserve(DockEdge.LEFT, gestureClearance,
-                side(DockEdge.LEFT, gestureClearance), 800, 48, 10))
+            DockLayout.sideReserve(DockEdge.LEFT, barClearance,
+                side(DockEdge.LEFT, barClearance), 800, 48, 10))
     }
 
     @Test fun shortWindowsReduceTheRailViewportAndKeepTheSearchButtonAboveTheIme() {
@@ -87,6 +87,46 @@ class DockLayoutTest {
         assertEquals(true, DockLayout.railHidden(true, requested = false, autoHide = true, blocked = true))
         assertEquals(false, DockLayout.railHidden(false, requested = true, autoHide = true, blocked = true))
         assertEquals(false, DockLayout.railHidden(false, requested = true, autoHide = false, blocked = false))
+    }
+
+    private val empty = DockLayout.Insets(0, 0, 0, 0)
+    private val cameraLeft = DockLayout.Box(0, 140, 32, 160)
+    private val cameraRight = DockLayout.Box(768, 140, 800, 160)
+
+    private fun frame(gesture: Int, camera: DockLayout.Box?, bars: DockLayout.Insets = empty) =
+        DockLayout.ControlFrame(bars, bars, empty.copy(left = gesture, right = gesture), listOfNotNull(camera))
+
+    @Test fun gestureWidthIsIndependentOfTouchableDockPlacement() {
+        for (gesture in listOf(24, 100)) for (camera in listOf(null, cameraLeft, cameraRight)) {
+            val current = frame(gesture, camera)
+            for (edge in listOf(DockEdge.LEFT, DockEdge.RIGHT)) {
+                val distance = if (camera == cameraLeft && edge == DockEdge.LEFT ||
+                    camera == cameraRight && edge == DockEdge.RIGHT) 42 else 10
+                val result = side(edge, current.controls, cutouts = current.cutouts)
+                assertEquals(distance, if (edge == DockEdge.LEFT) result.x else 800 - 48 - result.x)
+            }
+        }
+    }
+
+    @Test fun consecutiveHalfTurnsDockSwitchFullscreenAndImeUseTheCurrentFrame() {
+        var delivered = frame(100, cameraLeft, empty.copy(left = 82))
+        fun check(edge: DockEdge, root: DockLayout.ControlFrame, actual: DockLayout.Box?, ime: Int, expected: Int) {
+            val current = DockLayout.controlFrame(delivered, root, listOfNotNull(actual))
+            assertEquals(expected, side(edge, current.controls, ime = ime, cutouts = current.cutouts).x)
+            delivered = root
+        }
+        val at90 = frame(24, cameraLeft)
+        val at270 = frame(100, cameraRight)
+        check(DockEdge.LEFT, at90, cameraLeft, 0, 42)
+        check(DockEdge.LEFT, at90, cameraRight, 0, 10) // Display flips before insets dispatch.
+        check(DockEdge.RIGHT, at270, cameraRight, 0, 710)
+        check(DockEdge.RIGHT, at270, cameraLeft, 0, 742) // Same dimensions on the return flip.
+        check(DockEdge.LEFT, at90, cameraLeft, 240, 10) // Keyboard lifts controls clear of the hole.
+        check(DockEdge.LEFT, at90, cameraLeft, 0, 42)
+        val navRight = frame(24, null, empty.copy(right = 48))
+        check(DockEdge.RIGHT, navRight, null, 0, 694)
+        check(DockEdge.RIGHT, frame(100, null), null, 0, 742) // Bars hidden in fullscreen.
+        check(DockEdge.RIGHT, navRight, null, 0, 694)
     }
 
     private fun side(edge: DockEdge, insets: DockLayout.Insets, height: Int = 360, ime: Int = 0,

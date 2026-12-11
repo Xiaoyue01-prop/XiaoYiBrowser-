@@ -194,22 +194,65 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var insetBottom = 0
     private var insetLeft = 0
     private var insetRight = 0
-    private var gestureInsetLeft = 0
-    private var gestureInsetRight = 0
-    private var systemInsetLeft = 0
-    private var systemInsetRight = 0
-    private var cutoutBounds = emptyList<DockLayout.Box>()
+    private val zeroInsets = DockLayout.Insets(0, 0, 0, 0)
+    private var deliveredDockFrame = DockLayout.ControlFrame(zeroInsets, zeroInsets, zeroInsets, emptyList())
+    private var currentDockFrame = deliveredDockFrame
     private var dockEdge = DockEdge.BOTTOM
 
     private fun dockInsets() = DockLayout.Insets(insetLeft, insetTop, insetRight, insetBottom)
+    private fun dockControlInsets() = currentDockFrame.controls
+    private val cutoutBounds get() = currentDockFrame.cutouts
 
-    private fun dockControlInsets(): DockLayout.Insets = dockInsets().copy(
-        left = maxOf(systemInsetLeft, gestureInsetLeft), right = maxOf(systemInsetRight, gestureInsetRight)
-    )
+    private fun localCutouts(rects: List<android.graphics.Rect>, screen: Boolean): List<DockLayout.Box> {
+        if (rects.isEmpty()) return emptyList()
+        val origin = IntArray(2)
+        if (screen) root.getLocationOnScreen(origin) else root.getLocationInWindow(origin)
+        return rects.map { DockLayout.Box(it.left - origin[0], it.top - origin[1],
+            it.right - origin[0], it.bottom - origin[1]) }
+    }
 
-    private fun sidePosition(ime: Int): DockLayout.Side {
+    private fun readDockFrame(window: WindowInsetsCompat): DockLayout.ControlFrame {
+        fun read(type: Int) = window.getInsets(type).let { DockLayout.Insets(it.left, it.top, it.right, it.bottom) }
+        val bars = read(WindowInsetsCompat.Type.systemBars())
+        val safe = read(WindowInsetsCompat.Type.displayCutout())
+        return DockLayout.ControlFrame(bars.copy(top = maxOf(bars.top, safe.top),
+            bottom = maxOf(bars.bottom, safe.bottom)), read(WindowInsetsCompat.Type.tappableElement()),
+            read(WindowInsetsCompat.Type.systemGestures()), localCutouts(window.displayCutout?.boundingRects.orEmpty(), false))
+    }
+
+    private fun refreshDockFrame(reason: String) {
+        val live = ViewCompat.getRootWindowInsets(root)?.let(::readDockFrame)
+        // A 90 -> 270 flip can move the camera without changing either root dimension.
+        val holes = root.display?.let { localCutouts(it.cutout?.boundingRects.orEmpty(), true) }
+        currentDockFrame = DockLayout.controlFrame(deliveredDockFrame, live, holes)
+        if (rotationDiagnostics.isRecording && dockEdge.isSide) {
+            val x = sidePosition(if (findBarController.ownsToolbar) 0 else addressIme.currentBottom).x
+            val maxX = root.width - dp(DockLayout.TOUCH_DP) - dockControlInsets().right
+            val detail = "source=$reason edge=$dockEdge saved=$deliveredDockFrame root=$live " +
+                "cutout=$holes x=$x maxX=$maxX searchLeft=${toolbar.sideSearchButton.left} railLeft=${toolbar.sideRailView.left}"
+            rotationDiagnostics.mark("DOCK_INSETS", detail)
+            if (live != null && live != deliveredDockFrame || holes != null && holes != (live ?: deliveredDockFrame).cutouts)
+                rotationDiagnostics.mark("DOCK_INSETS_MISMATCH", detail)
+        }
+    }
+
+    private var dockRecheck: androidx.core.view.OneShotPreDrawListener? = null
+    private fun recheckDockAfterLayout(requestInsets: Boolean = true) {
+        if (requestInsets) ViewCompat.requestApplyInsets(root)
+        if (dockRecheck != null) return
+        dockRecheck = androidx.core.view.OneShotPreDrawListener.add(root) {
+            dockRecheck = null
+            if (dockEdge.isSide) {
+                val previous = currentDockFrame
+                refreshDockFrame("preDraw")
+                if (previous != currentDockFrame) applyInsets()
+            }
+        }
+    }
+
+    private fun sidePosition(ime: Int, edge: DockEdge = dockEdge): DockLayout.Side {
         val metrics = resources.displayMetrics
-        return DockLayout.side(dockEdge, root.width.takeIf { it > 0 } ?: metrics.widthPixels,
+        return DockLayout.side(edge, root.width.takeIf { it > 0 } ?: metrics.widthPixels,
             root.height.takeIf { it > 0 } ?: metrics.heightPixels, dockControlInsets(), ime,
             dp(DockLayout.TOUCH_DP), dp(DockLayout.SIDE_GAP_DP), dp(DockLayout.RAIL_GAP_DP),
             toolbar.sideRailRows, cutoutBounds)
@@ -228,14 +271,17 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var layoutOrientation = Configuration.ORIENTATION_UNDEFINED
     private var layoutRotation: Int? = null
     private val rotationDiagnostics = RotationDiagnostics(this)
+    private var gripResumed = false
+    private var gripBackActive = false
     private val smartGripDelegate = lazy(LazyThreadSafetyMode.NONE) {
-        SmartGripController(applicationContext, configuredGripDock(), ::gripWeb, ::gripContext, ::gripUiIdle)
+        SmartGripController(applicationContext, configuredGripDock(), ::gripWeb, ::gripContext, ::gripUiIdle,
+            ::gripUiBlock, { toolbar.dockMotionBusy }, ::moveGripDock, { toolbar.cancelReachMove() }, { toolbar.reachMoving })
     }
     private val smartGrip by smartGripDelegate
     private var exportingGripReport = false
 
     private fun configuredGripDock(): GripSide =
-        if (store.landscapeDockPreference == LandscapeDockPreference.LEFT) GripSide.LEFT else GripSide.RIGHT
+        if (store.effectiveLandscapeDock == LandscapeDockPreference.LEFT) GripSide.LEFT else GripSide.RIGHT
 
     private fun gripWeb(): SummitWebView? =
         if (::web.isInitialized && !tabManager.isPrivateMode) web as? SummitWebView else null
@@ -255,14 +301,45 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         return GripContext(rotation, dock)
     }
 
-    private fun gripUiIdle(): Boolean =
-        hasWindowFocus() && !isLockUiActive() && gripWeb() != null &&
-            imeBottom == 0 && addressIme.currentBottom == 0 && overlaysIdle() &&
-            (!::menu.isInitialized || !menu.hasClosingMenu) && orbController?.isOpen != true &&
-            contextMenuController?.isShowing != true && !selectionPill.hasActiveSession &&
-            screenTranslate?.isActive != true && pullRefresh?.isInteractionActive != true &&
-            (!::tabSwipe.isInitialized || !tabSwipe.isRunning) &&
-            (!::pageTransition.isInitialized || !pageTransition.isRunning)
+    private fun syncAutomaticGrip() {
+        if (!::menu.isInitialized || !::root.isInitialized) return
+        val enabled = gripResumed && store.landscapeDockPreference == LandscapeDockPreference.AUTO &&
+            dockEdge.isSide && gripWeb() != null
+        if (enabled || smartGripDelegate.isInitialized()) smartGrip.setAutomatic(enabled)
+    }
+
+    private fun gripUiIdle() = gripUiBlock() == null
+
+    private fun gripUiBlock(): String? = when {
+        !gripResumed || !hasWindowFocus() || isLockUiActive() || gripWeb()?.isShown != true -> "WINDOW"
+        imeBottom > 0 || addressIme.currentBottom > 0 || urlBar.hasFocus() -> "IME"
+        findBarController.ownsToolbar -> "FIND"
+        readerModeController?.isActive == true -> "READER"
+        isFullscreenVideoShowing() || isInPictureInPictureMode -> "VIDEO"
+        tabSwitcherController.isShowing -> "TABS"
+        !overlaysIdle() || menu.hasClosingMenu || orbController?.isOpen == true ||
+            orbController?.isLiveCardShowing == true || contextMenuController?.isShowing == true -> "MENU"
+        gripBackActive || selectionPill.hasActiveSession || screenTranslate?.isActive == true ||
+            pullRefresh?.isInteractionActive == true || tabSwipe.isRunning || pageTransition.isRunning -> "PAGE_UI"
+        else -> null
+    }
+
+    private fun moveGripDock(side: GripSide) {
+        val edge = if (side == GripSide.LEFT) DockEdge.LEFT else DockEdge.RIGHT
+        val target = sidePosition(0, edge).x
+        toolbar.moveReach(edge, target, allowed = {
+            store.landscapeDockPreference == LandscapeDockPreference.AUTO && smartGrip.canCommit(side) &&
+                target == sidePosition(0, edge).x
+        }, uiAvailable = ::gripUiIdle) {
+            dockEdge = edge
+            store.rememberGripSide(side)
+            smartGrip.committed()
+            orbController?.alignWith(toolbar.orbSlot)
+            pillBackdropSampler?.reset()
+            applyInsets()
+            ViewCompat.requestApplyInsets(blurTarget)
+        }
+    }
 
     private fun markGripUiOwned() {
         if (smartGripDelegate.isInitialized()) smartGrip.markUiOwned()
@@ -273,7 +350,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun onDisplayChanged(displayId: Int) {
             if (!isActivityDestroyed && root.display?.displayId == displayId) {
                 rotationDiagnostics.displayChanged()
-                if (dismissRotatedSurfaces()) ViewCompat.requestApplyInsets(root)
+                if (dismissRotatedSurfaces()) recheckDockAfterLayout()
             }
         }
     }
@@ -652,6 +729,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override val sideMenuCutouts: List<DockLayout.Box> get() = cutoutBounds
         override fun setSideRailMenuInputBlocked(blocked: Boolean) = toolbar.setSideRailMenuInputBlocked(blocked)
         override fun onLandscapeDockChanged(): Boolean {
+            syncAutomaticGrip()
             if (!updateDockEdge()) return false
             applyInsets()
             return true
@@ -660,8 +738,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun rotationRecording(): Boolean = rotationDiagnostics.isRecording
         override fun rotationSummary(): String = rotationDiagnostics.snapshot().summary()
         override fun rotationHasReport(): Boolean = rotationDiagnostics.snapshot().events.isNotEmpty()
-        override fun startRotationRecording(): Boolean =
-            ::root.isInitialized && !isLockUiActive() && rotationDiagnostics.start(root)
+        override fun startRotationRecording(): Boolean {
+            if (!::root.isInitialized || isLockUiActive() || !rotationDiagnostics.start(root)) return false
+            recheckDockAfterLayout()
+            return true
+        }
         override fun stopRotationRecording() = rotationDiagnostics.stop()
         override fun copyRotationReport() {
             if (rotationDiagnostics.isRecording || isLockUiActive()) return
@@ -917,6 +998,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onResume() {
         super.onResume()
+        gripResumed = true
+        syncAutomaticGrip()
         if (::menu.isInitialized) menu.resumeOrganizer()
         try { NotifyBackground.schedule(this) }
         catch (e: Exception) { android.util.Log.e("SummitNotifyBackground", "resume scheduling failed", e) }
@@ -933,6 +1016,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         if (!hasFocus) {
+            toolbar.cancelReachMove()
             markGripUiOwned()
             readerModeController?.closeSelection()
             screenTranslate?.stop()
@@ -940,6 +1024,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !isLockUiActive()) {
+            syncAutomaticGrip()
             if (readerModeController?.isActive == true) {
                 WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.statusBars())
             } else {
@@ -956,7 +1041,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         dismissRotatedSurfaces()
         updateDockEdge()
         updateEditorImeOptions()
-        ViewCompat.requestApplyInsets(root)
+        recheckDockAfterLayout()
         applyInsets()
         rotationDiagnostics.mark("CONFIG_EXIT", "newConfig=${newConfig.orientation}")
         rotationDiagnostics.requestFrameSample("config")
@@ -1010,7 +1095,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun updateDockEdge(): Boolean {
         val edge = DockLayout.edge(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
-            store.landscapeDockPreference)
+            store.effectiveLandscapeDock)
         if (edge == dockEdge) return false
         browserChoiceMenu?.dismiss()
         menu.close(immediate = true)
@@ -1018,7 +1103,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         dockEdge = edge
         if (smartGripDelegate.isInitialized()) smartGrip.contextChanged(rotation = false)
         rotationDiagnostics.mark("DOCK_EDGE", "edge=$edge")
+        if (edge.isSide) recheckDockAfterLayout()
         toolbar.setDockEdge(edge)
+        syncAutomaticGrip()
         orbController?.setDockSlot(if (edge.isSide) toolbar.orbSlot else null)
         orbController?.alignWith(if (edge.isSide) toolbar.orbSlot else backBtn)
         pillBackdropSampler?.reset()
@@ -1182,6 +1269,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         createRootAndGlass()
         createControllers()
         installWindowHandlers()
+        syncAutomaticGrip()
         loadStartPage(savedInstanceState)
         requestHighRefreshRate()
     }
@@ -1538,7 +1626,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
                 if (smartGripDelegate.isInitialized()) gripWeb()?.let(smartGrip::layoutChanged)
                 rotationDiagnostics.mark("ROOT_LAYOUT_ENTER", "oldW=${oldRight - oldLeft} oldH=${oldBottom - oldTop} newW=${right - left} newH=${bottom - top}")
+                toolbar.cancelReachMove()
                 toolbar.resetSideRailForLayout(reveal = false)
+                if (dockEdge.isSide) recheckDockAfterLayout()
                 layoutDock(addressIme.currentBottom)
                 rotationDiagnostics.mark("ROOT_LAYOUT_EXIT")
                 rotationDiagnostics.requestFrameSample("layout")
@@ -1552,20 +1642,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             insetBottom = bars.bottom
             insetLeft = bars.left
             insetRight = bars.right
-            val gestures = insets.getInsets(WindowInsetsCompat.Type.systemGestures())
-            gestureInsetLeft = gestures.left
-            gestureInsetRight = gestures.right
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            systemInsetLeft = systemBars.left
-            systemInsetRight = systemBars.right
-            val cutouts = insets.displayCutout?.boundingRects.orEmpty()
-            cutoutBounds = if (cutouts.isEmpty()) emptyList() else {
-                val location = IntArray(2).also(root::getLocationInWindow)
-                cutouts.map { DockLayout.Box(it.left - location[0], it.top - location[1],
-                    it.right - location[0], it.bottom - location[1]) }
-            }
+            deliveredDockFrame = readDockFrame(insets)
             dismissRotatedSurfaces()
             updateDockEdge()
+            refreshDockFrame("dispatch")
+            if (dockEdge.isSide) recheckDockAfterLayout(requestInsets = false)
             addressIme.dispatch(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
             applyInsets()
             handleDockImeHide()
@@ -1614,6 +1695,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             // Cử chỉ Back của hệ thống (vuốt từ cạnh trái/phải): trang trượt theo ngón tay như Safari.
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                gripBackActive = true
+                toolbar.cancelReachMove()
                 markGripUiOwned()
                 if (screenTranslate?.isActive == true || orbController?.isLiveCardShowing == true ||
                     dockEdge.isSide && orbController?.isOpen == true || readerModeController?.isActive == true) return
@@ -1628,10 +1711,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
 
             override fun handleOnBackCancelled() {
+                gripBackActive = false
                 pageTransition.cancelSwipe()
             }
 
             override fun handleOnBackPressed() {
+                gripBackActive = false
                 if (!glassDialog.isShowing && browserChoiceMenu?.handleBack() == true) return
                 if (::menu.isInitialized && menu.dismissTranslationBanner(animate = true)) return
                 if (screenTranslate?.stop() == true) return
@@ -1969,6 +2054,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun activateTab(tab: TabManager.Tab) {
         if (smartGripDelegate.isInitialized()) {
+            smartGrip.resetReach()
             if (tab.isPrivate) smartGrip.stop(GripBoundary.PRIVATE_TAB)
             else smartGrip.cancelPageGesture()
         }
@@ -2046,6 +2132,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         updateTabDescription()
         trimBackgroundTabs()
+        syncAutomaticGrip()
     }
 
     /**
@@ -2500,6 +2587,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onPause() {
+        gripResumed = false
+        gripBackActive = false
+        syncAutomaticGrip()
         rotationDiagnostics.stop("activity_pause")
         if (smartGripDelegate.isInitialized()) smartGrip.stop(GripBoundary.ACTIVITY_PAUSE)
         if (::menu.isInitialized) menu.pauseOrganizer()
@@ -2807,6 +2897,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onDestroy() {
+        dockRecheck?.removeListener()
+        dockRecheck = null
         rotationDiagnostics.stop("activity_destroy")
         if (smartGripDelegate.isInitialized()) smartGrip.stop(GripBoundary.ACTIVITY_PAUSE)
         if (!browserStarted) { super.onDestroy(); return }

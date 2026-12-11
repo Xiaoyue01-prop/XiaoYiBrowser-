@@ -3,7 +3,8 @@ package com.example.webedge
 import java.util.Locale
 
 internal object SmartGripReport {
-    data class Snapshot(val events: List<GripEvent>, val limited: Boolean) {
+    data class Snapshot(val events: List<GripEvent>, val limited: Boolean, val realSwitches: Int = 0,
+                        val deferrals: Map<String, Int> = emptyMap()) {
         fun report(): String {
             val raw = StringBuilder()
             val reference = GripParameters()
@@ -34,7 +35,7 @@ internal object SmartGripReport {
                     "SGL event=SIMULATED_SWITCH t_ms=${checkpoint.time} to=${change.side} reversal=${change.reversal}") })
             return buildString {
                 appendLine("Summit · Smart Grip Lab V0.1")
-                appendLine("Mô phỏng offline, dock thật do cài đặt của người dùng quyết định.")
+                appendLine("Trong phiên đo · đổi dock thật $realSwitches · lượt hoãn theo lý do $deferrals")
                 appendLine("Cử chỉ đã ghi ${events.count { it is GripEvent.Sample }}")
                 if (limited) appendLine("Đã dừng ở giới hạn bộ nhớ. Báo cáo gồm các sự kiện đã giữ.")
                 appendLine("Vùng giữa 40–60%. Dải loại trừ tính riêng cho mỗi mép.")
@@ -43,7 +44,7 @@ internal object SmartGripReport {
                 appendLine("Thích ứng đếm cử chỉ đạt lọc và số phiếu từ lần đổi giữa hai nhãn một tay tới quyết định đúng đầu tiên. Dấu ≥ chỉ ca chưa đạt.")
                 appendLine("Cột nhất quán so tỷ lệ phiếu đa số trong bộ đệm đầy với nhãn tay. Điểm nhất quán chỉ là tỷ lệ phiếu.")
                 appendLine()
-                appendLine("Tham chiếu N=10, ngưỡng=0.80, dải=dock+lề, reset=có")
+                appendLine("Tham chiếu N=${reference.size}, ngưỡng=${reference.threshold}, dải=dock+lề, reset=có")
                 appendMetrics(metrics)
                 appendLine()
                 appendLine("Phát lại 96 cấu hình")

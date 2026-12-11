@@ -2031,7 +2031,7 @@ internal class MenuController(
 
         addRow("Công cụ tìm kiếm", engines[store.searchEngine], fg) { chooseEngine() }
         val dockPreference = store.landscapeDockPreference
-        val dockLabel = if (dockPreference == LandscapeDockPreference.LEFT) "Trái" else "Phải"
+        val dockLabel = dockPreference.label
         addRow("Vị trí thanh công cụ khi xoay ngang", dockLabel, fg) { chooseLandscapeDock() }
         addRow("Test Live Update", "DEMO", fg) { showNotifyMeProbe() }
         // Available in trial/release too; no debug signing, ADB or system log permission required.
@@ -2199,15 +2199,22 @@ internal class MenuController(
 
     private fun chooseLandscapeDock() {
         val p = makePanel("Vị trí thanh công cụ khi xoay ngang", null, 340) { showSettings() }
-        val current = DockLayout.edge(true, store.landscapeDockPreference)
-        for (side in listOf(LandscapeDockPreference.LEFT, LandscapeDockPreference.RIGHT)) {
-            val selected = current == DockLayout.edge(true, side)
-            val row = createChoiceRow(activity, d, side.label, selected) {
+        val current = store.landscapeDockPreference
+        for (side in LandscapeDockPreference.entries) {
+            val selected = current == side
+            val label = if (side == LandscapeDockPreference.AUTO) "Tự động (Tầm với thông minh)" else side.label
+            val row = createChoiceRow(activity, d, label, selected) {
                 store.landscapeDockPreference = side
                 if (!host.onLandscapeDockChanged()) showSettings()
             }
             p.body.addView(row, LinearLayout.LayoutParams(-1, dp(52)))
         }
+        p.body.addView(TextView(activity).apply {
+            text = "Tự động đặt thanh công cụ về phía bạn thường vuốt dọc trong tab thường."
+            textSize = 13f
+            styleSecondary(this)
+            setPadding(dp(20), dp(8), dp(20), dp(12))
+        })
         showPanel(p)
     }
 

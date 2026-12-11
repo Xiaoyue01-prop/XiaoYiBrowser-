@@ -32,7 +32,7 @@ class SmartGripTest {
     }
 
     @Test fun detectorNeedsTenVotesAndForgetsTheOldest() {
-        val detector = HandDetector(GripParameters())
+        val detector = HandDetector(GripParameters(size = 10))
         val votes = List(8) { GripSide.LEFT } + List(2) { GripSide.RIGHT }
         assertTrue(votes.dropLast(1).map(detector::record).all { it.side == GripSide.UNKNOWN })
         val result = detector.record(votes.last())
@@ -44,7 +44,7 @@ class SmartGripTest {
     }
 
     @Test fun aProposalWaitsForIdleAndCanBecomeInvalidInTheMeantime() {
-        val run = SmartGripRun(GripParameters())
+        val run = SmartGripRun(GripParameters(size = 10))
         val fixture = Trial()
         repeat(8) { run.vote(fixture.sample(.25f)) }
         repeat(2) { run.vote(fixture.sample(.75f)) }
@@ -83,7 +83,7 @@ class SmartGripTest {
         rejects.forEach { f.sample(.25f, it) }
         f.sample(.11f)
         f.sample(.5f)
-        val reference = SmartGripReplay.evaluate(f.events, GripParameters(), onVote = { sample, vote, _ ->
+        val reference = SmartGripReplay.evaluate(f.events, GripParameters(size = 10), onVote = { sample, vote, _ ->
             if (sample.index <= rejects.size) assertEquals(rejects[sample.index - 1], vote.rejection)
         })
         assertEquals(2, reference.overall.eligible)
@@ -99,7 +99,7 @@ class SmartGripTest {
         f.sample(.5f)
         repeat(8) { f.sample(.75f) }
         f.idle()
-        val result = SmartGripReplay.evaluate(f.events, GripParameters())
+        val result = SmartGripReplay.evaluate(f.events, GripParameters(size = 10))
         assertEquals(19, result.overall.eligible)
         assertEquals(18, result.overall.valid)
         assertEquals(4, result.overall.decisions)
@@ -117,14 +117,14 @@ class SmartGripTest {
         val f = Trial()
         f.label(GripLabel.TWO_HANDS)
         repeat(12) { f.sample(if (it % 2 == 0) .25f else .75f) }
-        val mixed = SmartGripReplay.evaluate(f.events, GripParameters())
+        val mixed = SmartGripReplay.evaluate(f.events, GripParameters(size = 10))
         assertEquals(12, mixed.overall.valid)
         assertEquals(0, mixed.overall.decisions)
         assertEquals(0, mixed.overall.labeled)
         f.label(GripLabel.OTHER_INDEX)
         repeat(12) { f.sample(.75f) }
-        assertEquals(0, SmartGripReplay.evaluate(f.events, GripParameters()).overall.labeled)
-        assertEquals(0, SmartGripReplay.evaluate(f.events.take(5), GripParameters()).overall.decisions)
+        assertEquals(0, SmartGripReplay.evaluate(f.events, GripParameters(size = 10)).overall.labeled)
+        assertEquals(0, SmartGripReplay.evaluate(f.events.take(5), GripParameters(size = 10)).overall.decisions)
         assertTrue(mixed.adaptations.isEmpty())
     }
 
@@ -139,7 +139,7 @@ class SmartGripTest {
         f.label(GripLabel.RIGHT_HAND, GripSide.LEFT)
         repeat(10) { f.sample(.75f) }
         f.idle()
-        val m = SmartGripReplay.evaluate(f.events, GripParameters())
+        val m = SmartGripReplay.evaluate(f.events, GripParameters(size = 10))
         assertEquals(3, m.applied)
         assertEquals(3, m.switches.labeled)
         assertEquals(2, m.switches.correct)
@@ -169,7 +169,11 @@ class SmartGripTest {
         f.sample(.15f, GripReject.CANCEL)
         repeat(10) { f.sample(.25f) }
         f.idle()
-        val report = SmartGripReport.Snapshot(f.events, limited = false).report()
+        val report = SmartGripReport.Snapshot(f.events, limited = false, realSwitches = 2,
+            deferrals = mapOf("IME" to 1)).report()
+        assertTrue(report.contains("đổi dock thật 2"))
+        assertTrue(report.contains("IME=1"))
+        assertTrue(report.contains("Tham chiếu N=8"))
         val trace = report.lines().indexOfFirst { it.startsWith("SGL ") }
         assertTrue(trace > 0)
         assertEquals(96, report.lines().take(trace).count { it.matches(Regex("^(6|8|10|12) \\| 0\\.[789] .*")) })

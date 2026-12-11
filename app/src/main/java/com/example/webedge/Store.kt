@@ -261,6 +261,14 @@ class Store private constructor(context: Context) {
     var autoHideBar: Boolean
     get() = sp.getBoolean("autohide", true)
     set(v) { sp.edit().putBoolean("autohide", v).apply() }
+    internal val effectiveLandscapeDock get() =
+        SmartReach.resolve(landscapeDockPreference, sp.getString("smart_grip_last_side", null))
+
+    internal fun rememberGripSide(side: GripSide) {
+        require(side != GripSide.UNKNOWN)
+        sp.edit().putString("smart_grip_last_side", side.name).apply()
+    }
+
     internal var landscapeDockPreference: LandscapeDockPreference
         get() = LandscapeDockPreference.fromStored(sp.getString("landscape_dock_side", null))
         set(value) { sp.edit().putString("landscape_dock_side", value.name).apply() }

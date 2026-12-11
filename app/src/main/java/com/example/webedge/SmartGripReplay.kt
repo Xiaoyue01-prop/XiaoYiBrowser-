@@ -67,7 +67,7 @@ internal class SmartGripRun(private val parameters: GripParameters) {
         val rejection = sample.rejection ?: if (!sample.context.landscape) GripReject.NOT_LANDSCAPE
             else GripGestureFilter.zone(sample.x, parameters.edgeFraction ?: sample.dockEdgeFraction)
         if (rejection != null) return Vote(rejection)
-        val side = if (sample.x < .5f) GripSide.LEFT else GripSide.RIGHT
+        val side = GripGestureFilter.sideAt(sample.x)
         val result = detector.record(side)
         decision = result.side
         return Vote(null, result, side)

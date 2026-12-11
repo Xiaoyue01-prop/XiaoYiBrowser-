@@ -24,7 +24,7 @@ internal data class GripContext(val rotation: Int, val dock: GripSide) {
 internal data class GripCondition(val hand: GripLabel, val dock: GripSide)
 
 internal data class GripParameters(
-    val size: Int = 10,
+    val size: Int = 8,
     val threshold: Double = .8,
     val edgeFraction: Float? = null,
     val resetOnBoundary: Boolean = true,
@@ -37,6 +37,8 @@ internal object GripGestureFilter {
         abs(dy) < 1.5f * abs(dx) -> GripReject.NOT_VERTICAL
         else -> null
     }
+
+    fun sideAt(x: Float) = if (x < .5f) GripSide.LEFT else GripSide.RIGHT
 
     fun zone(x: Float, edgeFraction: Float): GripReject? {
         val edge = edgeFraction.coerceIn(0f, .5f)
@@ -88,5 +90,53 @@ internal class HandDetector(private val parameters: GripParameters) {
             majority,
             count.toDouble() / votes.size,
         )
+    }
+}
+
+/** One live vote window. A proposal survives a busy UI until replaced, committed or expired. */
+internal interface ReachSource {
+    var onChanged: (() -> Unit)?
+    fun vote(at: GripContext, side: GripSide) {}
+    fun proposal(at: GripContext): GripSide?
+    fun reset()
+}
+
+internal class SmartReach : ReachSource {
+    private val detector = HandDetector(GripParameters())
+    override var onChanged: (() -> Unit)? = null
+    private var decision = GripSide.UNKNOWN
+    private var context: GripContext? = null
+
+    override fun vote(at: GripContext, side: GripSide) {
+        if (!at.landscape) return
+        if (context != at) reset()
+        context = at
+        decision = detector.record(side).side
+        onChanged?.invoke()
+    }
+
+    override fun proposal(at: GripContext) = decision.takeIf {
+        at == context && it != GripSide.UNKNOWN && it != at.dock
+    }
+
+    override fun reset() {
+        context = null
+        detector.clear()
+        decision = GripSide.UNKNOWN
+    }
+
+    companion object {
+        const val QUIET_MS = 250L
+        const val SESSION_MS = 30_000L
+
+        fun blocked(down: Boolean, touchQuiet: Long, scrollQuiet: Long, ui: String?): String? = when {
+            down || touchQuiet < QUIET_MS -> "TOUCH"
+            scrollQuiet < QUIET_MS -> "SCROLL"
+            else -> ui
+        }
+
+        fun resolve(preference: LandscapeDockPreference, saved: String?): LandscapeDockPreference =
+            if (preference != LandscapeDockPreference.AUTO) preference
+            else if (saved == GripSide.LEFT.name) LandscapeDockPreference.LEFT else LandscapeDockPreference.RIGHT
     }
 }
