@@ -16,7 +16,11 @@ internal object CompactBanner {
         val start = left + gap
         val end = width - right - gap
         val size = minOf(height - 2 * gap, end - start - dockWidth).coerceAtLeast(1)
-        return Position(if (edge == DockEdge.LEFT) maxOf(start, end - size) else start, size)
+        // Follow the actual dock side, keeping its control strip free for ordinary banners.
+        val available = (end - start - size).coerceAtLeast(0)
+        val clearance = dockWidth.coerceIn(0, available)
+        val x = if (edge == DockEdge.LEFT) start + clearance else maxOf(start, end - clearance - size)
+        return Position(x, size)
     }
 
     fun bind(host: FrameLayout, card: View, edge: () -> DockEdge, gap: Int) {
