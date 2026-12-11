@@ -608,9 +608,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override val insetRight: Int get() = this@MainActivity.insetRight
         override val imeBottom: Int get() = this@MainActivity.imeBottom
         override val dockEdge: DockEdge get() = this@MainActivity.dockEdge
-        override val sidePageMenuInsets: DockLayout.Insets get() = dockControlInsets()
-        override val sidePageMenuCutouts: List<DockLayout.Box> get() = cutoutBounds
-        override fun coverSideRail(covered: Boolean) = toolbar.coverSideRail(covered)
+        override val sideMenuInsets: DockLayout.Insets get() = dockControlInsets()
+        override val sideMenuCutouts: List<DockLayout.Box> get() = cutoutBounds
+        override fun setSideRailMenuInputBlocked(blocked: Boolean) = toolbar.setSideRailMenuInputBlocked(blocked)
         override fun onLandscapeDockChanged(): Boolean {
             if (!updateDockEdge()) return false
             applyInsets()

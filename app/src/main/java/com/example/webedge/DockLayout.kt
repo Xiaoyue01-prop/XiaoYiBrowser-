@@ -29,7 +29,7 @@ internal object DockLayout {
             r > left && x < right && b > top && y < bottom
     }
 
-    data class PageCard(val left: Int, val bottom: Int, val maxHeight: Int)
+    data class SideMenuCard(val left: Int, val bottom: Int, val maxHeight: Int)
 
     fun bottom(
         windowHeight: Int,
@@ -86,22 +86,23 @@ internal object DockLayout {
         return Side(x, bottom, railHeight, offscreenX)
     }
 
-    fun pageCard(
+    fun sideMenuCard(
         edge: DockEdge, width: Int, height: Int, panelWidth: Int, rail: Box,
-        safe: Insets, cutouts: List<Box>
-    ): PageCard {
+        safe: Insets, cutouts: List<Box>, bottomEdge: Int = rail.bottom
+    ): SideMenuCard {
         val minX = safe.left
         val maxX = (width - safe.right - panelWidth).coerceAtLeast(minX)
         val left = (if (edge == DockEdge.LEFT) rail.left else rail.right - panelWidth).coerceIn(minX, maxX)
-        val bottom = minOf(rail.bottom, height - safe.bottom)
+        var bottom = minOf(bottomEdge, height - safe.bottom)
         var top = safe.top
         for (cutout in cutouts) {
-            // If the rail clears the camera vertically, limit the extra space above it.
-            if (cutout.bottom <= rail.top && cutout.overlaps(left, top, left + panelWidth, bottom)) {
-                top = cutout.bottom
+            if (cutout.overlaps(left, top, left + panelWidth, bottom)) {
+                // The card can extend beyond a rail that clears the camera vertically.
+                if (cutout.bottom <= rail.top) top = cutout.bottom
+                else if (cutout.top >= rail.bottom) bottom = cutout.top
             }
         }
-        return PageCard(left, height - bottom, (bottom - top).coerceAtLeast(1))
+        return SideMenuCard(left, height - bottom, (bottom - top).coerceAtLeast(1))
     }
 
     fun sideReserve(edge: DockEdge, insets: Insets, side: Side, width: Int, touch: Int, gap: Int): Insets = when (edge) {

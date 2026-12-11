@@ -45,9 +45,9 @@ internal interface MenuHost {
     val insetRight: Int
     val imeBottom: Int
     val dockEdge: DockEdge
-    val sidePageMenuInsets: DockLayout.Insets
-    val sidePageMenuCutouts: List<DockLayout.Box>
-    fun coverSideRail(covered: Boolean)
+    val sideMenuInsets: DockLayout.Insets
+    val sideMenuCutouts: List<DockLayout.Box>
+    fun setSideRailMenuInputBlocked(blocked: Boolean)
     fun onLandscapeDockChanged(): Boolean
     fun rotationRecording(): Boolean
     fun rotationSummary(): String
@@ -216,13 +216,6 @@ internal class MenuController(
     /** Nút menu trang trong viên thuốc địa chỉ: menu trang bung ra từ đây và thu ngược về đây. */
     var pageOriginView: View? = null
     var sideRailView: View? = null
-    private var sideRailCovered = false
-
-    private fun setSideRailCovered(covered: Boolean) {
-        if (sideRailCovered == covered) return
-        sideRailCovered = covered
-        host.coverSideRail(covered)
-    }
 
     /** Menu ba chấm (MAIN) hoặc menu trang (PAGE); mỗi loại có nút gốc và nội dung riêng. */
     enum class Kind { MAIN, PAGE }
@@ -414,10 +407,10 @@ internal class MenuController(
         discardClosingMenu()
         kind = requested
         activeOrigin = if (requested == Kind.PAGE) pageOriginView else originView
-        val sidePageMenu = requested == Kind.PAGE && host.dockEdge.isSide
+        val sideMenu = host.dockEdge.isSide
         val layer = object : FrameLayout(activity) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
-                (!sidePageMenu || menuLayer === this) && super.dispatchTouchEvent(ev)
+                (!sideMenu || menuLayer === this) && super.dispatchTouchEvent(ev)
         }
         layer.setOnClickListener { close() }
 
@@ -460,6 +453,7 @@ internal class MenuController(
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
         menuLayer = layer
         menuCard = card
+        if (sideMenu) host.setSideRailMenuInputBlocked(true)
         menuAnimationStarted = false
         relayout()
         showMainPage(false)
@@ -491,7 +485,6 @@ internal class MenuController(
                 popTowardTarget = if (toolbarCompact) 0f else Constants.MENU_POP_TOWARD,
                 popDelayMs = Constants.MENU_POP_DELAY_MS
             )
-            if (sidePageMenu) setSideRailCovered(true)
             // Đoạn 2: ngay sau đó viên thuốc bị hút vào khung nảy trên không.
             // Menu trang nằm đè lên viên thuốc nên không hút nó (và orb) vào thẻ như menu ba chấm.
             if (morphing && kind == Kind.MAIN && !host.dockEdge.isSide) startPillAbsorb(card)
@@ -660,7 +653,7 @@ internal class MenuController(
         layer.getChildAt(0)?.let(LiquidMotionEngine::cancel)
         root.removeView(layer)
         restorePillNow()
-        setSideRailCovered(false)
+        host.setSideRailMenuInputBlocked(false)
     }
 
     fun close(immediate: Boolean = false) {
@@ -678,7 +671,7 @@ internal class MenuController(
             card?.let(LiquidMotionEngine::cancel)
             restorePillNow()
             root.removeView(layer)
-            setSideRailCovered(false)
+            host.setSideRailMenuInputBlocked(false)
             onVisibilityChanged()
             return
         }
@@ -688,6 +681,7 @@ internal class MenuController(
             LiquidMotionEngine.cancel(card)
             restorePillNow()
             root.removeView(layer)
+            host.setSideRailMenuInputBlocked(false)
             onVisibilityChanged()
             activeOrigin?.let { source ->
                 AnimationSystem.scaleTo(source, AnimationSystem.COLLAPSE_SCALE, spec = AnimationSystem.MENU_MORPH_CLOSE)
@@ -701,7 +695,7 @@ internal class MenuController(
         LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
             if (closingMenuLayer === layer) closingMenuLayer = null
             root.removeView(layer)
-            setSideRailCovered(false)
+            host.setSideRailMenuInputBlocked(false)
             // Thẻ đã về lại nút: viên thuốc nảy ra trước, orb nảy ra sau.
             returnAbsorbed()
             activeOrigin?.let { source ->
@@ -728,38 +722,30 @@ internal class MenuController(
         layer.setPadding(0, top, 0, 0)
         val lp = card.layoutParams as FrameLayout.LayoutParams
         val originBounds = activeOrigin?.takeIf { !toolbarCompact }?.let { LiquidMotionEngine.boundsOnScreen(it) }
-        val rail = if (kind == Kind.PAGE && host.dockEdge.isSide) sideRailView else null
+        val rail = sideRailView?.takeIf { host.dockEdge.isSide }
         if (rail != null && rail.width > 0 && root.width > 0) {
+            // Both cards share the rail's outer edge. Their morph origins remain the individual buttons.
             val bounds = DockLayout.Box(rail.left, rail.top, rail.right, rail.bottom)
-            val safe = host.sidePageMenuInsets
-            val railTop = minOf(top, bounds.top)
-            layer.setPadding(0, railTop, 0, 0)
-            val placement = DockLayout.pageCard(host.dockEdge, root.width, root.height,
-                pageWidthPx, bounds, safe.copy(top = railTop, bottom = maxOf(safe.bottom, host.imeBottom)),
-                host.sidePageMenuCutouts)
+            val safe = host.sideMenuInsets
+            val topLimit = if (kind == Kind.PAGE) minOf(top, bounds.top) else top
+            val bottomInset = maxOf(safe.bottom, host.imeBottom)
+            val bottomEdge = if (kind == Kind.MAIN && originBounds != null) {
+                // Keep the main card's existing vertical space and scrolling capacity.
+                val location = IntArray(2).also(root::getLocationOnScreen)
+                val floor = bottomInset + dp(8)
+                val available = (root.height - topLimit - floor).coerceAtLeast(1)
+                val centerY = originBounds.centerY().toInt() - location[1]
+                minOf(root.height - floor, centerY + available / 2)
+            } else bounds.bottom
+            layer.setPadding(0, topLimit, 0, 0)
+            val placement = DockLayout.sideMenuCard(host.dockEdge, root.width, root.height,
+                pageWidthPx, bounds, safe.copy(top = topLimit, bottom = bottomInset),
+                host.sideMenuCutouts, bottomEdge)
             lp.gravity = Gravity.LEFT or Gravity.BOTTOM
             lp.leftMargin = placement.left
             lp.rightMargin = 0
             lp.bottomMargin = placement.bottom
             card.maxHeightPx = placement.maxHeight
-            card.layoutParams = lp
-            return
-        }
-        if (host.dockEdge.isSide && originBounds != null && root.width > 0) {
-            val location = IntArray(2).also(root::getLocationOnScreen)
-            val gap = dp(8)
-            val left = originBounds.left.toInt() - location[0] - gap
-            val right = originBounds.right.toInt() - location[0] + gap
-            val safeLeft = host.insetLeft + gap
-            val safeRight = root.width - host.insetRight - gap
-            lp.gravity = Gravity.LEFT or Gravity.BOTTOM
-            lp.leftMargin = DockLayout.inwardLeft(host.dockEdge, left, right, pageWidthPx).coerceAtLeast(safeLeft)
-            lp.rightMargin = maxOf(0, root.width - safeRight)
-            val floor = maxOf(host.insetBottom, host.imeBottom) + dp(8)
-            val available = (root.height - top - floor).coerceAtLeast(1)
-            val centerY = originBounds.centerY().toInt() - location[1]
-            lp.bottomMargin = maxOf(floor, root.height - centerY - available / 2)
-            card.maxHeightPx = (root.height - top - lp.bottomMargin).coerceAtLeast(1)
             card.layoutParams = lp
             return
         }

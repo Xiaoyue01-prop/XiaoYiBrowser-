@@ -116,7 +116,7 @@ internal class ToolbarController(
     private var sideChromeVisible = true
     private var railSuppressed = false
     private var railInteractive = false
-    private var pageMenuCoversRail = false
+    private var sideMenuBlocksRailInput = false
     private val railMorph = RailMorphState()
     private var addressOpen = false
     private var addressClosing = false
@@ -383,7 +383,7 @@ internal class ToolbarController(
 
         rail = object : FrameLayout(activity) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
-                railInteractive && !pageMenuCoversRail && super.dispatchTouchEvent(ev)
+                railAcceptsInput && super.dispatchTouchEvent(ev)
         }.apply {
             val radius = dp(DockLayout.TOUCH_DP / 2)
             background = roundedDrawable(radius.toFloat(), Color.TRANSPARENT)
@@ -405,15 +405,11 @@ internal class ToolbarController(
         root.addView(rail, FrameLayout.LayoutParams(0, 0))
     }
 
-    fun coverSideRail(covered: Boolean) {
-        if (pageMenuCoversRail == covered) return
-        pageMenuCoversRail = covered
-        if (covered) resetRailStretch()
-        val visibility = if (covered) View.INVISIBLE else View.VISIBLE
-        railGlass.visibility = visibility
-        for (button in sideRailButtons) if (button !== pageMenuBtn) button.visibility = visibility
-        rail.clipToOutline = !covered
-        presentRail(rail.visibility == View.VISIBLE, railInteractive)
+    fun setSideRailMenuInputBlocked(blocked: Boolean) {
+        if (sideMenuBlocksRailInput == blocked) return
+        sideMenuBlocksRailInput = blocked
+        updateRailInput()
+        if (blocked) rail.findFocus()?.clearFocus()
     }
 
     fun setDockEdge(edge: DockEdge) {
@@ -614,11 +610,17 @@ internal class ToolbarController(
 
     private fun presentRail(visible: Boolean, interactive: Boolean) {
         railInteractive = interactive
-        rail.importantForAccessibility = if (interactive && !pageMenuCoversRail) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-            else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        rail.descendantFocusability = if (interactive && !pageMenuCoversRail) ViewGroup.FOCUS_BEFORE_DESCENDANTS
-            else ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        updateRailInput()
         rail.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+    }
+
+    private val railAcceptsInput: Boolean get() = railInteractive && !sideMenuBlocksRailInput
+
+    private fun updateRailInput() {
+        rail.importantForAccessibility = if (railAcceptsInput) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        rail.descendantFocusability = if (railAcceptsInput) ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            else ViewGroup.FOCUS_BLOCK_DESCENDANTS
     }
 
     private fun setSideSearchContent() {

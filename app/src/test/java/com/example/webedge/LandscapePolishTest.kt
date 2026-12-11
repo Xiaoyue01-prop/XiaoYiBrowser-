@@ -8,15 +8,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LandscapePolishTest {
-    @Test fun pageMenuCoversRailAndStopsAboveTheMagnifier() {
+    @Test fun sidePageMenuOverlapsRailAndStopsAboveTheMagnifier() {
         val safe = DockLayout.Insets(10, 24, 10, 16)
         val left = DockLayout.Box(26, 86, 74, 278)
         val right = DockLayout.Box(726, 86, 774, 278)
         val cameraAbove = DockLayout.Box(772, 44, 800, 62)
-        assertEquals(DockLayout.PageCard(26, 82, 254),
-            DockLayout.pageCard(DockEdge.LEFT, 800, 360, 280, left, safe, listOf(cameraAbove)))
-        assertEquals(DockLayout.PageCard(494, 82, 216),
-            DockLayout.pageCard(DockEdge.RIGHT, 800, 360, 280, right, safe, listOf(cameraAbove)))
+        assertEquals(DockLayout.SideMenuCard(26, 82, 254),
+            DockLayout.sideMenuCard(DockEdge.LEFT, 800, 360, 280, left, safe, listOf(cameraAbove)))
+        assertEquals(DockLayout.SideMenuCard(494, 82, 216),
+            DockLayout.sideMenuCard(DockEdge.RIGHT, 800, 360, 280, right, safe, listOf(cameraAbove)))
+    }
+
+    @Test fun sideMainMenuCanKeepItsHeightUnlessItsLowerEdgeMeetsTheCutout() {
+        val safe = DockLayout.Insets(10, 36, 10, 16)
+        val rail = DockLayout.Box(726, 86, 774, 278)
+        val cameraBelow = DockLayout.Box(770, 338, 800, 358)
+        val bottom = 336
+        assertEquals(DockLayout.SideMenuCard(494, 24, 300),
+            DockLayout.sideMenuCard(DockEdge.RIGHT, 800, 360, 280, rail, safe, listOf(cameraBelow), bottom))
+        assertEquals(DockLayout.SideMenuCard(494, 36, 288),
+            DockLayout.sideMenuCard(DockEdge.RIGHT, 800, 360, 280, rail, safe,
+                listOf(cameraBelow.copy(top = 324)), bottom))
     }
 
     @Test fun tabGroupMenuWidthIsStableAcrossWideWindowsAndShrinksInNarrowOnes() {
