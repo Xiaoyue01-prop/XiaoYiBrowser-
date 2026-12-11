@@ -39,7 +39,7 @@ internal object SmartGripReport {
                 liveReading?.let { appendLine(it) }
                 appendLine("Cử chỉ đã ghi ${events.count { it is GripEvent.Sample }}")
                 if (limited) appendLine("Đã dừng ở giới hạn bộ nhớ. Báo cáo gồm các sự kiện đã giữ.")
-                appendLine("Vùng giữa 40–60%. Dải loại trừ tính riêng cho mỗi mép.")
+                appendLine("Vùng giữa 45–55%. Dải loại trừ tính riêng cho mỗi mép.")
                 appendLine("Độ đúng tính trên quyết định có nhãn tay trái/phải. Coverage và UNKNOWN tính trên cử chỉ đạt lọc, kể cả dải không bỏ phiếu.")
                 appendLine("Đổi sai tính trên lần đổi mô phỏng có nhãn một tay. Đảo lại là lần đổi tiếp theo trong cùng hướng xoay và dock thật.")
                 appendLine("Thích ứng đếm cử chỉ đạt lọc và số phiếu từ lần đổi giữa hai nhãn một tay tới quyết định đúng đầu tiên. Dấu ≥ chỉ ca chưa đạt.")

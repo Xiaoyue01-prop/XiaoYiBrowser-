@@ -337,7 +337,7 @@ internal class SmartGripController(
                 else -> null
             }
             active = Gesture(view, view.width, view.height, event.x, event.y, event.eventTime, slop,
-                maxOf(24f * density, 2f * slop),
+                GripGestureFilter.minimumDistance(density, slop),
                 (DockLayout.TOUCH_DP + DockLayout.SIDE_GAP_DP) * density / view.width,
                 context, condition, reject, !uiIdle())
             return

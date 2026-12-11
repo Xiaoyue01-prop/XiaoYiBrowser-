@@ -51,3 +51,6 @@ Dữ liệu Lab của một người gợi ý cửa sổ 6 thích ứng sau kho�
 - [ ] Bật Rotation Lab, xoay 90° rồi 270°. Với mỗi hướng, thử dock Trái và Phải. Đối chiếu cạnh của camera thật với windowCutout, displayCutout, x và maxX trong TXT.
 - [ ] Bật Tự động và bắt đầu đo Lab. Hai dòng trên trang hiển thị số phiếu trái/phải và lý do đang chờ. Vuốt cùng một ngón phía đối diện, đếm số **phiếu hợp lệ** và số lần vuốt vật lý. Thử giữ tay, cuộn quán tính, mở menu, đảo hướng và xoay giữa quá trình đổi.
 - [ ] Quay video đổi cạnh khi rail đang mở và đang ẩn, đo từ frame co/trượt đầu tiên đến khi rail ổn định. Khi Rotation Lab đang ghi, TXT có mốc REACH_START, REACH_SLIDE, REACH_OPEN và REACH_COMMIT. Kiểm tra kính, orb và việc hủy khi kính lúp đã đi qua 80%.
+
+## Sensitivity V1.2 — thử nghiệm
+Đường nhanh giảm từ 4 xuống 3 phiếu liên tiếp ở cạnh đối diện; đường chính vẫn 5/6. Vùng giữa giảm từ 40–60% xuống 45–55%; ngưỡng quãng vuốt tối thiểu giảm từ max(24dp, 2 × touch slop) xuống max(16dp, 2 × touch slop). Giữ tỷ lệ dọc/ngang 1,5, dải mép đối xứng, mọi điều kiện UI và 250ms yên sau chạm/cuộn. Không đổi Liquid Fusion hoặc spring. Các ngưỡng mới là thử nghiệm, chưa xác nhận trên thiết bị. Lab dùng thông số mới; các kết quả cũ không trực tiếp so sánh tỷ lệ nhận mẫu nếu bộ lọc đã khác.

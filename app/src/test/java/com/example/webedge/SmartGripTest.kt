@@ -26,9 +26,21 @@ class SmartGripTest {
             }
             assertNull(GripGestureFilter.zone(.25f, edge))
             assertNull(GripGestureFilter.zone(.75f, edge))
-            assertEquals(GripReject.MIDDLE_ZONE, GripGestureFilter.zone(.4f, edge))
-            assertEquals(GripReject.MIDDLE_ZONE, GripGestureFilter.zone(.6f, edge))
+            assertEquals(GripReject.MIDDLE_ZONE, GripGestureFilter.zone(.45f, edge))
+            assertEquals(GripReject.MIDDLE_ZONE, GripGestureFilter.zone(.55f, edge))
         }
+    }
+
+    @Test fun sensitivityAcceptsShorterVerticalSwipesAndMoreViewport() {
+        val minimum = GripGestureFilter.minimumDistance(3.5f, 28f)
+        assertEquals(56f, minimum, .001f)
+        assertEquals(80f, GripGestureFilter.minimumDistance(3.5f, 40f), .001f)
+        assertNull(GripGestureFilter.reject(10f, 56f, minimum))
+        assertEquals(GripReject.TOO_SHORT, GripGestureFilter.reject(0f, 55f, minimum))
+        assertEquals(GripReject.NOT_VERTICAL, GripGestureFilter.reject(56f, 20f, minimum))
+        assertNull(GripGestureFilter.zone(.42f, .07f))
+        assertNull(GripGestureFilter.zone(.58f, .07f))
+        assertEquals(GripReject.MIDDLE_ZONE, GripGestureFilter.zone(.5f, .07f))
     }
 
     @Test fun detectorNeedsTenVotesAndForgetsTheOldest() {

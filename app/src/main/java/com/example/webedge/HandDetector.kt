@@ -32,11 +32,18 @@ internal data class GripParameters(
 ) {
     companion object {
         const val FAST_PATH_ENABLED = true
-        const val FAST_STREAK = 4
+        const val FAST_STREAK = 3
     }
 }
 
 internal object GripGestureFilter {
+    const val MIN_DISTANCE_DP = 16f
+    const val MIDDLE_LEFT = .45f
+    const val MIDDLE_RIGHT = .55f
+
+    fun minimumDistance(density: Float, slop: Float): Float =
+        maxOf(MIN_DISTANCE_DP * density, 2f * slop)
+
     fun reject(dx: Float, dy: Float, minimum: Float, longPress: Boolean = false): GripReject? = when {
         longPress -> GripReject.LONG_PRESS
         maxOf(abs(dx), abs(dy)) < minimum -> GripReject.TOO_SHORT
@@ -50,7 +57,7 @@ internal object GripGestureFilter {
         val edge = edgeFraction.coerceIn(0f, .5f)
         return when {
             x < edge || x > 1f - edge -> GripReject.EDGE_ZONE
-            x >= .4f && x <= .6f -> GripReject.MIDDLE_ZONE
+            x >= MIDDLE_LEFT && x <= MIDDLE_RIGHT -> GripReject.MIDDLE_ZONE
             else -> null
         }
     }
