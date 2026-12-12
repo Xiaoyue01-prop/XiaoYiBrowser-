@@ -50,6 +50,9 @@ class TabSwitcherController(
     private val dialogs: GlassDialogController? = null,
     private val toast: (String) -> Unit = {}
 ) {
+    private fun menuTabsSurfaceColor(dark: Boolean): Int =
+        if (dark) Color.rgb(28, 28, 30) else Color.rgb(242, 242, 247)
+
     // TextView hiển thị "N tab"; cập nhật khi đóng tab mà không dựng lại bảng.
     private var countLabel: TextView? = null
     private var activeContainer: FrameLayout? = null
@@ -377,7 +380,9 @@ class TabSwitcherController(
         val gridWidth = width - (safeWindow?.left ?: 0) - (safeWindow?.right ?: 0) - dp(24)
         val columnCount = TabGridPacking.columnCount((gridWidth / activity.resources.displayMetrics.density).toInt(), landscape)
 
-        val target = BlurTarget(activity)
+        val target = BlurTarget(activity).apply {
+            setBackgroundColor(menuTabsSurfaceColor(isNight()))
+        }
         samplingTarget = target
         container.addView(target, FrameLayout.LayoutParams(-1, -1))
         val glassOverlay = FrameLayout(activity).apply {
@@ -386,14 +391,13 @@ class TabSwitcherController(
         }
         container.addView(glassOverlay, FrameLayout.LayoutParams(-1, -1))
         val image = ImageView(activity).apply {
-            foreground = GlassSystem.createSheetTint()
             scaleType = ImageView.ScaleType.CENTER_CROP
+            alpha = 0f
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         target.addView(image, FrameLayout.LayoutParams(-1,-1))
         val backdrop = TabBackdrop(tabManager, image)
         activeBackdrop = backdrop
-        backdrop.refresh(fresh)
         container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
@@ -1738,11 +1742,13 @@ class TabSwitcherController(
         fun applyPageTone(dark: Boolean) {
             appliedDarkTone = dark
             val tone = if (dark) Color.BLACK else Color.WHITE
-            image.setBackgroundColor(GlassSystem.pageSurfaceColor(tone))
+            val surface = menuTabsSurfaceColor(dark)
+            target.setBackgroundColor(surface)
+            image.setBackgroundColor(surface)
 
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 .isAppearanceLightStatusBars = !dark
-            statusFade.background = GlassSystem.topFadeGradient(dark)
+            statusFade.background = GlassSystem.topFadeGradient(dark, surface)
             val primary = GlassSystem.pagePrimaryText(if (dark) Color.BLACK else Color.WHITE)
             GlassSystem.setGlassTextPalette(groupText)
             searchPill.applyIconColor(primary)
