@@ -5,6 +5,9 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -105,6 +108,31 @@ class Store private constructor(context: Context) {
 
     // ✅ BƯỚC 2: cache trong RAM, không parse JSON lại mỗi lần đọc
     private val listCache = mutableMapOf<String, MutableList<Entry>>()
+    private val echoHistoryIndex by lazy { EchoHistoryIndex(appContext) }
+    private val echoHistory = MutableStateFlow<List<Entry>>(emptyList())
+    internal var echoDeletionVersion = 0L
+        private set
+
+    internal fun echoHistoryEntries(): StateFlow<List<Entry>> {
+        list("history")
+        return echoHistory.asStateFlow()
+    }
+
+    internal val echoHistoryBodies get() = echoHistoryIndex.bodies
+
+    internal fun hasEchoVisit(entry: Entry): Boolean =
+        !ProtectedRecords.failed && echoHistory.value.any { it === entry }
+
+    internal fun indexHistoryArticle(entry: Entry, text: String) {
+        if (hasEchoVisit(entry)) echoHistoryIndex.add(entry, text)
+    }
+
+    private fun notifyEchoHistory(entries: List<Entry>, afterDelete: Boolean = false) {
+        val snapshot = entries.toList()
+        echoHistory.value = snapshot
+        echoHistoryIndex.retain(snapshot, afterDelete)
+    }
+
     // Sync state belongs to exactly one explicitly authorized Google account.
     internal val syncAccount: String? get() = sp.getString("sync_account_v1", null)
     internal val syncLastSuccess: Long get() = sp.getLong("sync_success_v1", 0L)
@@ -168,6 +196,7 @@ class Store private constructor(context: Context) {
         historyDirty = false; handler.removeCallbacks(persistHistory)
         syncCache = data; syncLoaded = true
         listCache["history"] = history.toMutableList(); listCache["bookmarks"] = bookmarks.toMutableList()
+        notifyEchoHistory(history)
     }
 
     // Lịch sử đổi liên tục khi duyệt web: gom lại, ghi xuống ổ cứng một lần sau vài giây thay vì mỗi trang.
@@ -379,7 +408,10 @@ class Store private constructor(context: Context) {
             out.add(Entry(o.optString("t"), o.optString("u"), o.optLong("d"), o.optBoolean("m", false)))
         }
         // Do not cache an empty view over unreadable encrypted data.
-        if (!ProtectedRecords.failed) listCache[key] = out
+        if (!ProtectedRecords.failed) {
+            listCache[key] = out
+            if (key == "history") notifyEchoHistory(out)
+        }
         return out
     }
     private fun save(key: String, items: List<Entry>) {
@@ -401,10 +433,10 @@ class Store private constructor(context: Context) {
         }
         return arr.toString()
     }
-    fun addHistory(title: String, url: String) {
-        if (url.isBlank() || url.startsWith("about:") || HomePage.isHome(url)) return
+    fun addHistory(title: String, url: String): Entry? {
+        if (url.isBlank() || url.startsWith("about:") || HomePage.isHome(url)) return null
         val l = list("history")
-        if (ProtectedRecords.failed) return
+        if (ProtectedRecords.failed) return null
         val entry = Entry(title.ifBlank { url }, url, System.currentTimeMillis())
         if (l.isNotEmpty() && l[0].url == url) {
             l[0] = entry
@@ -416,6 +448,8 @@ class Store private constructor(context: Context) {
         historyDirty = true
         handler.removeCallbacks(persistHistory)
         handler.postDelayed(persistHistory, Constants.HISTORY_PERSIST_DELAY_MS)
+        notifyEchoHistory(l)
+        return entry
     }
     fun remove(key: String, url: String) {
         val l = list(key)
@@ -426,8 +460,14 @@ class Store private constructor(context: Context) {
             "bookmarks" -> mutateSync { it.bookmark(null, url, System.currentTimeMillis()) }
         }
         save(key, l)
+        if (key == "history") {
+            echoDeletionVersion++
+            notifyEchoHistory(l, afterDelete = true)
+        }
     }
     fun clearHistory() {
+        echoDeletionVersion++
+        notifyEchoHistory(emptyList(), afterDelete = true)
         ReaderSpeechResume.clear(appContext)
         historyDirty = false
         handler.removeCallbacks(persistHistory)

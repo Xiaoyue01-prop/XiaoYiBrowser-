@@ -2,6 +2,7 @@ package com.example.webedge
 
 import android.graphics.Bitmap
 import android.net.http.SslError
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
@@ -52,6 +53,7 @@ internal interface BrowserWebViewHost {
     fun activateTab(tab: TabManager.Tab)
     /** Trang chính vừa tải xong: xem có nên gợi ý Chế độ đọc không. */
     fun checkReaderHint(view: WebView, url: String)
+    fun canCaptureEchoHistory(): Boolean
     fun onListeningNavigation(view: WebView, url: String) {}
     fun onListeningPageReady(view: WebView, url: String): Boolean = false
     /** Bắt đầu điều hướng trang chính: gỡ banner gợi ý Chế độ đọc của trang cũ. */
@@ -64,6 +66,14 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
     /** Lần tải lỗi gần nhất của mỗi WebView: để các onPageFinished sau lỗi không ghi lịch sử. */
     private class FailedLoad(val url: String, val at: Long)
     private val failedLoads = WeakHashMap<WebView, FailedLoad>()
+
+    private class EchoLoad(val url: String, val deletionVersion: Long) {
+        var failed = false
+        var visit: Entry? = null
+        var requested: Entry? = null
+    }
+
+    private val echoLoads = WeakHashMap<WebView, EchoLoad>()
 
     /** Chặn quảng cáo bật toàn cục và chưa bị tắt cho site của [url]. */
     private fun adBlockActiveFor(url: String?): Boolean {
@@ -111,6 +121,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         val description = error.description?.toString()
         if (PageErrors.isIgnorable(error.errorCode, description)) return
         val failedUrl = request.url.toString()
+        echoLoads[view]?.takeIf { it.url == failedUrl }?.failed = true
         if (error.errorCode == ERROR_UNSUPPORTED_SCHEME) {
             // Liên kết kiểu lạ (không có app mở): giữ nguyên trang đang xem.
             if (view === host.web) host.toast("Không mở được liên kết này")
@@ -135,10 +146,12 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
     }
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        echoLoads[view]?.takeIf { it.url == error.url }?.failed = true
         handler.cancel()
     }
 
     override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, authHost: String?, realm: String?) {
+        echoLoads[view]?.failed = true
         if (host.isDestroyed || view !== host.web) {
             handler.cancel()
             return
@@ -154,12 +167,19 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
     }
 
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+        if (request.isForMainFrame && response.statusCode >= 400) {
+            echoLoads[view]?.takeIf { it.url == request.url.toString() }?.failed = true
+        }
         if (request.isForMainFrame && response.statusCode >= 400 && !host.isDestroyed && view === host.web) {
             host.toast("Máy chủ trả về lỗi HTTP ${response.statusCode}")
         }
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        echoLoads.remove(view)
+        if (EchoHistorySearch.canCapture(url, host.tabManager.getForWebView(view)?.isPrivate)) {
+            echoLoads[view] = EchoLoad(url, host.store.echoDeletionVersion)
+        }
         host.onListeningNavigation(view, url)
         // Trang chủ: nền tối ngay khi bắt đầu tải (hết nháy trắng); trang khác: về nền mặc định.
         view.setBackgroundColor(
@@ -190,6 +210,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        if (echoLoads[view]?.url != url) echoLoads.remove(view)
         host.adaptiveHistory(view, url)
         YouTubeAdBlocker.onMainFrameNavigation(view, url)
         AdBlocker.onMainFrameNavigation(view, url)
@@ -237,7 +258,8 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         host.tabManager.updateForWebView(view, url, view.title ?: url)
         // Private pages never enter the persisted browsing history.
         if (host.tabManager.getForWebView(view)?.isPrivate == false && !isErrorPage(view, url)) {
-            host.store.addHistory(view.title ?: "", url)
+            val entry = host.store.addHistory(view.title ?: "", url)
+            echoLoads[view]?.takeIf { it.url == url }?.visit = entry
         }
         if (adBlockActiveFor(url)) view.evaluateJavascript(AdBlocker.HIDE_CSS, null)
         YouTubeAdBlocker.sync(view, url, host.store.youtubeAdBlockEnabled)
@@ -251,13 +273,37 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
             }
         }
         if (view !== host.web) return
+        captureEchoHistory(view)
         host.pullRefresh?.finish()
         host.currentUrl = url
         host.updateTabDescription()
         if (isErrorPage(view, url) || !host.onListeningPageReady(view, url)) host.checkReaderHint(view, url)
     }
 
+    fun captureEchoHistory(view: WebView) {
+        val load = echoLoads[view] ?: return
+        val entry = load.visit ?: return
+        if (load.requested === entry || !canCapture(view, load, entry)) return
+        load.requested = entry
+        view.evaluateJavascript(ReaderModeController.HISTORY_EXTRACTION_SCRIPT) { raw ->
+            if (!canCapture(view, load, entry)) {
+                if (load.requested === entry) load.requested = null
+                return@evaluateJavascript
+            }
+            val text = ReaderModeController.parseHistoryText(raw, load.url) ?: return@evaluateJavascript
+            host.store.indexHistoryArticle(entry, text)
+        }
+    }
+
+    private fun canCapture(view: WebView, load: EchoLoad, entry: Entry): Boolean =
+        !host.isDestroyed && view === host.web && host.canCaptureEchoHistory() &&
+            view.isShown && view.windowVisibility == View.VISIBLE && view.url == load.url &&
+            !host.tabManager.isPrivateMode && host.tabManager.getForWebView(view)?.isPrivate == false &&
+            echoLoads[view] === load && load.visit === entry && !load.failed &&
+            load.deletionVersion == host.store.echoDeletionVersion && host.store.hasEchoVisit(entry)
+
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        echoLoads.remove(view)
         YouTubeAdBlocker.forget(view)
         AdBlocker.forget(view)
         host.adaptiveForget(view)
