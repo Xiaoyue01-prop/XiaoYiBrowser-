@@ -236,9 +236,10 @@ class PopupWindowController(
         val headerPx = dp(BrowserSheetMotion.HEADER_HEIGHT_DP)
         val pageHost = FrameLayout(activity)
         pageHost.addView(popup, FrameLayout.LayoutParams(-1, -1))
+        val topFade = GlassSystem.createTopFade(activity, night)
+        pageHost.addView(topFade, FrameLayout.LayoutParams(-1, headerPx + dp(GlassSystem.TOP_FADE_EXTRA_DP), Gravity.TOP))
         pageHost.addView(dragZone, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         sheetView.addView(pageHost, LinearLayout.LayoutParams(-1, -1))
-        GlassSystem.installTopFade(popup, headerPx, 0, activity.resources.displayMetrics.density, night)
 
         // Đẩy nội dung trang xuống dưới tiêu đề lúc nghỉ (WebView không có padding nội dung):
         // thêm padding-top cho <html>, quy đổi dp -> px CSS theo tỉ lệ viewport hiện tại.
@@ -382,6 +383,7 @@ class PopupWindowController(
                 val dark = GlassSystem.isDarkPage(color)
                 val foregroundColor = GlassSystem.pagePrimaryText(color)
                 sheetView.background = ColorDrawable(GlassSystem.pageSurfaceColor(color))
+                topFade.background = GlassSystem.topFadeGradient(dark)
                 titleView.setTextColor(foregroundColor)
                 closeBtn.setImageDrawable(PathIcon(Icons.CLOSE, foregroundColor))
                 closeBtn.background = ovalDrawable(GlassSystem.pageSheetButtonColor(color))

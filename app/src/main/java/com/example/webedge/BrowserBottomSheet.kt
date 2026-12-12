@@ -204,7 +204,7 @@ class BrowserBottomSheet(
         )
         dragZone.addView(header, LinearLayout.LayoutParams(-1, dp(56)))
 
-        // Khi nghỉ, nội dung nằm SAU cả header lẫn vùng chuyển tiếp blur (69 + 24dp).
+        // Khi nghỉ, nội dung nằm sau header và gradient màu (69 + 16dp).
         // Padding ở ScrollView (không phải margin của sheet) sẽ cuộn đi cùng nội dung.
         (content.parent as? ViewGroup)?.removeView(content)
         val contentLp = FrameLayout.LayoutParams(-1, -1).apply {
@@ -217,14 +217,11 @@ class BrowserBottomSheet(
             )
             content.setPadding(content.paddingLeft, 0, content.paddingRight, content.paddingBottom)
             scroll.clipToPadding = false
-            // Chỉ làm mờ nội dung cuộn; tiêu đề, nút X và grabber được vẽ riêng phía trên.
-            scroll.addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            // Keep the original scroll clipping, without a shader on the content.
+            scroll.addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
                 val w = right - left
                 val h = bottom - top
-                if (w > 0 && h > 0 && (w != oldRight - oldLeft || h != oldBottom - oldTop)) {
-                    v.clipBounds = Rect(0, 0, w, h)
-                    GlassSystem.applyTopFade(v, headerPx, 0, density, GlassSystem.isDarkPage())
-                }
+                if (w > 0 && h > 0) v.clipBounds = Rect(0, 0, w, h)
             }
         }
         if (onChromeReady != null) {
@@ -233,6 +230,11 @@ class BrowserBottomSheet(
         } else {
             sheet.addView(content, contentLp)
         }
+        val topFade = if (primaryScroll != null) {
+            GlassSystem.createTopFade(activity, night, GlassSystem.pageSurfaceColor()).also {
+                sheet.addView(it, FrameLayout.LayoutParams(-1, headerPx + fadeExtraPx, Gravity.TOP))
+            }
+        } else null
         sheet.addView(dragZone, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         val navigation = SheetChoiceNavigation(activity, density, windowRoot, blurTarget, sheet,
             if (onChromeReady != null) contentTarget else content, header, titleView, closeButton, headerPx)
@@ -354,8 +356,7 @@ class BrowserBottomSheet(
             if (primaryScroll == null) {
                 dragZone.setBackgroundColor(GlassSystem.pageSurfaceColor(color))
             } else {
-                // Đổi veil của blur theo tone mới, không thay đổi nền đặc của sheet.
-                GlassSystem.applyTopFade(primaryScroll, headerPx, 0, density, dark)
+                topFade?.background = GlassSystem.topFadeGradient(dark, GlassSystem.pageSurfaceColor(color))
             }
             if (closeButton is ImageView) {
                 closeButton.background = ovalDrawable(GlassSystem.pageSheetButtonColor(color))

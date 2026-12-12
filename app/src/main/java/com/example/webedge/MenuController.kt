@@ -1977,7 +1977,7 @@ internal class MenuController(
             val key = "$w x $h x $headerPx"
             if (key == lastKey) return@addOnLayoutChangeListener
             lastKey = key
-            GlassSystem.applyTopFade(v, headerPx, dp(EDGE_ZONE_DP), d, isNight())
+            GlassSystem.applyMenuHeaderBlur(v, headerPx, dp(EDGE_ZONE_DP), d, isNight())
         }
     }
 

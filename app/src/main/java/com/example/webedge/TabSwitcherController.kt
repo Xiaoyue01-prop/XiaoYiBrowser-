@@ -412,20 +412,8 @@ class TabSwitcherController(
         }
         target.addView(cardsTarget, FrameLayout.LayoutParams(-1, -1))
 
-        // Lớp mờ dần trên status bar, cùng cơ chế với lớp mờ trên cùng của trình duyệt (topFade):
-        // gradient đậm ở mép trên rồi tan dần, nên thẻ cuộn lên chỉ mờ đi chứ không bị cắt cạnh cứng.
-        val statusFade = View(activity).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    GlassSystem.tabStatusFadeStartColor(),
-                    GlassSystem.tabStatusFadeEndColor()
-                )
-            )
-            isClickable = false
-            isFocusable = false
-        }
-        target.addView(statusFade, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
+        // One Edge-style gradient above the scrolling cards; no bottom fade.
+        val statusFade = GlassSystem.createTopFade(activity, isNight())
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1646,6 +1634,7 @@ class TabSwitcherController(
 
         scroll.addView(columns)
         cardsTarget.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        cardsTarget.addView(statusFade, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))
         // Khoảng trống đẩy thanh đáy xuống; lưới cuộn dưới header và thanh đáy qua padding của scroll.
         root.addView(View(activity), LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -1753,13 +1742,7 @@ class TabSwitcherController(
 
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 .isAppearanceLightStatusBars = !dark
-            statusFade.background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    GlassSystem.tabStatusFadeStartColor(if (dark) Color.BLACK else Color.WHITE),
-                    GlassSystem.tabStatusFadeEndColor(if (dark) Color.BLACK else Color.WHITE)
-                )
-            )
+            statusFade.background = GlassSystem.topFadeGradient(dark)
             val primary = GlassSystem.pagePrimaryText(if (dark) Color.BLACK else Color.WHITE)
             GlassSystem.setGlassTextPalette(groupText)
             searchPill.applyIconColor(primary)
@@ -1789,29 +1772,22 @@ class TabSwitcherController(
             if (!closing && dark != appliedDarkTone) applyPageTone(dark)
         }
 
-        // Vùng mờ dần: từ mép trên tới quá header một chút, và từ thanh đáy xuống mép dưới.
-        var edgeTopPx = 0
-        var edgeBottomPx = 0
-        var edgeKey = ""
-        fun refreshEdgeBlur() {
-            val key = "${cardsTarget.width}x${cardsTarget.height}:$edgeTopPx:$edgeBottomPx"
-            if (key == edgeKey) return
-            edgeKey = key
-            GlassSystem.applyEdgeBlur(cardsTarget, edgeTopPx, edgeBottomPx, dp(GlassSystem.TOP_FADE_RADIUS_DP).toFloat(), GlassSystem.TOP_FADE_VEIL)
+        // Follow header height after layout (including rotation and window insets).
+        fun updateTopFadeHeight(height: Int) {
+            val lp = statusFade.layoutParams as FrameLayout.LayoutParams
+            if (lp.height != height) {
+                lp.height = height
+                statusFade.layoutParams = lp
+            }
         }
-        cardsTarget.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> refreshEdgeBlur() }
-
         header.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, _ ->
-            edgeTopPx = bottom + dp(GlassSystem.TOP_FADE_EXTRA_DP)
-            refreshEdgeBlur()
+            updateTopFadeHeight(bottom + dp(GlassSystem.TOP_FADE_EXTRA_DP))
             scroll.post {
                 val top = bottom + dp(2)
                 if (scroll.paddingTop != top) scroll.setPadding(scroll.paddingLeft, top, scroll.paddingRight, scroll.paddingBottom)
             }
         }
         bottomBar.addOnLayoutChangeListener { _, _, top, _, _, _, _, _, _ ->
-            edgeBottomPx = (root.height - top) + dp(16)
-            refreshEdgeBlur()
             scroll.post {
                 val pad = (root.height - top) + dp(4)
                 if (scroll.paddingBottom != pad) scroll.setPadding(scroll.paddingLeft, scroll.paddingTop, scroll.paddingRight, pad)
@@ -1831,8 +1807,7 @@ class TabSwitcherController(
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val imeBottom = if (landscape) insets.getInsets(WindowInsetsCompat.Type.ime()).bottom else 0
             val bottomInset = maxOf(safe.bottom, imeBottom)
-            (statusFade.layoutParams as FrameLayout.LayoutParams).height = safe.top + dp(16)
-            statusFade.requestLayout()
+            if (header.height == 0) updateTopFadeHeight(safe.top + dp(GlassSystem.TOP_FADE_EXTRA_DP))
             root.setPadding(safe.left + dp(12), safe.top + dp(8), safe.right + dp(12), bottomInset + dp(8))
             scroll.setPadding(safe.left, scroll.paddingTop, safe.right, scroll.paddingBottom)
             insets

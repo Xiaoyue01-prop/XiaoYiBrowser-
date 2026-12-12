@@ -14,21 +14,51 @@ class SheetUI(unittest.TestCase):
     def test_header_fade_is_content_only(self):
         s=read('BrowserBottomSheet')
         self.assertIn('if (primaryScroll == null) setBackgroundColor(GlassSystem.pageSurfaceColor())',s)
-        self.assertIn('GlassSystem.applyTopFade(v, headerPx, 0, density, GlassSystem.isDarkPage())',s)
-        self.assertIn('GlassSystem.applyTopFade(primaryScroll, headerPx, 0, density, dark)',s)
+        self.assertIn('GlassSystem.createTopFade(activity, night, GlassSystem.pageSurfaceColor())',s)
+        self.assertIn('topFade?.background = GlassSystem.topFadeGradient(dark, GlassSystem.pageSurfaceColor(color))',s)
+        self.assertNotIn('GlassSystem.applyEdgeBlur(',s)
+        self.assertNotIn('GlassSystem.applyTopFade(',s)
+        self.assertLess(s.index('sheet.addView(content, contentLp)'), s.index('sheet.addView(it, FrameLayout.LayoutParams(-1, headerPx + fadeExtraPx, Gravity.TOP))'))
+        self.assertLess(s.index('sheet.addView(it, FrameLayout.LayoutParams(-1, headerPx + fadeExtraPx, Gravity.TOP))'), s.index('sheet.addView(dragZone,'))
         self.assertIn('v.clipBounds = Rect(0, 0, w, h)',s)
         self.assertLess(s.index('sheet.addView(content, contentLp)'), s.index('sheet.addView(dragZone,'))
-        self.assertIn('const val TOP_FADE_EXTRA_DP = 24',read('GlassSystem'))
-    def test_header_padding_covers_blur_at_rest(self):
+        self.assertIn('const val TOP_FADE_EXTRA_DP = 16',read('GlassSystem'))
+    def test_header_padding_covers_gradient_at_rest(self):
         for density in (1, 1.5, 2, 2.625, 3.5, 4):
             header=sum(int(v*density) for v in (8,5,56))
-            fade=int(24*density)
+            fade=int(16*density)
             for page_pad in (0, int(10*density)):
                 first_content=header+fade+page_pad
                 self.assertGreaterEqual(first_content,header+fade)
                 scroll_offset=page_pad+int(8*density)
                 self.assertLess(first_content-scroll_offset,header+fade)
                 self.assertGreater(first_content-scroll_offset,header)
+    def test_shared_gradient_matches_edge_palette(self):
+        g=read('GlassSystem')
+        helper=g[g.index('fun topFadeGradient('):g.index('// Legacy compact menu list effect')]
+        for token in ('Theme.fadeStart(night)', 'Theme.fadeEnd(night)', 'GradientDrawable.Orientation.TOP_BOTTOM', 'isClickable = false', 'isFocusable = false', 'IMPORTANT_FOR_ACCESSIBILITY_NO'):
+            self.assertIn(token,helper)
+        for token in ('RenderEffect','RuntimeShader','applyEdgeBlur'):
+            self.assertNotIn(token,helper)
+        edge=read('TopFadeController')
+        self.assertIn('Theme.fadeStart(pageIsDark), Theme.fadeEnd(pageIsDark)',edge)
+    def test_tabs_only_top_gradient_and_keep_bottom_padding(self):
+        s=read('TabSwitcherController')
+        self.assertEqual(s.count('GlassSystem.createTopFade('),1)
+        self.assertIn('statusFade.background = GlassSystem.topFadeGradient(dark)',s)
+        self.assertIn('updateTopFadeHeight(bottom + dp(GlassSystem.TOP_FADE_EXTRA_DP))',s)
+        self.assertLess(s.index('cardsTarget.addView(scroll,'),s.index('cardsTarget.addView(statusFade,'))
+        self.assertIn('val pad = (root.height - top) + dp(4)',s)
+        for token in ('edgeBottomPx','refreshEdgeBlur','GlassSystem.applyEdgeBlur(','tabStatusFadeStartColor'):
+            self.assertNotIn(token,s)
+    def test_popup_fade_between_page_and_header(self):
+        s=read('PopupWindowController')
+        self.assertIn('GlassSystem.createTopFade(activity, night)',s)
+        self.assertIn('topFade.background = GlassSystem.topFadeGradient(dark)',s)
+        self.assertLess(s.index('pageHost.addView(popup,'),s.index('pageHost.addView(topFade,'))
+        self.assertLess(s.index('pageHost.addView(topFade,'),s.index('pageHost.addView(dragZone,'))
+        self.assertNotIn('GlassSystem.installTopFade(',s)
+        self.assertNotIn('GlassSystem.applyEdgeBlur(',s)
     def test_solid_surface_centralized(self):
         s=read('BrowserBottomSheet')
         self.assertIn('background = GradientDrawable().apply { setColor(GlassSystem.pageSurfaceColor()) }',s)

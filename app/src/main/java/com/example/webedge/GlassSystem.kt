@@ -113,12 +113,6 @@ object GlassSystem {
 
     fun pageScrimColor(): Int = Color.BLACK
 
-    fun tabStatusFadeStartColor(color: Int? = pageBackgroundColor): Int =
-        if (isDarkPage(color)) Color.argb(88, 18, 19, 24) else Color.argb(40, 249, 243, 248)
-
-    fun tabStatusFadeEndColor(color: Int? = pageBackgroundColor): Int =
-        if (isDarkPage(color)) Color.argb(0, 18, 19, 24) else Color.argb(0, 249, 243, 248)
-
     fun tabAddButtonFillColor(color: Int? = pageBackgroundColor): Int =
         if (isDarkPage(color)) Color.argb(88, 58, 60, 68) else Color.argb(105, 255, 255, 255)
 
@@ -702,29 +696,34 @@ half4 main(float2 coord) {
         }
     }
 
-    // ===== Gradient top fade dùng chung (blur + veil) cho header trong suốt =====
-    // Chỉnh ở đây là đổi đồng loạt: bottom sheet, popup website, bảng tab, Lịch sử/Dấu trang.
-    // (Lớp fade màu trên status bar là loại khác, giữ riêng.)
-    const val TOP_FADE_EXTRA_DP = 24   // vùng mờ kéo dài xuống dưới header
-    const val TOP_FADE_RADIUS_DP = 14  // độ mờ tối đa ở sát mép
-    const val TOP_FADE_VEIL = 0.30f    // phủ trắng nhẹ ở sát mép (nền sáng)
+    // Lightweight Edge-style colour gradient. No RenderEffect on scrolling content.
+    const val TOP_FADE_EXTRA_DP = 16
 
-    fun topFadeVeil(night: Boolean): Float = if (night) 0f else TOP_FADE_VEIL
-
-    /** Áp top fade cho [target] (cần đã có kích thước). [headerPx] là chiều cao header; [bottomPx] là vùng mờ mép dưới (0 = không). */
-    fun applyTopFade(target: View, headerPx: Int, bottomPx: Int, density: Float, night: Boolean) {
-        applyEdgeBlur(
-            target, headerPx + (TOP_FADE_EXTRA_DP * density).toInt(), bottomPx,
-            TOP_FADE_RADIUS_DP * density, topFadeVeil(night), 0f
+    fun topFadeGradient(night: Boolean, surfaceColor: Int? = null): GradientDrawable {
+        val start = Theme.fadeStart(night)
+        val end = Theme.fadeEnd(night)
+        val rgb = surfaceColor?.and(0x00ffffff)
+        return GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            if (rgb == null) intArrayOf(start, end) else intArrayOf(
+                rgb or (start and 0xff000000.toInt()), rgb or (end and 0xff000000.toInt())
+            )
         )
     }
 
-    /** Như [applyTopFade] nhưng tự áp lại mỗi khi [target] đổi kích thước. */
-    fun installTopFade(target: View, headerPx: Int, bottomPx: Int, density: Float, night: Boolean) {
-        installEdgeBlur(
-            target, headerPx + (TOP_FADE_EXTRA_DP * density).toInt(), bottomPx,
-            TOP_FADE_RADIUS_DP * density, topFadeVeil(night), 0f
-        )
+    /** Decorative overlay only; the header and its buttons are drawn above it. */
+    fun createTopFade(context: Context, night: Boolean, surfaceColor: Int? = null): View =
+        View(context).apply {
+            background = topFadeGradient(night, surfaceColor)
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+    // Legacy compact menu list effect, not used by bottom sheets or MenuTabs.
+    fun applyMenuHeaderBlur(target: View, headerPx: Int, bottomPx: Int, density: Float, night: Boolean) {
+        applyEdgeBlur(target, headerPx + (24 * density).toInt(), bottomPx,
+            14 * density, if (night) 0f else 0.30f, 0f)
     }
 
     /**
