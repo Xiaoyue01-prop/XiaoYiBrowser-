@@ -9,7 +9,6 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.Settings
 import android.view.autofill.AutofillManager
-import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
@@ -19,7 +18,6 @@ import androidx.dynamicanimation.animation.DynamicAnimation
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -373,7 +371,6 @@ internal class MenuController(
 
     private fun ripple(): android.graphics.drawable.Drawable = activity.roundedPressBackground(GlassSystem.isDarkPage())
 
-    private fun onOff(b: Boolean): String = if (b) "Bật" else "Tắt"
 
     /**
      * Tên dịch vụ mật khẩu/tự điền hệ thống đang chọn (Google, Bitwarden...); null nếu chưa chọn dịch vụ nào.
@@ -2045,7 +2042,7 @@ internal class MenuController(
             host.onLandscapeDockChanged()
         }
         // Keep diagnostics available in Debug only, not in the signed trial/release APK.
-        if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+        if (DeveloperTools.ENABLED) {
             addRow("Test Live Update", "DEMO", fg) { showNotifyMeProbe() }
             addRow("Rotation Lab", if (host.rotationRecording()) "ĐANG ĐO" else "DEBUG", fg) { showRotationLab() }
             addRow("Smart Grip Lab", if (host.gripStatus().recording) "ĐANG ĐO" else "LAB", fg) { showSmartGripLab() }
@@ -2193,7 +2190,7 @@ internal class MenuController(
     }
 
     private fun openSelectionLab() {
-        if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
+        if (!DeveloperTools.ENABLED) return
         // Use an explicit component name: the Activity class does not exist in release builds.
         val intent = Intent().setClassName(activity, "com.example.webedge.NativeSelectionLabActivity")
         try {
@@ -2207,6 +2204,7 @@ internal class MenuController(
     }
 
     private fun showNotifyMeProbe() {
+        if (!DeveloperTools.ENABLED) return
         dialogs().showStyled("Notify Me – Live Update test",
             NotifyMeLiveUpdateProbe.status(activity) +
                 "\n\nThông báo mẫu không tự hết hạn. Xem ngay mô phỏng chuẩn bị 3 giây, tắt mạng để thử trạng thái gián đoạn. Xem sau lưu mẫu. Không gửi request.",
@@ -2251,39 +2249,6 @@ internal class MenuController(
             p.body.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
         }
         addButtons(p, null, panelButton("Xong", accent) { close() })
-        showPanel(p)
-    }
-
-    private fun editHome() {
-        val p = makePanel("Trang chủ", null, 340) { showSettings() }
-        val input = EditText(activity)
-        input.setSingleLine()
-        input.inputType = InputType.TYPE_TEXT_VARIATION_URI
-        input.setText(if (HomePage.isHome(store.homeUrl)) "" else store.homeUrl)
-        input.hint = "Để trống = trang chủ Summit"
-        input.setTextColor(Color.BLACK)
-        input.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-        input.textSize = 15f
-        input.setPadding(dp(14), 0, dp(14), 0)
-        input.background = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
-        val inputGlass = FrameLayout(activity).apply {
-            clipToOutline = true
-            background = GlassSystem.create(12, d, false)
-            addView(GlassSystem.createInputBlurView(activity, blurTarget, d), FrameLayout.LayoutParams(-1, -1))
-            addView(input, FrameLayout.LayoutParams(-1, -1))
-        }
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
-        lp.setMargins(dp(22), dp(4), dp(22), dp(8))
-        p.body.addView(inputGlass, lp)
-        addButtons(
-            p,
-            panelButton("Hủy", accent) { showSettings() },
-            panelButton("Lưu", accent) {
-                val t = input.text.toString().trim()
-                store.homeUrl = if (t.isNotEmpty()) UrlUtils.toUrl(t, store.searchEngine) else HomePage.URL
-                showSettings()
-            }
-        )
         showPanel(p)
     }
 

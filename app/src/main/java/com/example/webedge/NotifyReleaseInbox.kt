@@ -259,6 +259,7 @@ class NotifyReleaseOpenActivity : Activity() {
     private fun begin(request: Intent) {
         try {
             if (request.action == NotifyMeLiveUpdateProbe.ACTION_OPEN) {
+                if (!DeveloperTools.ENABLED) return
                 val session = NotifyMeLiveUpdateProbe.session(this, request) ?: return
                 // MainActivity now completes the session itself (also for legacy relay taps).
                 startActivity(NotifyMeLiveUpdateProbe.resultIntent(this, session))

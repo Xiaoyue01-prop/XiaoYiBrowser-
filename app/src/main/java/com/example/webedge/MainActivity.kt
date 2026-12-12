@@ -1208,7 +1208,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         skipIdleHomeForIntent(intent)
         // Match the app's own theme for notification launches without changing the
         // global starting-window theme or constructing Store before the lock gate.
-        if ((isNotifyReleaseOpen(intent) || intent.action == NotifyMeLiveUpdateProbe.ACTION_OPEN) &&
+        if ((isNotifyReleaseOpen(intent) || (DeveloperTools.ENABLED && intent.action == NotifyMeLiveUpdateProbe.ACTION_OPEN)) &&
             !BrowserLockPolicy.enabled(this)) {
             val dark = getSharedPreferences("edge", MODE_PRIVATE).getBoolean("web_dark_mode", false)
             window.setBackgroundDrawable(ColorDrawable(if (dark) 0xFF141416.toInt() else Color.WHITE))

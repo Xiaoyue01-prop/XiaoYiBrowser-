@@ -7,3 +7,5 @@ java com.sun.tools.javac.Main --release 17 -d "$classes" app/src/main/java/com/e
 java -cp "$classes" com.example.webedge.WebOriginTest
 java -cp "$classes" com.example.webedge.BridgeTouchTest
 python3 security-eval/SourcePolicyTest.py
+
+python3 security-eval/DeveloperToolsPolicyTest.py

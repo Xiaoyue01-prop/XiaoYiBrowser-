@@ -38,6 +38,7 @@ internal object NotifyMeLiveUpdateProbe {
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     fun post(context: Context): String {
+        if (!DeveloperTools.ENABLED) return "Chỉ có trong bản Debug"
         val app = context.applicationContext
         val nm = manager(app)
         if (app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ||
@@ -197,6 +198,7 @@ internal object NotifyMeLiveUpdateProbe {
     }
 
     fun handleOpen(context: Context, intent: Intent?) {
+        if (!DeveloperTools.ENABLED) return
         if (intent?.action != ACTION_OPEN) return
         val session = intent.getStringExtra(EXTRA_SESSION)
         val completed = try {
@@ -219,6 +221,7 @@ internal object NotifyMeLiveUpdateProbe {
 /** Explicit, non-exported receiver; the Later action never launches an activity. */
 class NotifyMeProbeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (!DeveloperTools.ENABLED) return
         if (intent.action == NotifyMeLiveUpdateProbe.ACTION_PREPARE) {
             val session = NotifyMeLiveUpdateProbe.session(context, intent) ?: return
             val pending = goAsync()

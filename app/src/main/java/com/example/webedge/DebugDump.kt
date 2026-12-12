@@ -3,14 +3,13 @@ package com.example.webedge
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.pm.ApplicationInfo
 import android.webkit.WebView
 import android.widget.Toast
 import org.json.JSONTokener
 
 internal object DebugDump {
     fun enabled(activity: Activity): Boolean =
-        (activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        DeveloperTools.ENABLED
 
     fun run(activity: Activity, web: WebView) {
         if (!enabled(activity)) return

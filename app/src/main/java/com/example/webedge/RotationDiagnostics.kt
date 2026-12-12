@@ -27,6 +27,7 @@ internal class RotationDiagnostics(private val activity: Activity) {
     fun snapshot(): RotationCapture.Snapshot = capture?.snapshot() ?: RotationCapture.Snapshot(emptyList(), 0)
 
     fun start(view: View): Boolean {
+        if (!DeveloperTools.ENABLED) return false
         if (session != 0L || activeSession != 0L) return false
         root = view
         session = nowUs()

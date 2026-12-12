@@ -73,13 +73,6 @@ object DownloadLiveUpdate {
     }
 
     /** Trang cài đặt kênh "Download finished" để bật Banner/Hiện nổi. */
-    fun doneSettingsIntent(context: Context): Intent {
-        ensureChannel(context)
-        return Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, ALERT_CHANNEL_ID)
-    }
-
     fun track(context: Context, downloadId: Long, fileName: String) {
         val appContext = context.applicationContext
         ensureChannel(appContext)

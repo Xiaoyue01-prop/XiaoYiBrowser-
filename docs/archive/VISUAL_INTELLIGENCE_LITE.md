@@ -1,0 +1,15 @@
+# Summit Visual Intelligence Lite V1.3
+
+Apply on top of Visual Intelligence V1 + V1.1 + V1.2. Only two existing source files are replaced. No signing, applicationId, version, Notify Me, Edge JS, menu layout, workflow or lint settings changed.
+
+- OCR Latin/Chinese/Japanese/Korean, barcode and Language ID use official Play Services unbundled dependencies. No install-time model metadata added. Translation remains ML Kit 17.0.3 with dynamically downloaded language packs.
+- An explicit OCR / translation / QR operation can request its required model. The UI checks availability before processing, polls for at most 60 seconds, and offers retry when not ready. Play Services controls download scheduling/network selection and may continue a submitted download after the viewer closes. Translation language packs retain the existing Wi-Fi confirmation. Private tabs do not submit model installation requests; existing modules only. Passive QR probe only checks availability and scans if present.
+- QR remains conditional in the image context menu. For first use, open Recognize text / Translate image, then use Quét QR to download and scan. Model management in the same viewer lists downloaded translation packs and lets the user confirm deletion; unavailable in private tabs. Play Services manages its own OCR/QR/Language ID models, which are not deleted by this UI.
+- Release ABI defaults to arm64-v8a, keeping the existing app-release.apk CI output path. Debug ABI unchanged. To build for x86_64 use `./gradlew assembleRelease -PsummitReleaseAbi=x86_64`; for all supported ABI libraries use `./gradlew assembleRelease -PsummitReleaseAbi=universal`. ARM64 APK will not install on x86-only or 32-bit-only devices. GMS is required for unbundled features; other browser functions are unchanged by design.
+
+## Verification
+Local Kotlin PSI syntax check: 2/2 source files passed. Static patch checks and ZIP integrity verified. Android dependency resolution, full build, lint, APK sizes and real-device behavior not verified in this environment.
+
+CI: run existing debug/test/lint/release jobs. Compare actual app-release.apk byte size with V1.2 (not the compressed GitHub artifact size). Inspect `unzip -l app/build/outputs/apk/release/app-release.apk | grep 'lib/'` to verify only arm64-v8a native libraries. Test cold start without downloads, each script first use and repeat offline, missing models in private tab, QR first use and then conditional menu, translation download and delete/re-download, switching tabs mid-operation, and missing/outdated Play Services. Install as an update with the same signing key and verify existing tabs/data.
+
+Official APIs: https://developers.google.com/ml-kit/vision/text-recognition/v2/android ; https://developers.google.com/ml-kit/vision/barcode-scanning/android ; https://developers.google.com/ml-kit/language/identification/android ; https://developers.google.com/android/guides/module-install-apis ; https://developers.google.com/ml-kit/language/translation/android .

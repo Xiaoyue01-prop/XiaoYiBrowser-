@@ -119,9 +119,6 @@ object GlassSystem {
     fun tabStatusFadeEndColor(color: Int? = pageBackgroundColor): Int =
         if (isDarkPage(color)) Color.argb(0, 18, 19, 24) else Color.argb(0, 249, 243, 248)
 
-    fun tabCardStrokeColor(color: Int? = pageBackgroundColor): Int =
-        if (isDarkPage(color)) Color.argb(100, 220, 222, 232) else Color.argb(145, 195, 195, 205)
-
     fun tabAddButtonFillColor(color: Int? = pageBackgroundColor): Int =
         if (isDarkPage(color)) Color.argb(88, 58, 60, 68) else Color.argb(105, 255, 255, 255)
 

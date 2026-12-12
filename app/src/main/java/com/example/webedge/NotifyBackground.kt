@@ -62,6 +62,7 @@ internal object NotifyBackground {
     } catch (e: Exception) { "không đọc được" }
 
     fun runTest(c: Context, afterOneMinute: Boolean, report: (String) -> Unit) = guarded("test submission failed") {
+        if (!DeveloperTools.ENABLED) return@guarded
         val app = c.applicationContext
         val session = AuthManager.account(app).orEmpty()
         operations.execute {
@@ -137,7 +138,7 @@ class NotifyReleaseWorker(c: Context, params: WorkerParameters) : CoroutineWorke
         val c = applicationContext
         val session = AuthManager.account(c)
         val testSession = inputData.getString("testSession")
-        if (testSession != null && testSession != session.orEmpty()) return@withContext Result.success()
+        if (testSession != null && (!DeveloperTools.ENABLED || testSession != session.orEmpty())) return@withContext Result.success()
         fun mark(status: String) {
             val prefix = if (NotifyBackground.ONE_MINUTE_TEST in tags) "Thử 1 phút · " else ""
             NotifyLocalCheck.markWorker(c, session, prefix + status)

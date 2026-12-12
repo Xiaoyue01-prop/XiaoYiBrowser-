@@ -39,9 +39,11 @@ object FootballPins {
     @Synchronized
     fun pins(c: Context): List<Long> =
         sp(c).getString("pins", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
+            .filter { DeveloperTools.ENABLED || !FootballDemo.isDemo(it) }
 
     @Synchronized
     fun add(c: Context, id: Long): Boolean {
+        if (!DeveloperTools.ENABLED && FootballDemo.isDemo(id)) return false
         val cur = pins(c)
         if (id in cur) return true
         if (cur.size >= MAX_PINS) return false

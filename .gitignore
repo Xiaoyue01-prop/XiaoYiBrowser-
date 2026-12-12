@@ -18,3 +18,13 @@ node_modules/
 
 # Official Nunito is fetched at build preparation; see tools/fetch-welcome-font.py.
 /app/src/main/assets/home/fonts/welcome-nunito.ttf
+
+# Local backups / unrelated Rust exercises
+*.orig
+*.orb_backup
+*.b3
+*.bak
+/day[0-9]*_new
+/day[0-9]*_new.rs
+/Get
+/Run

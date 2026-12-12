@@ -97,7 +97,9 @@ class FootballSheetController(
     private fun buildPage(page: LinearLayout) {
         page.removeAllViews()
         page.addView(keyCard(page), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        page.addView(demoCard(page), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        if (DeveloperTools.ENABLED) {
+            page.addView(demoCard(page), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        }
         page.addView(bannerCard(), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         if (savedKey.isBlank()) return
 

@@ -222,6 +222,7 @@ internal class SmartGripController(
     }
 
     fun start(new: Boolean): Boolean {
+        if (!DeveloperTools.ENABLED) return false
         if (isRecording || !new && (events.isEmpty() || limited)) return false
         val now = SystemClock.elapsedRealtime()
         if (new) {

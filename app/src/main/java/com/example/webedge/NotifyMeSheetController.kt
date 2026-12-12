@@ -412,13 +412,15 @@ internal class NotifyMeSheetController(
                         if (blockedUploads > 0) {
                             add(this, label("$blockedUploads cập nhật bị máy chủ từ chối. Đồng bộ danh sách để thử lại.", 13f, true), 4)
                         }
-                        add(this, button("Kiểm tra nền ngay") {
-                            toast("Đã yêu cầu chạy, đợi tối đa 25 giây để xem trạng thái…")
-                            runTest(afterOneMinute = false)
-                        }, 8)
-                        add(this, button("Thử sau 1 phút") {
-                            runTest(afterOneMinute = true)
-                        }, 8)
+                        if (DeveloperTools.ENABLED) {
+                            add(this, button("Kiểm tra nền ngay") {
+                                toast("Đã yêu cầu chạy, đợi tối đa 25 giây để xem trạng thái…")
+                                runTest(afterOneMinute = false)
+                            }, 8)
+                            add(this, button("Thử sau 1 phút") {
+                                runTest(afterOneMinute = true)
+                            }, 8)
+                        }
                         add(this, button(if (busy) "Đang tải…" else "Đồng bộ danh sách") { refresh() }.apply { isEnabled = !busy }, 8)
                     })
                     if (registered.isEmpty()) add(body, card().apply {
@@ -467,11 +469,13 @@ internal class NotifyMeSheetController(
                         }
                         add(body, item, 10)
                     }
-                    add(body, button("Test Live Update (DEMO)") { toast(NotifyMeLiveUpdateProbe.post(activity)) }, 14)
+                    if (DeveloperTools.ENABLED) {
+                        add(body, button("Test Live Update (DEMO)") { toast(NotifyMeLiveUpdateProbe.post(activity)) }, 14)
+                    }
                 }
                 2 -> {
                     val saved = sheetAccount?.let { NotifyReleaseInbox.list(activity, it) }.orEmpty()
-                    val items = NotifyMePreviewLater.list()
+                    val items = if (DeveloperTools.ENABLED) NotifyMePreviewLater.list() else emptyList()
                     if (saved.isEmpty() && items.isEmpty()) add(body, card().apply {
                         add(this, label("Chưa có nội dung xem sau", 16f, bold = true))
                         // Empty state needs no second instructional line.

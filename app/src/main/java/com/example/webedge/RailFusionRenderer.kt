@@ -38,11 +38,6 @@ internal class RailFusionRenderer(
     var morphProgress = 1f
         private set
 
-    fun placeSampler(offset: Int) {
-        val base = (sampler.layoutParams as FrameLayout.LayoutParams).leftMargin
-        sampler.offsetLeftAndRight(base + offset - sampler.left)
-    }
-
     fun layout(position: DockLayout.Side, touch: Int, railGap: Int) {
         val lp = sampler.layoutParams as FrameLayout.LayoutParams
         val left = position.x - padding

@@ -98,7 +98,6 @@ class TabManager {
 
     fun getGroups(): List<Group> = groups.toList()
     fun currentGroup(): Group = groups.firstOrNull { it.id == currentGroupId } ?: groups.first()
-    fun tabCountOf(groupId: Long): Int = normalTabs.count { it.groupId == groupId }
 
     private fun cleanGroupName(name: String): String = name.trim().replace(Regex("\\s+"), " ").take(24)
 
