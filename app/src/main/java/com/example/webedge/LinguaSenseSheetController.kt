@@ -144,7 +144,7 @@ internal class LinguaSenseSheetController(
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER; minHeight = dp(48)
             setPadding(dp(10), dp(8), dp(10), dp(8))
-            surface(this, 28); AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
+            background = GlassSystem.sheetControlBackground(density); AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
         }
         private fun addTo(parent: LinearLayout, view: View, margin: Int = 10) {
             parent.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(margin) })
@@ -254,6 +254,7 @@ internal class LinguaSenseSheetController(
                     if (tag != english && !privateTab) {
                         val remove = label("Xóa", 14f).apply {
                             gravity = Gravity.CENTER; minHeight = dp(48); minWidth = dp(64)
+                            background = GlassSystem.sheetControlBackground(density)
                             contentDescription = "Xóa model ${name(tag)}"
                             AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
                         }
@@ -304,6 +305,7 @@ internal class LinguaSenseSheetController(
             val swap = TextView(activity).apply {
                 text = "⇄"; textSize = 21f; gravity = Gravity.CENTER
                 minHeight = dp(48); contentDescription = "Đảo ngôn ngữ"
+                background = GlassSystem.sheetControlBackground(density)
                 highlight(this); AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
             }
             val sourceValue = value(selected, 20f)

@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.content.Context
+import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 
@@ -19,14 +20,19 @@ class MenuCardLayout(context: Context) : FrameLayout(context) {
     private var sizeProgress = 1f
     private var fromW = 0
     private var fromH = 0
+    private var synchronizedPageResize = false
     private val leavingPages = ArrayList<View>()
 
     /** Thẻ chạy từ kích thước cũ sang kích thước tự nhiên của trang mới; spring vượt nhẹ rồi đứng yên. */
-    fun animateSizeFrom(w: Int, h: Int) {
+    fun animateSizeFrom(w: Int, h: Int, incomingPage: View? = null) {
         sizeSpring?.cancel()
         fromW = w
         fromH = h
         sizeProgress = 0f
+        synchronizedPageResize = incomingPage != null
+        val outgoing = if (incomingPage != null) leavingPages.associateWith { it.alpha } else emptyMap()
+        incomingPage?.alpha = 0f
+        requestLayout()
         lateinit var handle: AnimationSystem.FloatSpringHandle
         handle = AnimationSystem.springFloat(
             from = 0f,
@@ -34,18 +40,37 @@ class MenuCardLayout(context: Context) : FrameLayout(context) {
             spec = AnimationSystem.SETTLE,
             minimumVisibleChange = AnimationSystem.NORMALIZED_VALUE_MIN_CHANGE,
             onUpdate = { value ->
-                sizeProgress = value
+                // A submenu must not spring past the safe measured destination.
+                // Other users of the card retain their existing spring behavior.
+                sizeProgress = if (incomingPage != null) value.coerceIn(0f, 1f) else value
+                if (incomingPage != null) {
+                    val p = sizeProgress
+                    val enter = smoothStep((p - 0.25f) / 0.70f)
+                    val out = 1f - enter
+                    outgoing.forEach { (old, startAlpha) -> old.alpha = startAlpha * out }
+                    incomingPage.alpha = enter
+                }
                 requestLayout()
             },
             onEnd = { canceled, _, _ ->
                 if (sizeSpring === handle) sizeSpring = null
                 if (!canceled) {
                     sizeProgress = 1f
+                    if (incomingPage != null) {
+                        incomingPage.alpha = 1f
+                        dropLeavingPages()
+                    }
+                    synchronizedPageResize = false
                     requestLayout()
                 }
             }
         )
         sizeSpring = handle
+    }
+
+    private fun smoothStep(value: Float): Float {
+        val t = value.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 
     /** Đánh dấu các trang đang mờ đi: không đo, không nhận chạm, chỉ còn vẽ cho tới khi biến mất. */
@@ -93,9 +118,11 @@ class MenuCardLayout(context: Context) : FrameLayout(context) {
         val naturalH = resolveSize(maxOf(contentHeight, suggestedMinimumHeight), heightMeasureSpec)
         if (sizeProgress != 1f) {
             val p = sizeProgress
+            val frameW = (fromW + (naturalW - fromW) * p).toInt().coerceAtLeast(1)
+            val frameH = (fromH + (naturalH - fromH) * p).toInt().coerceAtLeast(1)
             setMeasuredDimension(
-                (fromW + (naturalW - fromW) * p).toInt().coerceAtLeast(1),
-                (fromH + (naturalH - fromH) * p).toInt().coerceAtLeast(1)
+                if (synchronizedPageResize) resolveSize(frameW, widthMeasureSpec) else frameW,
+                if (synchronizedPageResize) resolveSize(frameH, heightMeasureSpec) else frameH
             )
         } else {
             setMeasuredDimension(naturalW, naturalH)
@@ -122,11 +149,17 @@ class MenuCardLayout(context: Context) : FrameLayout(context) {
         val width = right - left
         val height = bottom - top
         getChildAt(0)?.layout(0, 0, width, height)
+        // Keep the pages aligned to the same outer edge as the glass shell.
+        // Limit this to the shared menu transition, not tab-group popup layout.
+        val gravity = (layoutParams as? FrameLayout.LayoutParams)?.gravity ?: Gravity.LEFT
+        val rightAnchored = synchronizedPageResize &&
+            (Gravity.getAbsoluteGravity(gravity, layoutDirection) and Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT
         for (i in 1 until childCount) {
             val child = getChildAt(i)
             if (child.visibility == View.GONE) continue
             // Trang cũ giữ kích thước đã đo lần trước (lúc này nó không được đo lại).
-            child.layout(0, 0, child.measuredWidth, child.measuredHeight)
+            val x = if (rightAnchored) width - child.measuredWidth else 0
+            child.layout(x, 0, x + child.measuredWidth, child.measuredHeight)
         }
     }
 

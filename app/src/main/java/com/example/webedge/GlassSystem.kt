@@ -70,6 +70,7 @@ object GlassSystem {
     private val explicitGlassText = java.util.WeakHashMap<TextView, Boolean>()
     private val fallbackSurfaces = java.util.WeakHashMap<GradientDrawable, Unit>()
     private val rimSurfaces = java.util.WeakHashMap<GlassRimDrawable, Unit>()
+    private val sheetControlSurfaces = java.util.WeakHashMap<GradientDrawable, Int?>()
 
     // Keep each native view's original palette so switching back to a light page restores it exactly.
     private data class ForegroundColorState(
@@ -223,6 +224,9 @@ object GlassSystem {
         }
         if (previous != materialProgress) {
             rimSurfaces.keys.toList().forEach { it.invalidateSelf() }
+            sheetControlSurfaces.entries.toList().forEach { (surface, accent) ->
+                surface.setColors(sheetControlColors(accent))
+            }
             val foreground = GlassTonePalette.foregroundProgress(materialProgress)
             if (foreground != GlassTonePalette.foregroundProgress(previous)) {
                 animatedForegroundViews.keys.toList().forEach { view ->
@@ -468,6 +472,30 @@ object GlassSystem {
 
     fun create(radiusDp: Int, density: Float, isNight: Boolean): GradientDrawable =
         roundedDrawable(radiusDp.coerceAtLeast(0) * density, Color.TRANSPARENT)
+
+    /** Lightweight glass for controls on opaque sheet cards. No recursive backdrop capture.
+     * Floating header controls can still use the real BlurView glass on a sibling target.
+     * The optical rim and tone animation are shared with the rest of GlassSystem.
+     */
+    fun sheetControlBackground(density: Float, radiusDp: Int = PILL_RADIUS_DP, accentFill: Int? = null): Drawable {
+        val surface = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, sheetControlColors(accentFill)).apply {
+            cornerRadius = radiusDp * density
+        }
+        sheetControlSurfaces[surface] = accentFill
+        return LayerDrawable(arrayOf(surface, createBorder(radiusDp, density, isDarkPage())))
+    }
+
+    private fun sheetControlColors(accentFill: Int?): IntArray {
+        if (accentFill != null) return intArrayOf(
+            GlassTonePalette.blend(accentFill, Color.WHITE, .16f), accentFill,
+            GlassTonePalette.blend(accentFill, Color.BLACK, .12f)
+        )
+        return intArrayOf(
+            GlassTonePalette.blend(0xEFFFFFFF.toInt(), 0xA66B6D76.toInt(), materialProgress),
+            GlassTonePalette.blend(0xC4E5E5EA.toInt(), 0xA63C3E45.toInt(), materialProgress),
+            GlassTonePalette.blend(0xC4D8D9DF.toInt(), 0xA62A2B31.toInt(), materialProgress)
+        )
+    }
 
     /** Dialog sheets see the Activity through their translucent window. */
     fun createSheetTint(): GradientDrawable = registerFallbackSurface(GradientDrawable())

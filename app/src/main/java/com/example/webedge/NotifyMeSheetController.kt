@@ -140,6 +140,7 @@ internal class NotifyMeSheetController(
                         cornerRadius = dp(28).toFloat()
                         setColor(fill)
                     }
+                    foreground = GlassSystem.createBorder(PILL_RADIUS_DP, density, dark)
                     backgroundTintList = null
                     setTextColor(ColorStateList(states, intArrayOf(
                         if (dark) Color.rgb(202, 204, 212) else Color.rgb(82, 82, 88),
@@ -156,7 +157,7 @@ internal class NotifyMeSheetController(
             val update: (Int?) -> Unit = { color -> setTextColor(GlassSystem.pagePrimaryText(color)) }
             update(GlassSystem.currentPageBackground())
             tones += update
-            surface(this, 28)
+            background = GlassSystem.sheetControlBackground(density)
         }
         setPadding(dp(12), dp(10), dp(12), dp(10))
         setOnClickListener { if (allowed()) action() }
@@ -201,6 +202,8 @@ internal class NotifyMeSheetController(
         r.addView(label("Chu kỳ kiểm tra", 15f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
         val interval = label(intervalLabel(draft.intervalMinutes) + "  ▾", 14f).apply {
             minHeight = dp(44); gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(8), 0)
+            background = GlassSystem.sheetControlBackground(density)
+            AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
             setOnClickListener {
                 if (!allowed()) return@setOnClickListener
                 val intervals = NotifyMeDraft.intervals.toList()

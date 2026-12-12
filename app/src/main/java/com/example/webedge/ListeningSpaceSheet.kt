@@ -142,11 +142,15 @@ internal class ListeningSpaceSheet(
             row.addView(ImageView(activity).apply {
                 setImageDrawable(PathIcon(Icons.MEDIA_PLAY, GlassSystem.pagePrimaryText()))
                 setPadding(dp(12), dp(12), dp(12), dp(12)); contentDescription = "Phát ${item.title}"
+                background = GlassSystem.sheetControlBackground(density)
+                AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
                 setOnClickListener { play() }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
             row.addView(ImageView(activity).apply {
                 setImageDrawable(PathIcon(Icons.TRASH, GlassSystem.pageSecondaryText()))
                 setPadding(dp(14), dp(14), dp(14), dp(14)); contentDescription = "Xóa ${item.title}"
+                background = GlassSystem.sheetControlBackground(density)
+                AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
                 setOnClickListener { remove(item) }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
             body.addView(row, LinearLayout.LayoutParams(-1, -2))

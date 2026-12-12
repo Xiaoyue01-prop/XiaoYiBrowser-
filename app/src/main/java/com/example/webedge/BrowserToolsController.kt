@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -951,21 +950,7 @@ class BrowserToolsController(
         }
         val usesMutedColor = color == muted
         button.setTextColor(if (usesMutedColor) foreground else color)
-        val buttonSurface = GradientDrawable().apply {
-            cornerRadius = pillRadiusPx()
-            setColor(if (isNight()) Color.rgb(58, 58, 64) else Color.rgb(238, 238, 242))
-            setStroke(dp(1), if (usesMutedColor) {
-                if (isNight()) Color.rgb(82, 82, 88) else Color.rgb(218, 218, 224)
-            } else color)
-        }
-        button.background = buttonSurface
-        activeToneUpdates += { dark ->
-            buttonSurface.setColor(if (dark) Color.rgb(58, 58, 64) else Color.rgb(238, 238, 242))
-            buttonSurface.setStroke(dp(1), if (usesMutedColor) {
-                if (dark) Color.rgb(82, 82, 88) else Color.rgb(218, 218, 224)
-            } else color)
-            button.invalidate()
-        }
+        button.background = GlassSystem.sheetControlBackground(density)
         button.setOnClickListener { onClick() }
         AnimationSystem.press(button, Constants.PRESS_SCALE_PILL)
         return button

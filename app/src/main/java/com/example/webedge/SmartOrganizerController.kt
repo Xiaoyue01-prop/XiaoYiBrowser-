@@ -371,7 +371,8 @@ internal class SmartOrganizerController(
         fun action(parent: LinearLayout, label: String, primary: Boolean = false, run: () -> Unit) {
             parent.addView(text(label, 16f).apply {
                 gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD; minimumHeight = dp(48)
-                background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(if (primary) accent else SenseSheetStyle.cardColor()) }
+                background = GlassSystem.sheetControlBackground(activity.resources.displayMetrics.density, accentFill = if (primary) accent else null)
+                AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
                 if (primary) setTextColor(Color.WHITE); setOnClickListener { run() }; isFocusable = true
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
@@ -448,7 +449,12 @@ internal class SmartOrganizerController(
                     filters = arrayOf(InputFilter.LengthFilter(24)); hint = "Tên nhóm"
                 }
                 header.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-                val expand = text("▾", 20f).apply { contentDescription = "Mở hoặc thu gọn nhóm"; isFocusable = true }
+                val expand = text("▾", 20f).apply {
+                    contentDescription = "Mở hoặc thu gọn nhóm"; isFocusable = true
+                    minWidth = dp(40); minHeight = dp(40); gravity = Gravity.CENTER
+                    background = GlassSystem.sheetControlBackground(activity.resources.displayMetrics.density)
+                    AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
+                }
                 header.addView(expand); card.addView(header)
                 val detail = text("", 13f, true)
                 fun updateTarget() {
@@ -460,6 +466,9 @@ internal class SmartOrganizerController(
                 if (existingGroups.isNotEmpty()) {
                     card.addView(text("Chọn nhóm hiện có ›", 13f).apply {
                         GlassSystem.setGlassTextPalette(this)
+                        minHeight = dp(44); gravity = Gravity.CENTER
+                        background = GlassSystem.sheetControlBackground(activity.resources.displayMetrics.density)
+                        AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
                         setOnClickListener {
                             sheet.chooseMenu(this, "Nhóm hiện có", existingGroups.map { it.name }, -1) { j ->
                                 existingGroups.getOrNull(j)?.let { name.setText(it.name) }

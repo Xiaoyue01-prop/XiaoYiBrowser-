@@ -758,14 +758,26 @@ internal class MenuController(
             val placement = DockLayout.sideMenuCard(host.dockEdge, root.width, root.height,
                 pageWidthPx, bounds, safe.copy(top = topLimit, bottom = bottomInset),
                 host.sideMenuCutouts, bottomEdge)
-            lp.gravity = Gravity.LEFT or Gravity.BOTTOM
-            lp.leftMargin = placement.left
-            lp.rightMargin = 0
+            // Anchor the OUTER edge, not the left of the destination rectangle.
+            // On the right rail the measured width changes every spring frame.
+            // A destination leftMargin would move the whole old card inward first.
+            if (host.dockEdge == DockEdge.RIGHT) {
+                lp.gravity = Gravity.RIGHT or Gravity.BOTTOM
+                lp.leftMargin = 0
+                lp.rightMargin = (root.width - placement.left - pageWidthPx).coerceAtLeast(0)
+            } else {
+                lp.gravity = Gravity.LEFT or Gravity.BOTTOM
+                lp.leftMargin = placement.left
+                lp.rightMargin = 0
+            }
             lp.bottomMargin = placement.bottom
             card.maxHeightPx = placement.maxHeight
             card.layoutParams = lp
             return
         }
+        // Clear side-dock margins when returning to portrait.
+        lp.gravity = Gravity.RIGHT or Gravity.BOTTOM
+        lp.leftMargin = 0
         if (originBounds != null && root.width > 0 && root.height > 0) {
             // Neo góc dưới-phải của thẻ vào đúng góc dưới-phải của nút ba chấm: thẻ mọc lên trên và sang
             // trái, phủ luôn thanh dưới. Khung nút nằm gọn trong khung thẻ nên morph là nút lớn dần thành
@@ -830,17 +842,11 @@ internal class MenuController(
         val oldH = card.height
         val leaving = (1 until card.childCount).map { card.getChildAt(it) }
         if (animate && oldW > 0 && oldH > 0 && leaving.isNotEmpty()) {
-            // Trang cũ giữ nguyên kích thước và chỉ mờ đi, không còn tham gia đo kích thước thẻ.
+            // Keep both pages on the same resize timeline. No delayed independent
+            // fade that can reveal a wider page before the shell has expanded.
             card.holdLeaving(leaving)
-            leaving.forEach { old ->
-                AnimationSystem.fade(old, 0f, AnimationSystem.QUICK) { card.removeLeaving(old) }
-            }
             card.addView(page, FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT))
-            page.alpha = 0f
-            page.postDelayed({
-                if (page.isAttachedToWindow) AnimationSystem.fade(page, 1f, AnimationSystem.SETTLE)
-            }, 40L)
-            card.animateSizeFrom(oldW, oldH)
+            card.animateSizeFrom(oldW, oldH, incomingPage = page)
             syncBlurFor(900)
         } else {
             if (card.childCount > 1) card.removeViews(1, card.childCount - 1)

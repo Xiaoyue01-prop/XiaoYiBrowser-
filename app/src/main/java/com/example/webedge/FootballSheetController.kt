@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -481,14 +480,7 @@ class FootballSheetController(
             gravity = Gravity.CENTER
             setPadding(dp(12), 0, dp(12), 0)
             setTextColor(if (usesMuted) ink else color)
-            background = GradientDrawable().apply {
-                cornerRadius = pillRadiusPx()
-                setColor(if (isNight()) Color.rgb(58, 58, 64) else Color.rgb(238, 238, 242))
-                setStroke(
-                    dp(1),
-                    if (usesMuted) (if (isNight()) Color.rgb(82, 82, 88) else Color.rgb(218, 218, 224)) else color
-                )
-            }
+            background = GlassSystem.sheetControlBackground(density)
             setOnClickListener { onClick() }
         }
         AnimationSystem.press(b, Constants.PRESS_SCALE_PILL)

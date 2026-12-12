@@ -187,6 +187,7 @@ internal class EchoHistorySheet(
         val clear = icon().apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             contentDescription = "Xóa từ khóa"
+            background = GlassSystem.sheetControlBackground(density)
             setPadding(dp(14), dp(14), dp(14), dp(14))
             visibility = View.INVISIBLE
             setOnClickListener { input.text.clear() }

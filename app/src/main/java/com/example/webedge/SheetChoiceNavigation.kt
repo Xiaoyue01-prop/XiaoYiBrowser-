@@ -105,8 +105,9 @@ internal class SheetChoiceNavigation(
         filter("")
         val back = TextView(activity).apply {
             text = "‹"; textSize = 32f; gravity = Gravity.CENTER; colorText(this)
-            background = ovalDrawable(GlassSystem.pageSheetButtonColor())
+            background = GlassSystem.sheetControlBackground(density)
             contentDescription = "Quay lại"
+            AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
             setOnClickListener { pop() }
         }
         backButton = back
@@ -120,7 +121,6 @@ internal class SheetChoiceNavigation(
             child.setBackgroundColor(GlassSystem.pageSurfaceColor(color))
             field.background = roundedDrawable(dp(16).toFloat(), GlassSystem.pageSheetButtonColor(color))
             field.setHintTextColor(GlassSystem.pagePrimaryText(color))
-            back.background = ovalDrawable(GlassSystem.pageSheetButtonColor(color))
         }
         child.translationX = sheet.width.toFloat()
         parentContent.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

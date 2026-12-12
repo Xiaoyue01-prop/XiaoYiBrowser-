@@ -155,7 +155,6 @@ class PopupWindowController(
         val sheetColor = GlassSystem.pageSurfaceColor()
         val textColor = GlassSystem.pagePrimaryText()
         val grabberColor = GlassSystem.pageSheetGrabberColor()
-        val buttonColor = GlassSystem.pageSheetButtonColor()
 
         // --- Khung: lớp tối + sheet ---
         val root = FrameLayout(activity)
@@ -203,7 +202,7 @@ class PopupWindowController(
         val closeBtn = ImageView(activity).apply {
             setImageDrawable(PathIcon(Icons.CLOSE, textColor))
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = ovalDrawable(buttonColor)
+            background = GlassSystem.sheetControlBackground(activity.resources.displayMetrics.density)
             contentDescription = "Đóng"
             setOnClickListener { animateClose() }
         }
@@ -386,7 +385,6 @@ class PopupWindowController(
                 topFade.background = GlassSystem.topFadeGradient(dark)
                 titleView.setTextColor(foregroundColor)
                 closeBtn.setImageDrawable(PathIcon(Icons.CLOSE, foregroundColor))
-                closeBtn.background = ovalDrawable(GlassSystem.pageSheetButtonColor(color))
                 (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
                 dlg.window?.let { BrowserSheetMotion.configureWindow(it, root, dark) }
                 sheetView.invalidate()

@@ -86,7 +86,7 @@ internal class VisualIntelligenceController(
     private fun button(value: String) = Button(activity).apply {
         text = value; isAllCaps = false; textSize = 14f; minHeight = dp(44); minimumHeight = dp(44)
         setPadding(dp(12), 0, dp(12), 0); backgroundTintList = null
-        background = roundedDrawable(dp(22).toFloat(), SenseSheetStyle.cardColor())
+        background = GlassSystem.sheetControlBackground(density)
         GlassSystem.setGlassTextPalette(this)
         AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
     }
@@ -104,7 +104,6 @@ internal class VisualIntelligenceController(
         }
         fun recolor(view: View, color: Int?) {
             when (view) {
-                is Button -> view.background = roundedDrawable(dp(22).toFloat(), SenseSheetStyle.cardColor(color))
                 is ImagePreview -> view.background = roundedDrawable(dp(16).toFloat(), SenseSheetStyle.cardColor(color))
             }
             if (view is ViewGroup) for (i in 0 until view.childCount) recolor(view.getChildAt(i), color)

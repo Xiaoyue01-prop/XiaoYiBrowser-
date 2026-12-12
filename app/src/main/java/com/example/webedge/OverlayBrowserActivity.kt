@@ -133,7 +133,6 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         val textColor = GlassSystem.pagePrimaryText(null)
         val subTextColor = GlassSystem.pageSecondaryText(null)
         val grabberColor = GlassSystem.pageSheetGrabberColor(null)
-        val buttonColor = GlassSystem.pageSheetButtonColor(null)
 
         val root = FrameLayout(this)
         // Giống MainActivity: BlurTarget bọc nội dung (scrim + sheet), thẻ kính của menu nằm cạnh nó trên root.
@@ -194,7 +193,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         val closeBtn = ImageView(this).apply {
             setImageDrawable(PathIcon(Icons.CLOSE, textColor))
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = ovalDrawable(buttonColor)
+            background = GlassSystem.sheetControlBackground(resources.displayMetrics.density)
             contentDescription = "Đóng"
             setOnClickListener { animateClose() }
         }
@@ -208,7 +207,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         val moreBtn = ImageView(this).apply {
             setImageDrawable(PathIcon(Icons.MORE_HORIZ, textColor))
             setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = ovalDrawable(buttonColor)
+            background = GlassSystem.sheetControlBackground(resources.displayMetrics.density)
             contentDescription = "Thêm"
         }
         AnimationSystem.press(moreBtn, Constants.PRESS_SCALE_BTN)
@@ -276,14 +275,11 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
             darkTone = dark
             GlassSystem.overrideTone(color)
             val fg = GlassSystem.pagePrimaryText(color)
-            val btn = GlassSystem.pageSheetButtonColor(color)
             sheetView.background = ColorDrawable(GlassSystem.pageSurfaceColor(color))
             title.setTextColor(fg)
             host.setTextColor(GlassSystem.pageSecondaryText(color))
             closeBtn.setImageDrawable(PathIcon(Icons.CLOSE, fg))
-            closeBtn.background = ovalDrawable(btn)
             moreBtn.setImageDrawable(PathIcon(Icons.MORE_HORIZ, fg))
-            moreBtn.background = ovalDrawable(btn)
             (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
             BrowserSheetMotion.configureWindow(window, root, dark)
         }

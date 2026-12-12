@@ -43,7 +43,7 @@ import kotlin.math.abs
 class EntryListSheet(
     private val activity: Activity,
     private val store: Store,
-    density: Float,
+    private val density: Float,
     private val isNight: () -> Boolean,
     private val fgColor: Int,
     private val accent: Int,
@@ -154,7 +154,6 @@ class EntryListSheet(
                 if (shown) {
                     val primary = GlassSystem.pagePrimaryText(color)
                     pill?.applyIconColor(primary)
-                    trashButton?.background = solidSheetBackground(30, pillFill, oval = true)
                     (trashButton?.getChildAt(0) as? ImageView)?.setImageDrawable(TrashIcon(primary))
                     renderList()
                 }
@@ -165,7 +164,7 @@ class EntryListSheet(
         shown = true
     }
 
-    // ---------------- Tiêu đề: viên ba chấm + nút xóa nền đặc ----------------
+    // ---------------- Tiêu đề: viên ba chấm + nút xóa kính nhẹ ----------------
 
     private fun buildChrome(chrome: BrowserBottomSheet.Chrome) {
         titleView = chrome.titleView
@@ -203,9 +202,9 @@ class EntryListSheet(
             if (r - l != oldR - oldL) p.setMaxWidth(v.width - dp(16 + 40 + 10 + 16))
         }
 
-        // Nút xóa nền đặc ở góc dưới bên phải; chỉ hiện khi đang chọn.
+        // Nút xóa kính nhẹ ở góc dưới bên phải; chỉ hiện khi đang chọn.
         val trash = FrameLayout(activity).apply {
-            background = solidSheetBackground(30, pillFill, oval = true)
+            background = GlassSystem.sheetControlBackground(density)
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             clipToOutline = true
             isClickable = true
@@ -339,11 +338,7 @@ class EntryListSheet(
         gravity = Gravity.CENTER
         setPadding(dp(12), 0, dp(12), 0)
         setTextColor(color ?: fgColor)
-        background = GradientDrawable().apply {
-            cornerRadius = pillRadiusPx()
-            setColor(pillFill)
-            setStroke(dp(1), color ?: pillStroke)
-        }
+        background = GlassSystem.sheetControlBackground(density)
         setOnClickListener { onClick() }
         AnimationSystem.press(this, Constants.PRESS_SCALE_PILL)
     }
@@ -512,9 +507,9 @@ class EntryListSheet(
         setStroke(dp(1), pillStroke)
     }
 
-    /** Nút thao tác vuốt dùng nền đặc và viền mảnh, không dùng lớp kính/BlurView. */
-    private fun applySheetSolid(button: View) {
-        button.background = solidSheetBackground(GlassSystem.Preset.TOOLBAR_BUTTON.radiusDp, oval = true)
+    /** Nút thao tác vuốt dùng vật liệu kính nhẹ, không tạo BlurView cho từng dòng. */
+    private fun applySheetGlass(button: View) {
+        button.background = GlassSystem.sheetControlBackground(density)
         button.foreground = null
         button.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
         button.clipToOutline = true
@@ -526,15 +521,15 @@ class EntryListSheet(
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             setPadding(dp(12), 0, 0, 0)
         }
-        // Ba chấm hàng dọc: xoay icon ba chấm ngang 90 độ. Các nút thao tác dùng nền đặc đồng bộ với sheet.
+        // Ba chấm hàng dọc: xoay icon ba chấm ngang 90 độ. Các nút thao tác dùng vật liệu kính nhẹ đồng bộ với sheet.
         val more = circleButton(Icons.MORE_HORIZ, Color.TRANSPARENT, GlassSystem.pagePrimaryText(), "Tùy chọn")
         more.rotation = 90f
-        applySheetSolid(more)
+        applySheetGlass(more)
         more.setOnClickListener { showRowMenu(entry, more, row) }
         val delete = circleButton(Icons.TRASH, Color.TRANSPARENT, Color.WHITE, "Xóa").apply {
             setImageDrawable(TrashIcon(GlassSystem.pagePrimaryText()))
         }
-        applySheetSolid(delete)
+        applySheetGlass(delete)
         delete.setOnClickListener { deleteRow(entry, row) }
         box.addView(more, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(10) })
         box.addView(delete, LinearLayout.LayoutParams(dp(44), dp(44)))

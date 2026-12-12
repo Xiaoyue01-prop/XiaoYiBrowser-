@@ -100,9 +100,8 @@ class BrowserBottomSheet(
         val night = GlassSystem.isDarkPage()
         val textColor = GlassSystem.pagePrimaryText(Color.WHITE)
         val grabberColor = GlassSystem.pageSheetGrabberColor()
-        val buttonColor = GlassSystem.pageSheetButtonColor()
 
-        // Chỉ sheet có chrome tùy biến (Lịch sử/Dấu trang) mới cần nút X kính và vùng lấy mẫu riêng.
+        // Nội dung cuộn là target riêng, nằm cạnh header để nút kính không tự lấy mẫu chính nó.
         val contentTarget = BlurTarget(activity)
 
         // Cửa sổ của sheet: BlurTarget chứa lớp tối + sheet; hộp thoại kính nằm cạnh nó để blur lấy đúng nền.
@@ -154,7 +153,8 @@ class BrowserBottomSheet(
         )
 
         val header = FrameLayout(activity)
-        val closeButton: View = if (onChromeReady != null) {
+        val useLiveChrome = onChromeReady != null || primaryScroll != null
+        val closeButton: View = if (useLiveChrome) {
             GlassSystem.createGlassIconButton(
                 activity, contentTarget, PathIcon(Icons.CLOSE, textColor), density, night, "Đóng"
             ).apply {
@@ -164,7 +164,7 @@ class BrowserBottomSheet(
             ImageView(activity).apply {
                 setImageDrawable(PathIcon(Icons.CLOSE, textColor))
                 setPadding(dp(10), dp(10), dp(10), dp(10))
-                background = ovalDrawable(buttonColor)
+                background = GlassSystem.sheetControlBackground(density)
                 contentDescription = "Đóng"
                 setOnClickListener { if (onCloseRequest?.invoke() != true) animateClose() }
             }
@@ -224,7 +224,7 @@ class BrowserBottomSheet(
                 if (w > 0 && h > 0) v.clipBounds = Rect(0, 0, w, h)
             }
         }
-        if (onChromeReady != null) {
+        if (useLiveChrome) {
             contentTarget.addView(content, FrameLayout.LayoutParams(-1, -1))
             sheet.addView(contentTarget, contentLp)
         } else {
@@ -237,7 +237,7 @@ class BrowserBottomSheet(
         } else null
         sheet.addView(dragZone, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         val navigation = SheetChoiceNavigation(activity, density, windowRoot, blurTarget, sheet,
-            if (onChromeReady != null) contentTarget else content, header, titleView, closeButton, headerPx)
+            if (useLiveChrome) contentTarget else content, header, titleView, closeButton, headerPx)
         onChromeReady?.invoke(Chrome(sheet, header, titleView, closeButton, contentTarget))
 
         // Nội dung phải tràn tới sát đáy màn hình (xuyên qua thanh điều hướng) như popup website:
@@ -357,9 +357,6 @@ class BrowserBottomSheet(
                 dragZone.setBackgroundColor(GlassSystem.pageSurfaceColor(color))
             } else {
                 topFade?.background = GlassSystem.topFadeGradient(dark, GlassSystem.pageSurfaceColor(color))
-            }
-            if (closeButton is ImageView) {
-                closeButton.background = ovalDrawable(GlassSystem.pageSheetButtonColor(color))
             }
             (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
             dlg.window?.let { BrowserSheetMotion.configureWindow(it, windowRoot, dark) }
