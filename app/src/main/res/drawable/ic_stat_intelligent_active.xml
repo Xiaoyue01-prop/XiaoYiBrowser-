@@ -1,7 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/ic_stat_intelligent_orbits">
-    <target android:name="nebula_particle_one" android:animation="@animator/nebula_particle_one_active" />
-    <target android:name="nebula_particle_two" android:animation="@animator/nebula_particle_two_active" />
-    <target android:name="nebula_particle_three" android:animation="@animator/nebula_particle_three_active" />
-    <target android:name="nebula_core" android:animation="@animator/nebula_core_active" />
-</animated-vector>
