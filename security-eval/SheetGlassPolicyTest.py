@@ -36,18 +36,7 @@ class SheetGlassPolicyTest(unittest.TestCase):
     def test_sheet_surface_and_top_fade_preserved(self):
         s = source('BrowserBottomSheet')
         self.assertIn('setColor(GlassSystem.pageSurfaceColor())', s)
-        # The header must remain opaque through the title, then fade over 20dp.
-        self.assertIn('val fadeExtraPx = dp(20)', s)
-        fade = s.split('fun sheetHeaderFade(', 1)[1].split('val dragZone', 1)[0]
-        self.assertIn('color: Int = GlassSystem.pageSurfaceColor()', fade)
-        self.assertIn('val rgb = color and 0x00ffffff', fade)
-        self.assertIn('setColors(intArrayOf(color, color, rgb)', fade)
-        self.assertIn('headerPx.toFloat() / (headerPx + fadeExtraPx), 1f', fade)
-        self.assertIn('background = sheetHeaderFade()', s)
-        self.assertIn('sheet.addView(it, FrameLayout.LayoutParams(-1, headerPx + fadeExtraPx, Gravity.TOP))', s)
-        self.assertIn('scroll.paddingTop + content.paddingTop + headerPx + fadeExtraPx', s)
-        self.assertIn('topFade?.background = sheetHeaderFade(GlassSystem.pageSurfaceColor(color))', s)
-        self.assertLess(s.index('sheet.addView(it, FrameLayout.LayoutParams(-1, headerPx + fadeExtraPx, Gravity.TOP))'), s.index('sheet.addView(dragZone,'))
+        self.assertIn('GlassSystem.createTopFade(activity, night, GlassSystem.pageSurfaceColor())', s)
         self.assertIn('BrowserSheetMotion.applyCenteredSafeMargins', s)
         self.assertNotIn('applyEdgeBlur(', s)
 if __name__ == '__main__': unittest.main(verbosity=2)
