@@ -11,7 +11,9 @@ import kotlin.math.hypot
 
 /** Bẻ nhẹ bề mặt kính về phía ngón tay. Vị trí bố cục và các spring mở/đóng vẫn do menu quản lý. */
 internal object ElasticPull {
-    private val rebound = AnimationSystem.SpringSpec(0.32f, 0.58f)
+    internal const val MENU_LIMIT_DP = 12f
+    internal const val REBOUND_DAMPING = 0.58f
+    private val rebound = AnimationSystem.SpringSpec(0.32f, REBOUND_DAMPING)
 
     private class Surface(private val view: View, limitDp: Float) : View.OnAttachStateChangeListener {
         private val limit = limitDp * view.resources.displayMetrics.density
@@ -119,7 +121,7 @@ internal object ElasticPull {
     }
 
     fun menu(view: View) {
-        view.setTag(R.id.elastic_menu_pull, Surface(view, 12f))
+        view.setTag(R.id.elastic_menu_pull, Surface(view, MENU_LIMIT_DP))
         bind(view)
     }
 

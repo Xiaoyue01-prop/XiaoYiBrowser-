@@ -55,6 +55,8 @@ internal open class LiquidGlassBlurView(
     }
     private var movingContour: LiquidGeometry.Contour? = null
     private var movingGain = 1f
+    protected val hasMovingContour get() = movingContour != null
+    protected val hasOpticalEffect get() = opticalActive
 
     /** Readable local material for transient cards, never changes toolbar or menu glass. */
     fun configureTransientMaterial(blurDp: Float) {
@@ -63,7 +65,7 @@ internal open class LiquidGlassBlurView(
         applyMaterialTint()
     }
 
-    fun setMovingContour(contour: LiquidGeometry.Contour?, gain: Float = 1f) {
+    open fun setMovingContour(contour: LiquidGeometry.Contour?, gain: Float = 1f) {
         if (movingContour == contour && movingGain == gain) return
         movingContour = contour
         movingGain = if (contour != null) gain else 1f

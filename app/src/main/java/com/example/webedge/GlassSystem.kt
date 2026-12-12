@@ -947,12 +947,27 @@ half4 main(float2 coord) {
         isNight: Boolean,
         rim: Boolean = true,
         layeredBackdrop: Boolean = false
+    ): BlurView = createBlurSurface(context, target, preset, density, rim, layeredBackdrop)
+
+    internal fun createMenuBackdrop(
+        context: Context, target: BlurTarget, density: Float, staticSource: () -> android.webkit.WebView?
+    ): BlurView = createBlurSurface(context, target, Preset.MENU_CARD, density, rim = false,
+        layeredBackdrop = false, menuBackdrop = MenuBackdropMode.resolve(context), staticMenuSource = staticSource)
+
+    private fun createBlurSurface(
+        context: Context, target: BlurTarget, preset: Preset, density: Float, rim: Boolean, layeredBackdrop: Boolean,
+        menuBackdrop: MenuBackdropMode = MenuBackdropMode.LEGACY,
+        staticMenuSource: (() -> android.webkit.WebView?)? = null
     ): BlurView {
         val shape = roundedDrawable(preset.radiusDp * density, Color.TRANSPARENT)
 
         val radius = preset.radiusDp * density
-        val backdrop = if (preset == Preset.ADDRESS_BAR) AddressGlassView(context, density, radius, target)
-            else LiquidGlassBlurView(context, density, radius)
+        val backdrop = when {
+            preset == Preset.ADDRESS_BAR -> AddressGlassView(context, density, radius, target)
+            menuBackdrop != MenuBackdropMode.LEGACY ->
+                MenuGlassBackdropView(context, density, radius, target, menuBackdrop, checkNotNull(staticMenuSource))
+            else -> LiquidGlassBlurView(context, density, radius)
+        }
         val view = backdrop.apply {
             background = shape
             if (rim && preset.radiusDp > 0) {

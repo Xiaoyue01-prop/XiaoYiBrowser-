@@ -12,6 +12,13 @@ import android.widget.FrameLayout
 class MenuCardLayout(context: Context) : FrameLayout(context) {
     init { ElasticPull.menu(this) }
 
+    internal var anchoredBackdrop: MenuGlassBackdropView? = null
+
+    override fun setAnimationMatrix(matrix: android.graphics.Matrix?) {
+        super.setAnimationMatrix(matrix)
+        anchoredBackdrop?.updatePull(matrix)
+    }
+
     /** Chiều cao tối đa của thẻ (px); nội dung dài hơn thì danh sách bên trong tự co lại và cuộn. */
     var maxHeightPx: Int = Int.MAX_VALUE
 

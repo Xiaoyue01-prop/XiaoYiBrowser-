@@ -11,6 +11,7 @@ import java.util.UUID
 /** Run on a disposable test install. */
 class SecurityInstrumentation : Instrumentation() {
     private var opticalProbe: String? = null
+    private var menuBackdropProbe = false
     private var liveCapsuleProbe = false
     private var downloadArguments: Bundle? = null
     private var echoHistoryProbe = false
@@ -18,6 +19,7 @@ class SecurityInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         opticalProbe = arguments?.getString("optical_glass")
+        menuBackdropProbe = arguments?.getString("menu_backdrop") == "1"
         liveCapsuleProbe = arguments?.getString("live_capsule") == "1"
         downloadArguments = arguments?.takeIf { it.containsKey("download_probe") }
         echoHistoryProbe = arguments?.getString("echo_history") == "1"
@@ -25,6 +27,10 @@ class SecurityInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
+        if (menuBackdropProbe) {
+            MenuBackdropProbe(this).run()
+            return
+        }
         if (echoHistoryProbe) {
             EchoHistoryProbe(this).run()
             return

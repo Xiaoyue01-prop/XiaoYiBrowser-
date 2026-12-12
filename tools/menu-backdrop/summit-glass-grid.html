@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Summit backdrop grid</title>
+<style>
+  :root { color-scheme: light dark; font: 600 18px system-ui; }
+  body {
+    margin: 0;
+    color: #152639;
+    background-color: #f7fafc;
+    background-image:
+      linear-gradient(90deg, #34898e 1px, transparent 1px),
+      linear-gradient(#a45b43 1px, transparent 1px),
+      linear-gradient(90deg, #34898e66 1px, transparent 1px),
+      linear-gradient(#a45b4366 1px, transparent 1px);
+    background-size: 128px 128px, 128px 128px, 32px 32px, 32px 32px;
+    background-position: 11px 0, 0 21px, 11px 0, 0 21px;
+    min-height: 150vh;
+  }
+  .rows { padding: 18px 0 0 18px; line-height: 64px; }
+  .marker { color: inherit; font-size: 12px; }
+  .right { float: right; margin-right: 16px; }
+  @media (prefers-color-scheme: dark) {
+    body { color: #f2f7fa; background-color: #161f28; }
+  }
+</style>
+<div class="rows">
+  <div><span class="marker">01</span> Update by Astra <span class="marker right">A1 →</span></div>
+  <div><span class="marker">02</span> Update by Astra <span class="marker right">B2 ◇</span></div>
+  <div><span class="marker">03</span> Update by Astra <span class="marker right">C3 ↓</span></div>
+  <div aria-hidden="true">04 <span class="marker right">D4 □</span></div>
+  <div aria-hidden="true">05 <span class="marker right">E5 ×</span></div>
+  <div aria-hidden="true">06 <span class="marker right">F6 ○</span></div>
+  <div aria-hidden="true">07 <span class="marker right">G7 ←</span></div>
+  <div aria-hidden="true">08 <span class="marker right">H8 △</span></div>
+</div>
+</html>

@@ -1,0 +1,157 @@
+package com.example.webedge
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.View
+import android.widget.FrameLayout
+import eightbitlab.com.blurview.BlurTarget
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Hardware pixel regression for the MenuCardLayout animation matrix. */
+internal class MenuBackdropProbe(private val test: Instrumentation) {
+    private lateinit var activity: Activity
+    private lateinit var root: FrameLayout
+    private lateinit var card: MenuCardLayout
+
+    fun run() {
+        val report = Bundle()
+        val result = try {
+            activity = test.startActivitySync(Intent().setClassName(test.targetContext, "android.app.Activity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            test.runOnMainSync {
+                root = FrameLayout(activity)
+                val target = BlurTarget(activity)
+                val pattern = makePattern()
+                target.addView(object : View(activity) {
+                    private val paint = Paint().apply {
+                        shader = android.graphics.BitmapShader(pattern,
+                            android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT)
+                    }
+                    override fun onDraw(canvas: Canvas) = canvas.drawPaint(paint)
+                }, FrameLayout.LayoutParams(-1, -1))
+                root.addView(target, FrameLayout.LayoutParams(-1, -1))
+                val layer = FrameLayout(activity)
+                root.addView(layer, FrameLayout.LayoutParams(-1, -1))
+                val density = activity.resources.displayMetrics.density
+                card = MenuCardLayout(activity).apply {
+                    background = GlassSystem.create(GlassSystem.Preset.MENU_CARD, density, false)
+                    clipToOutline = true
+                }
+                val glass = GlassSystem.createMenuBackdrop(activity, target, density) { null }
+                card.anchoredBackdrop = glass as? MenuGlassBackdropView
+                check(card.anchoredBackdrop != null) { "Select Live Affine before running this probe" }
+                card.addView(glass, FrameLayout.LayoutParams(-1, -1))
+                card.addView(View(activity), FrameLayout.LayoutParams(WIDTH, HEIGHT))
+                layer.addView(card, FrameLayout.LayoutParams(WIDTH, HEIGHT).apply {
+                    leftMargin = 34
+                    topMargin = 72
+                })
+                activity.setContentView(root)
+            }
+            val location = IntArray(2)
+            val base = capture { card.getLocationInWindow(location) }
+            try {
+                var states = 0
+                for (direction in 0 until 8) {
+                    val angle = Math.PI * direction / 4
+                    val limit = ElasticPull.MENU_LIMIT_DP * activity.resources.displayMetrics.density
+                    for (fraction in floatArrayOf(.5f, 1f, -.1068f, 0f)) {
+                        val x = cos(angle).toFloat() * limit * fraction
+                        val y = sin(angle).toFloat() * limit * fraction
+                        val frame = capture {
+                            val matrix = if (fraction == 0f) null else Matrix().apply {
+                                setSkew(x / HEIGHT, y / WIDTH, WIDTH / 2f, HEIGHT / 2f)
+                                postScale(1 + abs(x) * .35f / WIDTH, 1 + abs(y) * .35f / HEIGHT,
+                                    WIDTH / 2f, HEIGHT / 2f)
+                                postTranslate(.75f * x, .75f * y)
+                            }
+                            card.animationMatrix = matrix
+                        }
+                        try {
+                            verifyRegisteredPixels(base, frame, location)
+                            states++
+                        } finally {
+                            frame.recycle()
+                        }
+                    }
+                }
+                report.putString("stream", "PASS Menu affine registration, $states rendered states")
+            } finally {
+                base.recycle()
+            }
+            Activity.RESULT_OK
+        } catch (error: Throwable) {
+            report.putString("stream", "FAIL Menu affine registration: ${error.message}")
+            Activity.RESULT_CANCELED
+        } finally {
+            if (::activity.isInitialized) test.runOnMainSync { activity.finish() }
+        }
+        test.finish(result, report)
+    }
+
+    private fun makePattern(): Bitmap =
+        Bitmap.createBitmap(103, 127, Bitmap.Config.ARGB_8888).apply {
+            val pixels = IntArray(width * height) { index ->
+                val x = index % width
+                val y = index / width
+                Color.rgb(30 + 2 * x, 15 + y * 17 / 10, 30 + (2 * x + y) % 190)
+            }
+            setPixels(pixels, 0, width, 0, 0, width, height)
+        }
+
+    private fun capture(change: () -> Unit): Bitmap {
+        val committed = CountDownLatch(1)
+        test.runOnMainSync {
+            change()
+            root.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }
+            root.invalidate()
+        }
+        check(committed.await(10, TimeUnit.SECONDS)) { "Window frame did not commit" }
+        val decor = activity.window.decorView
+        val pixels = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+        val copied = CountDownLatch(1)
+        var outcome = PixelCopy.ERROR_UNKNOWN
+        PixelCopy.request(activity.window, pixels, {
+            outcome = it
+            copied.countDown()
+        }, Handler(Looper.getMainLooper()))
+        if (!copied.await(10, TimeUnit.SECONDS) || outcome != PixelCopy.SUCCESS) {
+            pixels.recycle()
+            error("PixelCopy result=$outcome")
+        }
+        return pixels
+    }
+
+    private fun verifyRegisteredPixels(base: Bitmap, frame: Bitmap, origin: IntArray) {
+        val errors = mutableListOf<Int>()
+        for (x in -25..25 step 5) for (y in -25..25 step 5) {
+            val gx = origin[0] + WIDTH / 2 + x
+            val gy = origin[1] + HEIGHT / 2 + y
+            val a = base.getPixel(gx, gy)
+            val b = frame.getPixel(gx, gy)
+            errors.add(maxOf(abs(Color.red(a) - Color.red(b)), abs(Color.green(a) - Color.green(b))))
+        }
+        errors.sort()
+        val p90 = errors[errors.size * 9 / 10]
+        check(p90 <= 15) { "Menu core differs at fixed screen coordinates, p90=$p90" }
+    }
+
+    companion object {
+        private const val WIDTH = 260
+        private const val HEIGHT = 232
+    }
+}

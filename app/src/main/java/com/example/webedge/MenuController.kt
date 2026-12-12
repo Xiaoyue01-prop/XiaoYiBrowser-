@@ -441,14 +441,10 @@ internal class MenuController(
             foreground = GlassSystem.createBorder(GlassSystem.Preset.MENU_CARD.radiusDp, d, isNight())
         }
 
-        val glass = GlassSystem.createBlurView(
-            activity,
-            blurTarget,
-            GlassSystem.Preset.MENU_CARD,
-            d,
-            false,
-            rim = false
-        )
+        val glass = GlassSystem.createMenuBackdrop(activity, blurTarget, d) {
+            tabManager.getActive()?.takeUnless { it.isPrivate }?.webView
+        }
+        card.anchoredBackdrop = glass as? MenuGlassBackdropView
         glass.isClickable = false
         glass.isFocusable = false
         // Kính khớp chính xác kích thước thẻ, tránh phần blur chỉ phủ một dải bên phải.
