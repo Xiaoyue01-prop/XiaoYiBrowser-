@@ -63,8 +63,15 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
                 activity.setContentView(root)
             }
             val location = IntArray(2)
-            val base = capture { card.getLocationInWindow(location) }
+            val raw = capture {
+                card.getLocationInWindow(location)
+                card.visibility = View.INVISIBLE
+            }
+            val base = capture { card.visibility = View.VISIBLE }
             try {
+                val reference = stripeContrast(raw, location)
+                check(reference > 140) { "Missing reference stripes, contrast=$reference" }
+                verifyBlur(base, location, reference)
                 var states = 0
                 for (direction in 0 until 8) {
                     val angle = Math.PI * direction / 4
@@ -82,6 +89,7 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
                             card.animationMatrix = matrix
                         }
                         try {
+                            verifyBlur(frame, location, reference)
                             verifyRegisteredPixels(base, frame, location)
                             states++
                         } finally {
@@ -91,6 +99,7 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
                 }
                 report.putString("stream", "PASS Menu affine registration, $states rendered states")
             } finally {
+                raw.recycle()
                 base.recycle()
             }
             Activity.RESULT_OK
@@ -108,7 +117,7 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
             val pixels = IntArray(width * height) { index ->
                 val x = index % width
                 val y = index / width
-                Color.rgb(30 + 2 * x, 15 + y * 17 / 10, 30 + (2 * x + y) % 190)
+                Color.rgb(30 + 2 * x, 15 + y * 17 / 10, if (x % 8 < 4) 10 else 245)
             }
             setPixels(pixels, 0, width, 0, 0, width, height)
         }
@@ -134,6 +143,25 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
             error("PixelCopy result=$outcome")
         }
         return pixels
+    }
+
+    // A transparent shell also passes registration. Check high-frequency blue
+    // stripes independently of the low-frequency red/green coordinate ramps.
+    private fun stripeContrast(image: Bitmap, origin: IntArray): Int {
+        val y = origin[1] + HEIGHT / 2
+        val samples = (-24..24).map { dx ->
+            Color.blue(image.getPixel(origin[0] + WIDTH / 2 + dx, y))
+        }.sorted()
+        return samples[44] - samples[4]
+    }
+
+    private fun verifyBlur(image: Bitmap, origin: IntArray, reference: Int) {
+        val contrast = stripeContrast(image, origin)
+        check(contrast < reference * .55) { "Missing menu blur, contrast=$contrast raw=$reference" }
+        val red = (-32..32).map { dx ->
+            Color.red(image.getPixel(origin[0] + WIDTH / 2 + dx, origin[1] + HEIGHT / 2))
+        }
+        check(red.max() - red.min() > 30) { "Missing backdrop detail" }
     }
 
     private fun verifyRegisteredPixels(base: Bitmap, frame: Bitmap, origin: IntArray) {

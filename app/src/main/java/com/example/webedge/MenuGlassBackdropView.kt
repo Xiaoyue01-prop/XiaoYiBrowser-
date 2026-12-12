@@ -22,6 +22,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.webkit.WebView
 import eightbitlab.com.blurview.BlurTarget
+import eightbitlab.com.blurview.BlurView
 import eightbitlab.com.blurview.BlurViewFacade
 import eightbitlab.com.blurview.SummitBackdrop
 import kotlin.math.ceil
@@ -66,12 +67,14 @@ internal class MenuGlassBackdropView(
     private val sampleBounds = RectF()
     private val matrixValues = FloatArray(9)
     private val crop = Rect()
-    private val live = RenderNode("Summit Menu affine backdrop")
-    private val sourceNode = SummitBackdrop.displayList(target)
+    // Use the same managed hardware blur as the address pill. Its origin already
+    // coincides with the target after applying targetToGlass to this child.
+    private val sampler = object : BlurView(context) {
+        override fun getLocationOnScreen(outLocation: IntArray) = target.getLocationOnScreen(outLocation)
+    }
     private val texturePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var overlay = Color.TRANSPARENT
     private var radius = GlassSystem.GLASS_BLUR_RADIUS_DP * density
-    private var blur = blurEffect(radius)
     private var snapshot: Bitmap? = null
     private var alignmentValid = false
     private var activeSource: WebView? = null
@@ -98,15 +101,34 @@ internal class MenuGlassBackdropView(
         }
     }
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
+        layoutSampler()
         refreshAlignment()
         if (mode == MenuBackdropMode.GPU_OVERSCAN) refreshSource()
         true
     }
 
+    init {
+        sampler.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        addView(sampler)
+    }
+
+    // Noise and tint belong to the local lens, shared by live and cached frames.
+    override fun setupWith(rootView: BlurTarget): BlurViewFacade =
+        sampler.setupWith(rootView, 4f, false)
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        layoutSampler()
+    }
+
+    private fun layoutSampler() {
+        if (target.width > 0 && target.height > 0 &&
+            (sampler.width != target.width || sampler.height != target.height)) {
+            sampler.layout(0, 0, target.width, target.height)
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        // The stock controller remains available for software or missing target frames.
-        setBlurAutoUpdate(false)
         observer = viewTreeObserver.also { it.addOnPreDrawListener(preDraw) }
     }
 
@@ -115,7 +137,6 @@ internal class MenuGlassBackdropView(
         observer = null
         activeSource = null
         cancelCapture()
-        live.discardDisplayList()
         if (Log.isLoggable(LOG_TAG, Log.DEBUG)) {
             Log.d(LOG_TAG, "session=$mode captures=$captures successful=$successfulCaptures " +
                 "bufferSetups=$buffers lastTextureBytes=$capturedBytes lastCaptureMs=$lastCaptureMs")
@@ -143,11 +164,9 @@ internal class MenuGlassBackdropView(
     override fun setBlurRadius(radius: Float): BlurViewFacade {
         if (this.radius != radius) {
             this.radius = radius
-            blur = blurEffect(radius)
-            live.setRenderEffect(blur)
             cancelCapture()
         }
-        return super.setBlurRadius(radius)
+        return sampler.setBlurRadius(radius)
     }
 
     override fun setOverlayColor(color: Int): BlurViewFacade {
@@ -195,32 +214,27 @@ internal class MenuGlassBackdropView(
         }
     }
 
-    override fun draw(canvas: Canvas) {
-        // The morph pre-draw listener can run after the sampler listener.
-        if (canvas.isHardwareAccelerated) refreshAlignment(requestDraw = false)
-        if (!canvas.isHardwareAccelerated || !alignmentValid || !sourceNode.hasDisplayList()) {
-            recordBackend("legacy")
-            super.draw(canvas)
-            return
-        }
-        drawnMatrix.set(targetToGlass)
-        canvas.save()
-        canvas.clipRect(0, 0, width, height)
-        canvas.save()
-        canvas.concat(targetToGlass)
+    override fun dispatchDraw(canvas: Canvas) {
+        // A morph can update the card after our pre-draw listener ran.
+        refreshAlignment(requestDraw = false)
         val texture = snapshot
-        if (texture != null && !hasMovingContour && snapshotCoversSamples()) {
+        if (alignmentValid) drawnMatrix.set(targetToGlass)
+        if (canvas.isHardwareAccelerated && alignmentValid && texture != null &&
+            !hasMovingContour && snapshotCoversSamples()) {
             recordBackend("overscan")
+            canvas.save()
+            canvas.concat(targetToGlass)
             canvas.drawBitmap(texture, null, crop, texturePaint)
+            canvas.restore()
         } else {
             recordBackend("live")
-            ensureLiveNode()
-            canvas.drawRenderNode(live)
+            canvas.save()
+            if (alignmentValid) canvas.concat(targetToGlass)
+            super.dispatchDraw(canvas)
+            canvas.restore()
         }
-        canvas.restore()
         SummitBackdrop.drawNoise(canvas, context, width, height)
         if (overlay != Color.TRANSPARENT) canvas.drawColor(overlay)
-        canvas.restore()
     }
 
     private fun snapshotCoversSamples(): Boolean {
@@ -236,18 +250,6 @@ internal class MenuGlassBackdropView(
             (crop.top == 0 || sampleBounds.top - dy >= crop.top) &&
             (crop.right == target.width || sampleBounds.right + dx <= crop.right) &&
             (crop.bottom == target.height || sampleBounds.bottom + dy <= crop.bottom)
-    }
-
-    private fun ensureLiveNode() {
-        if (live.hasDisplayList() && live.width == target.width && live.height == target.height) return
-        live.setPosition(0, 0, target.width, target.height)
-        live.setRenderEffect(blur)
-        val canvas = live.beginRecording()
-        try {
-            canvas.drawRenderNode(sourceNode)
-        } finally {
-            live.endRecording()
-        }
     }
 
     private fun recordBackend(backend: String) {
@@ -369,7 +371,7 @@ internal class MenuGlassBackdropView(
         crop.set(floor(previousMenuBounds.left - padX).toInt(), floor(previousMenuBounds.top - padY).toInt(),
             ceil(previousMenuBounds.right + padX).toInt(), ceil(previousMenuBounds.bottom + padY).toInt())
         if (!crop.intersect(0, 0, target.width, target.height) || crop.isEmpty ||
-            crop.width().toLong() * crop.height() * 4 > MAX_TEXTURE_BYTES || !sourceNode.hasDisplayList()) return
+            crop.width().toLong() * crop.height() * 4 > MAX_TEXTURE_BYTES) return
         captures++
         val start = android.os.SystemClock.uptimeMillis()
         android.os.Trace.beginSection("SummitMenuOverscanCapture")
@@ -393,13 +395,15 @@ internal class MenuGlassBackdropView(
     }
 
     private fun captureTexture(): Bitmap? {
+        val sourceNode = SummitBackdrop.displayList(target)
+        if (!sourceNode.hasDisplayList()) return null
         val reader = ImageReader.newInstance(crop.width(), crop.height(), PixelFormat.RGBA_8888, 1,
             HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
         buffers++
         try {
             val node = RenderNode("Summit Menu overscan crop")
             node.setPosition(0, 0, crop.width(), crop.height())
-            node.setRenderEffect(blur)
+            node.setRenderEffect(blurEffect(radius))
             val recording = node.beginRecording()
             try {
                 recording.translate(-crop.left.toFloat(), -crop.top.toFloat())
