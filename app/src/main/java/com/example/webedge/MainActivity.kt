@@ -665,6 +665,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             openReader(null, pending.item, pending.originRect)
             return true
         }
+        override fun canCaptureEchoHistory(): Boolean = !isLockUiActive()
         override fun checkReaderHint(view: WebView, url: String) {
             if (HomePage.isHome(url)) return
             if (!store.readerHintEnabled || readerModeController?.isActive == true || urlBar.hasFocus()) return
@@ -701,7 +702,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     }
 
-    private val client: WebViewClient = BrowserWebViewClient(webClientHost)
+    private val client = BrowserWebViewClient(webClientHost)
 
     /** Tạo ChromeClient gắn với profile của WebView nguồn, kể cả popup đăng nhập. */
     private fun createChromeClient(owner: WebView?, isPrivateSource: () -> Boolean): WebChromeClient =
@@ -1049,6 +1050,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::pipController.isInitialized) pipController.trace("onResume")
         requestHighRefreshRate()
         if (isLockUiActive()) return
+        if (::web.isInitialized) {
+            val currentWeb = web
+            currentWeb.post { client.captureEchoHistory(currentWeb) }
+        }
         if (readerModeController?.isActive == true) {
             WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.statusBars())
         } else {
@@ -2127,6 +2132,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         LiveEventHub.setActiveTab(tab.id)
         // Nội dung riêng tư không được nằm lại trên notification/lock screen.
         if (tab.isPrivate) {
+            if (::menu.isInitialized) menu.dismissEchoHistory()
             ReaderLiveUpdate.cancel(this)
             ReaderSpeechService.stop(this)
         }
@@ -2169,7 +2175,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (target.url.isNullOrBlank()) {
             load(tab.url.ifBlank { store.homeUrl })
         } else {
-            if (target.progress >= 100) target.post { if (web === target) pageEdge.injectInsets() }
+            if (target.progress >= 100) target.post {
+                if (web === target) {
+                    pageEdge.injectInsets()
+                    client.captureEchoHistory(target)
+                }
+            }
             if (!urlBar.hasFocus()) showDomain()
             updateNav()
         }

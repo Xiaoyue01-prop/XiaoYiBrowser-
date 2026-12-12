@@ -1680,15 +1680,33 @@ internal class ReaderModeController(
         // Màu gốc của icon kính: tối trung tính, hệ kính tự đổi sang trắng khi tông là tối.
         private val ICON_BASE = Color.rgb(18, 18, 20)
 
-        /** Conservative in-page article extraction for the first UI prototype; source DOM is never modified. */
-        val EXTRACTION_SCRIPT: String = """
+        val EXTRACTION_SCRIPT: String = extractionScript(history = false)
+        val HISTORY_EXTRACTION_SCRIPT: String = extractionScript(history = true)
+
+        /** Background capture is stricter than opening Reader on demand. */
+        private fun extractionScript(history: Boolean): String = """
             (function() {
+              const history = $history;
               const clean = value => (value || '').replace(/\s+/g, ' ').trim();
+              const articleSel = 'article, [itemprop="articleBody"], .article-content, .post-content, .entry-content, .story-body';
               const selectors = ['article', 'main', '[role="main"]', '.article-content', '.post-content', '.entry-content', '.story-body'];
+              const junkSel = 'aside, nav, footer, form, [class*="related"], [id*="related"], [class*="recommend"], [class*="trending"], [class*="most-read"], [class*="newsletter"], [class*="share"], [class*="comment"]';
+              const historyJunkSel = junkSel + ', header, [hidden], [aria-hidden="true"], [role="navigation"], [data-ad], [data-ad-slot], .ad, .ads, .ad-container, .advertisement, [class*="sponsor" i], [id*="sponsor" i], [class*="advert" i], [id*="advert" i], [class*="promo" i], [class*="paywall" i]';
+              if (history && (location.protocol !== 'https:' ||
+                  document.querySelector('input[type="password" i], [autocomplete="one-time-code" i]'))) return null;
               let candidates = [];
-              selectors.forEach(selector => {
-                try { candidates = candidates.concat(Array.from(document.querySelectorAll(selector))); } catch (_) {}
-              });
+              if (history) {
+                const visible = node => node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible';
+                const eligible = node => visible(node) && !node.closest(historyJunkSel);
+                const articles = Array.from(document.querySelectorAll(articleSel)).slice(0, 24).filter(eligible);
+                candidates = articles.length ? articles :
+                  Array.from(document.querySelectorAll('main, [role="main"]')).slice(0, 8).filter(eligible);
+                if (!candidates.length) return null;
+              } else {
+                selectors.forEach(selector => {
+                  try { candidates = candidates.concat(Array.from(document.querySelectorAll(selector))); } catch (_) {}
+                });
+              }
               if (!candidates.length) candidates = [document.body];
               const score = node => {
                 if (!node) return 0;
@@ -1700,12 +1718,13 @@ internal class ReaderModeController(
               const root = candidates[0] || document.body;
               // Loại các đoạn không thuộc thân bài: khối bài liên quan/đề xuất/chia sẻ/bình luận nằm TRONG vùng chính,
               // đoạn nằm trong thẻ <a>, và đoạn gần như toàn là link (dòng giới thiệu bài khác).
-              const junkSel = 'aside, nav, footer, form, [class*="related"], [id*="related"], [class*="recommend"], [class*="trending"], [class*="most-read"], [class*="newsletter"], [class*="share"], [class*="comment"]';
               const isJunk = node => {
                 try {
                   if (node.closest('a')) return true;
-                  const box = node.closest(junkSel);
+                  const box = node.closest(history ? historyJunkSel : junkSel);
                   if (box && box !== root && root.contains(box)) return true;
+                  if (history && (!node.getClientRects().length || getComputedStyle(node).visibility !== 'visible' ||
+                      node.querySelector(historyJunkSel))) return true;
                 } catch (_) {}
                 const total = clean(node.innerText).length;
                 if (!total) return true;
@@ -1714,6 +1733,23 @@ internal class ReaderModeController(
                 return linked / total > 0.6;
               };
               const allParagraphs = Array.from(root.querySelectorAll ? root.querySelectorAll('p') : []);
+              if (history) {
+                const paragraphs = [];
+                let remaining = 12000;
+                for (const node of allParagraphs.slice(0, 240)) {
+                  if (remaining <= 0 || paragraphs.length >= 120) break;
+                  if (isJunk(node)) continue;
+                  const text = clean(node.innerText);
+                  if (text.length < 12) continue;
+                  const piece = text.slice(0, remaining);
+                  paragraphs.push(piece);
+                  remaining -= piece.length + 1;
+                }
+                const isArticle = root.matches(articleSel) ||
+                  document.querySelector('meta[property="og:type"][content="article" i]');
+                if (!paragraphs.length || (!isArticle && (paragraphs.length < 2 || remaining > 11840))) return null;
+                return JSON.stringify({ url: location.href, paragraphs: paragraphs });
+              }
               const keptNodes = allParagraphs.filter(node => !isJunk(node));
               // Nếu lọc quá tay (trang đặt tên class lạ) thì quay về danh sách đầy đủ.
               const useNodes = keptNodes.length >= 2 ? keptNodes : allParagraphs;
@@ -1731,6 +1767,17 @@ internal class ReaderModeController(
               return JSON.stringify({ title: title, author: author, source: location.hostname || '', language: (root.closest('[lang]') || document.documentElement).getAttribute('lang') || '', paragraphs: paragraphs });
             })();
         """.trimIndent()
+
+        fun parseHistoryText(raw: String?, url: String): String? = runCatching {
+            if (raw.isNullOrBlank() || raw.length > 160_000) return null
+            val decoded = JSONTokener(raw).nextValue() as? String ?: return null
+            val json = JSONObject(decoded)
+            if (json.optString("url") != url) return null
+            val paragraphs = json.getJSONArray("paragraphs")
+            require(paragraphs.length() in 1..120)
+            List(paragraphs.length()) { index -> paragraphs.getString(index) }
+                .joinToString("\n").take(12_000).takeIf { it.isNotBlank() }
+        }.getOrNull()
 
         fun parseJavascriptResult(raw: String?, fallbackUrl: String): ReaderArticle? = runCatching {
             if (raw.isNullOrBlank() || raw == "null") return null

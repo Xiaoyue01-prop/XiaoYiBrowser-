@@ -189,6 +189,18 @@ internal class MenuController(
             toast = host::toast, webView = { host.web }, openInNewTab = host::openInNewTab)
     }
 
+    private val echoSheetDelegate = lazy(LazyThreadSafetyMode.NONE) {
+        EchoHistorySheet(activity, store, d, isNight, fg, accent, ::canOpenEcho, host::openInNewTab)
+    }
+    private val echoSheet by echoSheetDelegate
+
+    private fun canOpenEcho(): Boolean =
+        !tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate == false
+
+    fun dismissEchoHistory() {
+        if (echoSheetDelegate.isInitialized()) echoSheet.dismiss()
+    }
+
     private val organizerDelegate = lazy(LazyThreadSafetyMode.NONE) {
         SmartOrganizerController(activity, tabManager, accent, host::toast)
     }
@@ -638,6 +650,7 @@ internal class MenuController(
         if (layer != null) root.removeView(layer)
         browserTools.dismiss()
         entrySheet.dismiss()
+        dismissEchoHistory()
         footballSheet.dismiss()
         notifyMeSheet.dismiss()
         linguaSheet.dismiss()
@@ -1317,6 +1330,9 @@ internal class MenuController(
         }
         entry("LiveSense", "Tỷ số bóng đá trực tiếp", Icons.FOOTBALL) { footballSheet.show() }
         entry("LinguaSense", "Quản lý model ngôn ngữ đã tải", Icons.TRANSLATE) { linguaSheet.showModels() }
+        if (canOpenEcho()) {
+            entry("Dư âm", "Tìm trong lịch sử duyệt web trên máy", Icons.HISTORY) { echoSheet.show() }
+        }
         if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
             entry("Smart Organizer", "Đề xuất nhóm tab bằng AI", Icons.TABS, organizer.menuStatus()) {
                 organizer.show { tabManager.syncGroupToActive() }

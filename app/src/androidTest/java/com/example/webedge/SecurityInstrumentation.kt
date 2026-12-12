@@ -13,16 +13,22 @@ class SecurityInstrumentation : Instrumentation() {
     private var opticalProbe: String? = null
     private var liveCapsuleProbe = false
     private var downloadArguments: Bundle? = null
+    private var echoHistoryProbe = false
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         opticalProbe = arguments?.getString("optical_glass")
         liveCapsuleProbe = arguments?.getString("live_capsule") == "1"
         downloadArguments = arguments?.takeIf { it.containsKey("download_probe") }
+        echoHistoryProbe = arguments?.getString("echo_history") == "1"
         start()
     }
 
     override fun onStart() {
+        if (echoHistoryProbe) {
+            EchoHistoryProbe(this).run()
+            return
+        }
         if (liveCapsuleProbe) {
             LiveCapsuleProbe(this).run()
             return
