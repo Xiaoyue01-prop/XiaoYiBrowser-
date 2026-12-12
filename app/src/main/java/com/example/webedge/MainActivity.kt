@@ -439,7 +439,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 prompt = prompt,
                 openerUrl = openerUrl
             )
-        }
+        },
+        openerPrompt = { downloadPromptController },
+        dockEdge = { dockEdge }
     )
 
     private val fileLauncher = registerForActivityResult(
@@ -1532,7 +1534,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             isNight = { GlassSystem.isDarkPage() },
             foregroundColor = fg,
             accentColor = accent,
-            topInset = { insetTop }
+            topInset = { insetTop },
+            dockEdge = { dockEdge }
         )
         readerModeController = ReaderModeController(
             activity = this,

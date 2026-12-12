@@ -25,7 +25,8 @@ class DownloadPromptController(
     private val foregroundColor: Int,
     private val accentColor: Int,
     private val topInset: () -> Int,
-    private val onQueueDrained: () -> Unit = {}
+    private val onQueueDrained: () -> Unit = {},
+    private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM }
 ) {
     private data class Prompt(
         val fileName: String,
@@ -191,6 +192,7 @@ class DownloadPromptController(
         }
         root.addView(card, params)
         activeView = card
+        CompactBanner.bind(root, card, dockEdge, dp(14))
         GlassSystem.observePageTone(card) { color ->
             cancelSurface?.setColor(GlassSystem.pageSheetButtonColor(color))
             cancelButton.invalidate()

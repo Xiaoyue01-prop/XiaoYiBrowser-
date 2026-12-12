@@ -11,9 +11,12 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -61,7 +64,9 @@ class PopupWindowController(
         }
     },
     private val attachDownloads: (WebView, String?, () -> DownloadPromptController?) -> Unit,
-    private val allowNested: Boolean = true
+    private val allowNested: Boolean = true,
+    private val openerPrompt: () -> DownloadPromptController? = { null },
+    private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM }
 ) {
     var webView: WebView? = null
         private set
@@ -72,8 +77,11 @@ class PopupWindowController(
     private var downloadPrompt: DownloadPromptController? = null
     private var closeAfterDownloadPrompt = false
     private var child: PopupWindowController? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var pendingPresentation: Runnable? = null
 
-    val isShowing: Boolean get() = dialog?.isShowing == true || child?.isShowing == true
+    // A not-yet-presented popup still owns its WebView and can be cancelled by Back/lock.
+    val isShowing: Boolean get() = webView != null || child?.isShowing == true
 
     fun owns(view: WebView): Boolean = webView === view || child?.owns(view) == true
 
@@ -95,7 +103,8 @@ class PopupWindowController(
     fun dismissDownloadPrompts() {
         child?.dismissDownloadPrompts()
         downloadPrompt?.dismissAll()
-        if (closeAfterDownloadPrompt) animateClose()
+        if (dialog?.isShowing != true && webView != null) close(immediate = true)
+        else if (closeAfterDownloadPrompt) animateClose()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -109,7 +118,9 @@ class PopupWindowController(
             val nested = child ?: PopupWindowController(
                 activity, mainWebView, chromeClient, openExternal, toast,
                 webViewContext, isNight, configureWebViewForSource, attachDownloads,
-                allowNested = false
+                allowNested = false,
+                openerPrompt = { downloadPrompt.takeIf { dialog?.isShowing == true && !closing } },
+                dockEdge = dockEdge
             ).also { child = it }
             return nested.create(resultMsg, sourceView, isUserGesture)
         }
@@ -130,6 +141,12 @@ class PopupWindowController(
             userAgentString = mainSettings.userAgentString
         }
         popup.webChromeClient = chromeClient(source)
+        val downloadPolicy = PopupDownloadPolicy()
+        var presentSheet: () -> Unit = {}
+        popup.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) downloadPolicy.onInteraction()
+            false
+        }
 
         // --- Màu theo giao diện ---
         // Popup sheet is an opaque native surface; choose its palette from the active webpage,
@@ -249,7 +266,11 @@ class PopupWindowController(
                 injectHeaderSpace(view)
             }
 
-            override fun onPageCommitVisible(view: WebView, url: String) = injectHeaderSpace(view)
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                downloadPolicy.onCommit(url)
+                injectHeaderSpace(view)
+                if (downloadPolicy.hasCommittedPage) presentSheet()
+            }
 
             override fun onPageFinished(view: WebView, url: String) {
                 updateTitle(view, url)
@@ -266,7 +287,10 @@ class PopupWindowController(
                 openExternal(url, view, false)
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) toast("Không tải được cửa sổ đăng nhập (${error.errorCode})")
+                if (request.isForMainFrame) {
+                    presentSheet()
+                    toast("Không tải được cửa sổ đăng nhập (${error.errorCode})")
+                }
             }
         }
 
@@ -302,11 +326,31 @@ class PopupWindowController(
             topInset = { 0 },
             onQueueDrained = {
                 if (dialog === dlg && closeAfterDownloadPrompt) animateClose()
-            }
+            },
+            dockEdge = dockEdge
         )
         downloadPrompt = localPrompt
         attachDownloads(popup, openerUrl) {
-            localPrompt.takeIf { webView === popup && dialog === dlg && dlg.isShowing && !closing }
+            if (webView !== popup || dialog !== dlg || closing ||
+                !BrowserLockPolicy.allowBrowserWindow(activity)) {
+                null
+            } else {
+                // DownloadController has already captured URL, profile cookies and referrer.
+                // Route a download-only window to its opener before disposing of the WebView.
+                val parentPrompt = openerPrompt()
+                if (downloadPolicy.shouldUseOpener(parentPrompt != null, localPrompt.hasPending())) {
+                    downloadPolicy.onHandoff()
+                    cancelPendingPresentation()
+                    // Do not destroy a WebView from inside its own DownloadListener callback.
+                    handler.post {
+                        if (webView === popup && dialog === dlg) close(immediate = true)
+                    }
+                    parentPrompt
+                } else {
+                    presentSheet()
+                    localPrompt.takeIf { dlg.isShowing }
+                }
+            }
         }
         dlg.window?.let { BrowserSheetMotion.configureWindow(it, root, night) }
         dlg.setOnDismissListener {
@@ -326,36 +370,60 @@ class PopupWindowController(
         scrim = scrimView
         closing = false
         (activity as? BiometricBrowserActivity)?.registerBrowserWindow(dlg) { close(immediate = true) }
-        dlg.show()
-        GlassSystem.bindForegroundRoot(root)
-        GlassSystem.observePageTone(root) { color ->
-            val dark = GlassSystem.isDarkPage(color)
-            val foregroundColor = GlassSystem.pagePrimaryText(color)
-            sheetView.background = ColorDrawable(GlassSystem.pageSurfaceColor(color))
-            titleView.setTextColor(foregroundColor)
-            closeBtn.setImageDrawable(PathIcon(Icons.CLOSE, foregroundColor))
-            closeBtn.background = ovalDrawable(GlassSystem.pageSheetButtonColor(color))
-            (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
-            dlg.window?.let { BrowserSheetMotion.configureWindow(it, root, dark) }
-            sheetView.invalidate()
-        }
-        dlg.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        // Dialog decor có thể phát insets sau show; đồng bộ cùng sheet công cụ.
-        ViewCompat.requestApplyInsets(root)
-        root.post {
-            if (closing) return@post
+        presentSheet = present@{
+            if (dialog !== dlg || webView !== popup || closing || dlg.isShowing ||
+                downloadPolicy.handedOff) return@present
+            cancelPendingPresentation()
+            if (activity.isFinishing || activity.isDestroyed || !BrowserLockPolicy.allowBrowserWindow(activity)) {
+                close(immediate = true)
+                return@present
+            }
+            dlg.show()
+            GlassSystem.bindForegroundRoot(root)
+            GlassSystem.observePageTone(root) { color ->
+                val dark = GlassSystem.isDarkPage(color)
+                val foregroundColor = GlassSystem.pagePrimaryText(color)
+                sheetView.background = ColorDrawable(GlassSystem.pageSurfaceColor(color))
+                titleView.setTextColor(foregroundColor)
+                closeBtn.setImageDrawable(PathIcon(Icons.CLOSE, foregroundColor))
+                closeBtn.background = ovalDrawable(GlassSystem.pageSheetButtonColor(color))
+                (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
+                dlg.window?.let { BrowserSheetMotion.configureWindow(it, root, dark) }
+                sheetView.invalidate()
+            }
+            dlg.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            // Dialog decor có thể phát insets sau show; đồng bộ cùng sheet công cụ.
             ViewCompat.requestApplyInsets(root)
-            detents.show()
+            root.post {
+                if (closing || dialog !== dlg || !dlg.isShowing) return@post
+                ViewCompat.requestApplyInsets(root)
+                detents.show()
+            }
+        }
+        // A fast download never needs a window. Real pages present on commit; a bounded
+        // fallback preserves slow logins and script-generated/about:blank popup content.
+        pendingPresentation = Runnable { presentSheet() }.also {
+            handler.postDelayed(it, PopupDownloadPolicy.PRESENTATION_GRACE_MS)
         }
         transport.webView = popup
         resultMsg?.sendToTarget()
         return true
     }
 
+    private fun cancelPendingPresentation() {
+        pendingPresentation?.let { handler.removeCallbacks(it) }
+        pendingPresentation = null
+    }
+
     /** Sheet trượt xuống và lớp tối mờ đi rồi mới đóng hộp thoại. [velocity]: vận tốc kéo xuống (px/giây) để nối mạch với tay. */
     private fun animateClose(velocity: Float = 0f) {
         val dlg = dialog ?: return
         if (closing) return
+        if (!dlg.isShowing) {
+            close(immediate = true)
+            return
+        }
+        cancelPendingPresentation()
         closing = true
         closeAfterDownloadPrompt = false
         webView?.setDownloadListener(null)
@@ -367,12 +435,14 @@ class PopupWindowController(
     /** [immediate] = true: đóng ngay không animation (khi Activity đang bị huỷ). */
     /** Hủy WebView popup NGAY. Idempotent: dùng cho cả dismiss listener lẫn close(immediate). */
     private fun releasePopup() {
+        cancelPendingPresentation()
         val popup = webView ?: return
         webView = null
         closeAfterDownloadPrompt = false
         downloadPrompt?.dismissAll()
         downloadPrompt = null
         popup.setDownloadListener(null)
+        popup.setOnTouchListener(null)
         runCatching { popup.stopLoading() }
         (popup.parent as? ViewGroup)?.removeView(popup)
         popup.webChromeClient = WebChromeClient()
