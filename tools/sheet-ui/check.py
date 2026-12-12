@@ -58,4 +58,24 @@ class SheetUI(unittest.TestCase):
         for a,b in [((255,255,255),(25,26,30)),((63,65,73),(202,204,212)),((224,225,230),(82,82,88))]:
             x,y=sorted((lum(a),lum(b)))
             self.assertGreater((y+.05)/(x+.05),4.5)
+    def test_centered_safe_margins_shared(self):
+        motion=read('BrowserSheetMotion')
+        self.assertIn('val side = maxOf(bars.left, bars.right)',motion)
+        self.assertIn('lp.leftMargin = side',motion)
+        self.assertIn('lp.rightMargin = side',motion)
+        self.assertIn('lp.bottomMargin = 0',motion)
+        self.assertIn('LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS',motion)
+        for name in ('BrowserBottomSheet','PopupWindowController','OverlayBrowserActivity'):
+            source=read(name)
+            self.assertIn('BrowserSheetMotion.applyCenteredSafeMargins(sheetLp, bars, dp(BrowserSheetMotion.TOP_MARGIN_DP))',source)
+            self.assertNotIn('sheetLp.leftMargin = bars.left',source)
+            self.assertNotIn('sheetLp.rightMargin = bars.right',source)
+    def test_centered_safe_margin_geometry(self):
+        for width,left,right in ((1536,0,77),(1536,77,0),(800,0,0),(2560,48,24),(1080,0,0),(1920,70,70)):
+            side=max(left,right)
+            sheet_left,sheet_right=side,width-side
+            self.assertGreater(sheet_right,sheet_left)
+            self.assertEqual(sheet_left+sheet_right,width)
+            self.assertGreaterEqual(sheet_left,left)
+            self.assertLessEqual(sheet_right,width-right)
 if __name__=='__main__': unittest.main(verbosity=2)

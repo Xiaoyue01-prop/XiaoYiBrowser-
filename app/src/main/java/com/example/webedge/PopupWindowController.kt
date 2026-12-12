@@ -302,9 +302,7 @@ class PopupWindowController(
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            sheetLp.topMargin = bars.top + dp(BrowserSheetMotion.TOP_MARGIN_DP)
-            sheetLp.leftMargin = bars.left
-            sheetLp.rightMargin = bars.right
+            BrowserSheetMotion.applyCenteredSafeMargins(sheetLp, bars, dp(BrowserSheetMotion.TOP_MARGIN_DP))
             sheetView.layoutParams = sheetLp
             // Edge-to-edge: trang tràn xuống sát đáy, chỉ nhường chỗ khi bàn phím hiện (ime.bottom đã gồm cả thanh điều hướng).
             detents.onInsets(ime.bottom)

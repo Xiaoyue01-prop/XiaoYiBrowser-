@@ -261,10 +261,7 @@ class BrowserBottomSheet(
             // Đồng bộ chính xác với PopupWindowController (PopupWindowController.kt):
             // scrim phủ toàn cửa sổ, sheet bắt đầu ngay dưới status bar một khoảng
             // nhỏ, còn phần đáy kéo xuyên qua navigation bar như popup Summit.
-            sheetLp.topMargin = bars.top + dp(BrowserSheetMotion.TOP_MARGIN_DP)
-            sheetLp.leftMargin = bars.left
-            sheetLp.rightMargin = bars.right
-            sheetLp.bottomMargin = 0
+            BrowserSheetMotion.applyCenteredSafeMargins(sheetLp, bars, dp(BrowserSheetMotion.TOP_MARGIN_DP))
             sheet.layoutParams = sheetLp
             // Chỉ nhường vùng bàn phím; không đẩy nội dung lên khỏi navigation bar.
             detents.onInsets(ime.bottom)

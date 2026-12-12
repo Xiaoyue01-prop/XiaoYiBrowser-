@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import androidx.core.graphics.Insets
 import androidx.core.view.WindowCompat
 import androidx.dynamicanimation.animation.DynamicAnimation
 
@@ -206,6 +207,15 @@ internal object BrowserSheetMotion {
         scrim.postDelayed({ if (dialog.isShowing) dialog.dismiss() }, CLOSE_FALLBACK_MS)
     }
 
+    /** Keep the whole sheet centered in the window, even with a one-sided cutout/nav bar. */
+    fun applyCenteredSafeMargins(lp: ViewGroup.MarginLayoutParams, bars: Insets, topGap: Int) {
+        val side = maxOf(bars.left, bars.right)
+        lp.topMargin = bars.top + topGap
+        lp.leftMargin = side
+        lp.rightMargin = side
+        lp.bottomMargin = 0
+    }
+
     /** Cấu hình trong suốt/edge-to-edge giống nhau cho mọi cửa sổ sheet của Summit. */
     fun configureWindow(window: Window, contentRoot: View, isNight: Boolean) {
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -213,6 +223,12 @@ internal object BrowserSheetMotion {
         window.setWindowAnimations(0)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // Measure the root against the full window rather than a one-sided cutout letterbox.
+        val attrs = window.attributes
+        if (attrs.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
+            attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            window.attributes = attrs
+        }
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
         window.isStatusBarContrastEnforced = false
