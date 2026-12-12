@@ -29,6 +29,8 @@ class DockLayoutTest {
         assertEquals(LandscapeDockPreference.RIGHT, LandscapeDockPreference.fromStored(null))
         assertEquals(LandscapeDockPreference.RIGHT, LandscapeDockPreference.fromStored("unknown"))
         assertEquals(LandscapeDockPreference.AUTO, LandscapeDockPreference.fromStored("AUTO"))
+        assertEquals(LandscapeDockPreference.RIGHT, LandscapeDockPreference.fromStored("LEFT"))
+        assertEquals(LandscapeDockPreference.RIGHT, LandscapeDockPreference.fromStored("RIGHT"))
     }
 
     @Test fun keepsTheSameEdgeSpacingWithANonIntersectingCutout() {

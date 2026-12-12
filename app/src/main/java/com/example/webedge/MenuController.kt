@@ -2024,18 +2024,18 @@ internal class MenuController(
         }
 
         addRow("Công cụ tìm kiếm", engines[store.searchEngine], fg) { chooseEngine() }
-        val dockPreference = store.landscapeDockPreference
-        val dockLabel = dockPreference.label
-        addRow("Vị trí thanh công cụ khi xoay ngang", dockLabel, fg) { chooseLandscapeDock() }
-        addRow("Test Live Update", "DEMO", fg) { showNotifyMeProbe() }
-        // Available in trial/release too; no debug signing, ADB or system log permission required.
-        addRow("Rotation Lab", if (host.rotationRecording()) "ĐANG ĐO" else "DEBUG", fg) { showRotationLab() }
-        addRow("Smart Grip Lab", if (host.gripStatus().recording) "ĐANG ĐO" else "LAB", fg) { showSmartGripLab() }
-        // Selection Lab is declared and compiled only in the debug source set.
+        addSwitchRow("Tầm với thông minh", store.landscapeDockPreference == LandscapeDockPreference.AUTO) { enabled ->
+            store.landscapeDockPreference = if (enabled) LandscapeDockPreference.AUTO else LandscapeDockPreference.RIGHT
+            host.onLandscapeDockChanged()
+        }
+        // Keep diagnostics available in Debug only, not in the signed trial/release APK.
         if ((activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            addRow("Test Live Update", "DEMO", fg) { showNotifyMeProbe() }
+            addRow("Rotation Lab", if (host.rotationRecording()) "ĐANG ĐO" else "DEBUG", fg) { showRotationLab() }
+            addRow("Smart Grip Lab", if (host.gripStatus().recording) "ĐANG ĐO" else "LAB", fg) { showSmartGripLab() }
+            // Selection Lab is declared and compiled only in the debug source set.
             addRow("Selection Lab", "DEBUG", fg) { openSelectionLab() }
         }
-
 
         val autofillLabel = autofillServiceLabel()
         addRow("Mật khẩu & tự điền", autofillLabel ?: "Chưa bật", fg, detail = if (autofillLabel == null) {
@@ -2206,27 +2206,6 @@ internal class MenuController(
                 }
             }
         }
-    }
-
-    private fun chooseLandscapeDock() {
-        val p = makePanel("Vị trí thanh công cụ khi xoay ngang", null, 340) { showSettings() }
-        val current = store.landscapeDockPreference
-        for (side in LandscapeDockPreference.entries) {
-            val selected = current == side
-            val label = if (side == LandscapeDockPreference.AUTO) "Tự động (Tầm với thông minh)" else side.label
-            val row = createChoiceRow(activity, d, label, selected) {
-                store.landscapeDockPreference = side
-                if (!host.onLandscapeDockChanged()) showSettings()
-            }
-            p.body.addView(row, LinearLayout.LayoutParams(-1, dp(52)))
-        }
-        p.body.addView(TextView(activity).apply {
-            text = "Tự động đặt thanh công cụ về phía bạn thường vuốt dọc trong tab thường."
-            textSize = 13f
-            styleSecondary(this)
-            setPadding(dp(20), dp(8), dp(20), dp(12))
-        })
-        showPanel(p)
     }
 
     private fun chooseEngine() {

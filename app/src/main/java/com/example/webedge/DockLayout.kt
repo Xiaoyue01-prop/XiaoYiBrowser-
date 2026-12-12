@@ -11,7 +11,8 @@ internal enum class LandscapeDockPreference(val label: String) {
 
     companion object {
         fun fromStored(value: String?): LandscapeDockPreference =
-            entries.firstOrNull { it.name == value } ?: RIGHT
+            // Settings now exposes only AUTO and fixed RIGHT. Legacy fixed LEFT becomes RIGHT.
+            if (value == AUTO.name) AUTO else RIGHT
     }
 }
 
