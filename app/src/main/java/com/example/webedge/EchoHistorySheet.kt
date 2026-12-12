@@ -21,7 +21,6 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -153,13 +152,16 @@ internal class EchoHistorySheet(
             isForceDarkAllowed = false
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-            setPadding(dp(16), dp(8), dp(16), dp(12))
+            descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            setPadding(0, dp(8), 0, 0)
         }
         // This subtree owns its contrast, including spans and recycled rows.
         GlassSystem.preserveForegroundPalette(page)
         val query = MutableStateFlow("" to 0L)
+        // A single scrolling surface, including search and status, just like other Sense sheets.
+        val listHeader = column()
         val intro = label(13f).apply { text = "Những điều từng đọc, chưa hẳn đã quên."; gravity = Gravity.CENTER }
-        page.addView(intro, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        listHeader.addView(intro, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
         val search = row().apply { minimumHeight = dp(52); setPadding(dp(14), 0, dp(4), 0) }
         val searchIcon = icon()
         search.addView(searchIcon, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(9) })
@@ -191,12 +193,12 @@ internal class EchoHistorySheet(
         }
         AnimationSystem.press(clear, Constants.PRESS_SCALE_BTN)
         search.addView(clear, LinearLayout.LayoutParams(dp(48), dp(48)))
-        page.addView(search, LinearLayout.LayoutParams(-1, -2))
+        listHeader.addView(search, LinearLayout.LayoutParams(-1, -2))
         val count = label(12f, true).apply {
             text = "Đang tải ký ức…"
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        page.addView(count, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18); bottomMargin = dp(9); marginStart = dp(4) })
+        listHeader.addView(count, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18); bottomMargin = dp(9); marginStart = dp(4) })
         val rows = object : BaseAdapter() {
             var entries: List<Result> = emptyList()
             var currentRequest = "" to 0L
@@ -205,24 +207,6 @@ internal class EchoHistorySheet(
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
                 (convertView as? ResultRow ?: ResultRow()).apply { bind(getItem(position), currentRequest.first, tone) }
-        }
-        val results = ListView(activity).apply {
-            adapter = rows
-            divider = null
-            dividerHeight = 0
-            setSelector(android.R.color.transparent)
-            cacheColorHint = Color.TRANSPARENT
-            isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            clipToPadding = false
-            setOnItemClickListener { _, _, position, _ ->
-                val entry = rows.entries.getOrNull(position)?.entry
-                if (allowed() && rows.currentRequest == query.value && entry != null && store.hasEchoVisit(entry)) {
-                    hideKeyboard(input)
-                    dismiss()
-                    openUrl(entry.url)
-                }
-            }
         }
         val emptyIcon = icon()
         val emptyTitle = label(16f, true).apply { gravity = Gravity.CENTER }
@@ -236,28 +220,33 @@ internal class EchoHistorySheet(
             addView(emptyTitle, LinearLayout.LayoutParams(-1, -2))
             addView(emptyDetail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
-        val content = FrameLayout(activity).apply {
-            addView(results, FrameLayout.LayoutParams(-1, -1))
-            addView(empty, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        }
-        page.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
-        // Keep the privacy footer out of the way while typing or in a short landscape window.
-        val privacy = row().apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) }
-        val shield = icon()
-        val privacyText = label(11f).apply { text = "Dữ liệu tìm kiếm chỉ ở trên thiết bị" }
-        privacy.addView(shield, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) })
-        privacy.addView(privacyText, LinearLayout.LayoutParams(-2, -2))
-        // Last child is the standard inset recipient of BrowserBottomSheet.
-        page.addView(privacy, LinearLayout.LayoutParams(-1, -2))
-        page.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-            if (bottom - top != oldBottom - oldTop) {
-                val short = bottom - top < dp(360)
-                intro.visibility = if (short) View.GONE else View.VISIBLE
-                // Retain the footer container to receive system-bar padding even when its contents hide.
-                shield.visibility = if (short) View.GONE else View.VISIBLE
-                privacyText.visibility = if (short) View.GONE else View.VISIBLE
+        listHeader.addView(empty, LinearLayout.LayoutParams(-1, -2))
+        val results = ListView(activity).apply {
+            divider = null
+            dividerHeight = 0
+            setSelector(android.R.color.transparent)
+            cacheColorHint = Color.TRANSPARENT
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            clipToPadding = false
+            setPadding(dp(16), 0, dp(16), 0)
+            setItemsCanFocus(true)
+            // Register the non-selectable header before the adapter. Its search field remains focusable.
+            addHeaderView(listHeader, null, false)
+            adapter = rows
+            setOnItemClickListener { _, _, position, _ ->
+                val entry = rows.entries.getOrNull(position - headerViewsCount)?.entry
+                if (allowed() && rows.currentRequest == query.value && entry != null && store.hasEchoVisit(entry)) {
+                    hideKeyboard(input)
+                    dismiss()
+                    openUrl(entry.url)
+                }
             }
         }
+        // BrowserBottomSheet applies the overlay header fade and navigation inset to this list,
+        // not to a fixed footer. At rest the last row clears the navigation bar; while scrolling
+        // cards can pass through both the top and bottom edges of the sheet.
+        page.addView(results, LinearLayout.LayoutParams(-1, 0, 1f))
         fun paint(color: Int?) {
             tone = color
             val primary = GlassSystem.pagePrimaryText(color)
@@ -268,11 +257,10 @@ internal class EchoHistorySheet(
             input.setTextColor(primary)
             input.setHintTextColor(secondary)
             input.textCursorDrawable?.setTint(primary)
-            listOf(intro, count, emptyDetail, privacyText).forEach { it.setTextColor(secondary) }
+            listOf(intro, count, emptyDetail).forEach { it.setTextColor(secondary) }
             emptyTitle.setTextColor(primary)
             emptyIcon.background = fill(SenseSheetStyle.cardColor(color), 18)
             emptyIcon.setImageDrawable(PathIcon(if (query.value.first.isBlank()) Icons.HISTORY else Icons.SEARCH, primary))
-            shield.setImageDrawable(PathIcon(Icons.SHIELD, secondary))
             rows.notifyDataSetChanged()
         }
         input.doAfterTextChanged {
@@ -282,7 +270,6 @@ internal class EchoHistorySheet(
             clear.visibility = if (next.isEmpty()) View.INVISIBLE else View.VISIBLE
             // Keep the layout stable while typing; the click guard rejects stale rows.
             count.text = "Đang tìm…"
-            results.alpha = .45f
             empty.visibility = View.GONE
         }
         paint(tone)
@@ -313,19 +300,15 @@ internal class EchoHistorySheet(
                     return@collect
                 }
                 if (query.value != request) return@collect
-                val changedQuery = rows.currentRequest != request
                 rows.currentRequest = request
                 rows.entries = matches.filter { store.hasEchoVisit(it.entry) }
-                rows.notifyDataSetChanged()
-                if (changedQuery) results.setSelection(0)
                 count.text = if (text.isBlank()) "Đã ghé thăm · ${rows.count} trang" else "${rows.count} kết quả"
                 emptyTitle.text = if (text.isBlank()) "Chưa có ký ức" else "Không tìm thấy kết quả"
                 emptyDetail.text = if (text.isBlank()) "Những trang bạn ghé thăm sẽ xuất hiện ở đây."
                     else "Thử một từ khóa ngắn hơn hoặc một từ bạn nhớ trong bài viết."
                 emptyIcon.setImageDrawable(PathIcon(if (text.isBlank()) Icons.HISTORY else Icons.SEARCH, GlassSystem.pagePrimaryText(tone)))
                 empty.visibility = if (rows.count == 0) View.VISIBLE else View.GONE
-                results.alpha = 1f
-                results.visibility = if (rows.count == 0) View.INVISIBLE else View.VISIBLE
+                rows.notifyDataSetChanged()
             }
         }
     }

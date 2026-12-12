@@ -16,6 +16,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
@@ -132,8 +133,9 @@ class BrowserBottomSheet(
         root.addView(sheet, sheetLp)
 
         // Nền sheet đặc; header nằm trên vùng cuộn, không lấy hình từ website.
-        // Chỉ dùng header đặc dự phòng nếu nội dung không có ScrollView chính.
-        val primaryScroll = (content as? ViewGroup)?.getChildAt(0) as? ScrollView
+        // Chỉ dùng header đặc dự phòng nếu nội dung không có vùng cuộn chính (ScrollView/ListView).
+        val primaryScroll = (content as? ViewGroup)?.getChildAt(0)
+            ?.takeIf { it is ScrollView || it is ListView } as? ViewGroup
         val headerPx = dp(8) + dp(5) + dp(56)
         val fadeExtraPx = (GlassSystem.TOP_FADE_EXTRA_DP * density).toInt()
         val dragZone = LinearLayout(activity).apply {
