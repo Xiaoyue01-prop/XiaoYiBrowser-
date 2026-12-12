@@ -6,6 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -786,6 +788,11 @@ class EntryListSheet(
         private var dragging = false
         private var tracker: VelocityTracker? = null
         private var actions: View? = null
+        // This effect is scoped to History's title/domain pills, not every swipeable sheet.
+        private val fuseHistory = key == "history"
+        private var fusionProgress = 0f
+        private val fusionShape by lazy { HistorySwipeFusionShape() }
+        private val fusionPaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG) }
         private var heightAnim: AnimationSystem.FloatSpringHandle? = null
 
         init {
@@ -804,14 +811,86 @@ class EntryListSheet(
             applyProgress(front.translationX)
         }
 
-        /** Hai nút phía sau hiện dần và phồng lên theo độ kéo; lúc nghỉ ẩn hẳn nên mép viên thuốc không lộ nút. */
+        /** The same translation drives finger motion and spring recovery; no second animator. */
         private fun applyProgress(tx: Float) {
             val a = actions ?: return
-            val p = (-tx / actionsWidth).coerceIn(0f, 1.15f)
-            a.alpha = (p * 1.8f).coerceIn(0f, 1f)
-            val s = 0.65f + 0.35f * p
-            a.scaleX = s
-            a.scaleY = s
+            val p = (-tx / actionsWidth).coerceIn(0f, 1f)
+            if (!fuseHistory) {
+                val legacy = (-tx / actionsWidth).coerceIn(0f, 1.15f)
+                a.alpha = (legacy * 1.8f).coerceIn(0f, 1f)
+                a.scaleX = 0.65f + 0.35f * legacy
+                a.scaleY = a.scaleX
+                return
+            }
+            val box = a as? LinearLayout ?: return
+            box.clipChildren = false
+            box.clipToPadding = false
+            fusionProgress = p
+            box.visibility = if (p > 0f) View.VISIBLE else View.INVISIBLE
+            box.importantForAccessibility = if (p >= .85f) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            // Both buttons emerge from the pill's trailing cap and reach their original slots.
+            // Keep the actual clickable views at the animated locations, including the menu anchor.
+            val edge = front.right - actionsWidth * p
+            val actualEdge = front.right + tx
+            val scale = .65f + .35f * p
+            val merge = fusionAmount(p)
+            for (i in 0 until box.childCount) {
+                val b = box.getChildAt(i)
+                val radius = b.width * .5f
+                val end = box.left + b.left + radius
+                val origin = front.right - actionsWidth - radius
+                val center = edge - radius + (end - origin) * p
+                b.translationX = center - end
+                b.scaleX = scale
+                b.scaleY = scale
+                b.alpha = smooth((center - actualEdge + radius * .15f) / (radius * .9f).coerceAtLeast(1f))
+                b.background?.alpha = ((1f - merge) * 255f).toInt()
+                b.isClickable = p >= .85f
+            }
+            invalidate()
+        }
+
+        private fun smooth(value: Float): Float {
+            val t = value.coerceIn(0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
+
+        private fun fusionAmount(p: Float): Float = smooth(p / .08f) * (1f - smooth((p - .84f) / .16f))
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            if (fuseHistory) applyProgress(front.translationX)
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            val box = actions as? LinearLayout
+            val amount = fusionAmount(fusionProgress)
+            if (fuseHistory && box != null && box.childCount == 2 && amount > 0f && front.width > 0) {
+                val l = front.left + front.translationX + front.pivotX * (1f - front.scaleX)
+                val t = front.top + front.pivotY * (1f - front.scaleY)
+                val r = l + front.width * front.scaleX
+                val b = t + front.height * front.scaleY
+                val first = box.getChildAt(0)
+                val second = box.getChildAt(1)
+                fun cx(v: View) = box.left + v.left + v.width * .5f + v.translationX
+                fun cy(v: View) = box.top + v.top + v.height * .5f
+                val path = fusionShape.update(l, t, r, b,
+                    cx(first), cy(first), first.width * first.scaleX * .5f,
+                    cx(second), cy(second), second.width * second.scaleX * .5f,
+                    dp(12).toFloat())
+                fusionPaint.style = Paint.Style.FILL
+                fusionPaint.color = cardColor
+                fusionPaint.alpha = 255
+                canvas.drawPath(path, fusionPaint)
+                // A single optical outline around the merged contour (no internal divider).
+                fusionPaint.style = Paint.Style.STROKE
+                fusionPaint.strokeWidth = density.coerceAtLeast(1f)
+                fusionPaint.color = GlassSystem.pagePrimaryText()
+                fusionPaint.alpha = (36 * amount).toInt()
+                canvas.drawPath(path, fusionPaint)
+            }
+            super.dispatchDraw(canvas)
         }
 
         fun setOpen(open: Boolean, animate: Boolean, velocity: Float = 0f) {

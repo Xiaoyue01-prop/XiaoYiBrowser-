@@ -6,7 +6,7 @@ class SheetUI(unittest.TestCase):
     def test_scroll_header_initial_clearance(self):
         s=read('BrowserBottomSheet')
         self.assertIn('val headerPx = dp(8) + dp(5) + dp(56)',s)
-        self.assertIn('val fadeExtraPx = (GlassSystem.TOP_FADE_EXTRA_DP * density).toInt()',s)
+        self.assertIn('val fadeExtraPx = dp(20)',s)
         self.assertIn('scroll.paddingTop + content.paddingTop + headerPx + fadeExtraPx',s)
         self.assertIn('content.setPadding(content.paddingLeft, 0, content.paddingRight, content.paddingBottom)',s)
         self.assertIn('scroll.clipToPadding = false',s)
@@ -14,8 +14,10 @@ class SheetUI(unittest.TestCase):
     def test_header_fade_is_content_only(self):
         s=read('BrowserBottomSheet')
         self.assertIn('if (primaryScroll == null) setBackgroundColor(GlassSystem.pageSurfaceColor())',s)
-        self.assertIn('GlassSystem.createTopFade(activity, night, GlassSystem.pageSurfaceColor())',s)
-        self.assertIn('topFade?.background = GlassSystem.topFadeGradient(dark, GlassSystem.pageSurfaceColor(color))',s)
+        self.assertIn('background = sheetHeaderFade()',s)
+        self.assertIn('topFade?.background = sheetHeaderFade(GlassSystem.pageSurfaceColor(color))',s)
+        self.assertIn('intArrayOf(color, color, rgb)',s)
+        self.assertIn('headerPx.toFloat() / (headerPx + fadeExtraPx)',s)
         self.assertNotIn('GlassSystem.applyEdgeBlur(',s)
         self.assertNotIn('GlassSystem.applyTopFade(',s)
         self.assertLess(s.index('sheet.addView(content, contentLp)'), s.index('sheet.addView(it, FrameLayout.LayoutParams(-1, headerPx + fadeExtraPx, Gravity.TOP))'))
@@ -26,7 +28,7 @@ class SheetUI(unittest.TestCase):
     def test_header_padding_covers_gradient_at_rest(self):
         for density in (1, 1.5, 2, 2.625, 3.5, 4):
             header=sum(int(v*density) for v in (8,5,56))
-            fade=int(16*density)
+            fade=int(20*density)
             for page_pad in (0, int(10*density)):
                 first_content=header+fade+page_pad
                 self.assertGreaterEqual(first_content,header+fade)
@@ -45,7 +47,7 @@ class SheetUI(unittest.TestCase):
     def test_tabs_only_top_gradient_and_keep_bottom_padding(self):
         s=read('TabSwitcherController')
         self.assertEqual(s.count('GlassSystem.createTopFade('),1)
-        self.assertIn('statusFade.background = GlassSystem.topFadeGradient(dark)',s)
+        self.assertIn('statusFade.background = GlassSystem.topFadeGradient(dark, surface)',s)
         self.assertIn('updateTopFadeHeight(bottom + dp(GlassSystem.TOP_FADE_EXTRA_DP))',s)
         self.assertLess(s.index('cardsTarget.addView(scroll,'),s.index('cardsTarget.addView(statusFade,'))
         self.assertIn('val pad = (root.height - top) + dp(4)',s)

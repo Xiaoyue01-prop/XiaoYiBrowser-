@@ -136,7 +136,15 @@ class BrowserBottomSheet(
         val primaryScroll = (content as? ViewGroup)?.getChildAt(0)
             ?.takeIf { it is ScrollView || it is ListView } as? ViewGroup
         val headerPx = dp(8) + dp(5) + dp(56)
-        val fadeExtraPx = (GlassSystem.TOP_FADE_EXTRA_DP * density).toInt()
+        val fadeExtraPx = dp(20)
+        // The title zone is fully opaque; only the 20dp below it fades out.
+        fun sheetHeaderFade(color: Int = GlassSystem.pageSurfaceColor()): GradientDrawable {
+            val rgb = color and 0x00ffffff
+            return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(color, color, rgb)).apply {
+                setColors(intArrayOf(color, color, rgb), floatArrayOf(0f,
+                    headerPx.toFloat() / (headerPx + fadeExtraPx), 1f))
+            }
+        }
         val dragZone = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             if (primaryScroll == null) setBackgroundColor(GlassSystem.pageSurfaceColor())
@@ -204,7 +212,7 @@ class BrowserBottomSheet(
         )
         dragZone.addView(header, LinearLayout.LayoutParams(-1, dp(56)))
 
-        // Khi nghỉ, nội dung nằm sau header và gradient màu (69 + 16dp).
+        // Khi nghỉ, nội dung nằm sau header đặc và gradient 20dp.
         // Padding ở ScrollView (không phải margin của sheet) sẽ cuộn đi cùng nội dung.
         (content.parent as? ViewGroup)?.removeView(content)
         val contentLp = FrameLayout.LayoutParams(-1, -1).apply {
@@ -231,7 +239,12 @@ class BrowserBottomSheet(
             sheet.addView(content, contentLp)
         }
         val topFade = if (primaryScroll != null) {
-            GlassSystem.createTopFade(activity, night, GlassSystem.pageSurfaceColor()).also {
+            View(activity).apply {
+                background = sheetHeaderFade()
+                isClickable = false
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }.also {
                 sheet.addView(it, FrameLayout.LayoutParams(-1, headerPx + fadeExtraPx, Gravity.TOP))
             }
         } else null
@@ -356,7 +369,7 @@ class BrowserBottomSheet(
             if (primaryScroll == null) {
                 dragZone.setBackgroundColor(GlassSystem.pageSurfaceColor(color))
             } else {
-                topFade?.background = GlassSystem.topFadeGradient(dark, GlassSystem.pageSurfaceColor(color))
+                topFade?.background = sheetHeaderFade(GlassSystem.pageSurfaceColor(color))
             }
             (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
             dlg.window?.let { BrowserSheetMotion.configureWindow(it, windowRoot, dark) }

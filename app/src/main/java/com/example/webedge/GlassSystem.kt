@@ -490,12 +490,14 @@ object GlassSystem {
             GlassTonePalette.blend(accentFill, Color.WHITE, .16f), accentFill,
             GlassTonePalette.blend(accentFill, Color.BLACK, .12f)
         )
-        return intArrayOf(
-            GlassTonePalette.blend(0xEFFFFFFF.toInt(), 0xA66B6D76.toInt(), materialProgress),
-            GlassTonePalette.blend(0xC4E5E5EA.toInt(), 0xA63C3E45.toInt(), materialProgress),
-            GlassTonePalette.blend(0xC4D8D9DF.toInt(), 0xA62A2B31.toInt(), materialProgress)
-        )
+        // Neutral controls on an opaque sheet need only solid material and the shared rim.
+        val fill = sheetControlFill()
+        return intArrayOf(fill, fill, fill)
     }
+
+    internal fun sheetControlFill(): Int = GlassTonePalette.blend(
+        Color.rgb(238, 238, 242), Color.rgb(58, 59, 65), materialProgress
+    )
 
     /** Dialog sheets see the Activity through their translucent window. */
     fun createSheetTint(): GradientDrawable = registerFallbackSurface(GradientDrawable())
