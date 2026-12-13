@@ -352,79 +352,83 @@ button {
   /* Tràn viền: không tô nền đặc dưới status bar, nội dung cuộn xuyên qua; lớp mờ native lo phần dễ đọc. */
   background: none;
 }
-/* Privacy Dashboard's permission control: 48px track, 4px inset, 40px thumb. */
+/* SegmentedControl V2.2: compact equal cells, same contour for material and accent. */
 .section-switch {
-  --thumb-x: 0%;
   position: relative;
   isolation: isolate;
   box-sizing: border-box;
-  width: min(248px, 84vw);
+  width: max-content;
+  min-width: min(154px, 84vw);
+  max-width: 84vw;
   padding: 4px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   border-radius: 99px;
   pointer-events: auto;
   touch-action: pan-y;
   user-select: none;
+  overflow: visible;
   background: linear-gradient(var(--track), var(--track)), var(--bg);
   box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--line);
 }
-/* Frost the small track once. Both halves and the moving thumb share that backdrop. */
+/* Frost the track once; do not create a new backdrop per animation frame. */
 @supports (backdrop-filter: blur(1px)) {
   .section-switch {
     background: rgba(235, 235, 243, .54);
     backdrop-filter: blur(10px) saturate(1.25);
-    --thumb: rgba(255, 255, 255, .58);
-    --glass: rgba(255, 255, 255, .32);
   }
   @media (prefers-color-scheme: dark) {
-    .section-switch {
-      background: rgba(34, 34, 41, .58);
-      --thumb: rgba(102, 102, 112, .48);
-      --glass: rgba(89, 89, 103, .32);
-    }
+    .section-switch { background: rgba(34, 34, 41, .58); }
   }
 }
-body.show-news .section-switch { --thumb-x: 100%; }
-.section-switch::before {
-  content: "";
+.section-thumb, .section-accent {
   position: absolute;
-  z-index: -1;
-  inset: 4px auto 4px 4px;
-  width: calc(50% - 4px);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.section-thumb { overflow: visible; z-index: 0; }
+.section-thumb-shape {
+  fill: var(--thumb);
+  stroke: var(--thumb-edge);
+  stroke-width: 1px;
+}
+.section-switch button, .section-accent span {
   box-sizing: border-box;
-  border: 1px solid var(--thumb-edge);
-  border-radius: inherit;
-  background: var(--thumb);
-  box-shadow: 0 2px 4px var(--shadow);
-  transform: translateX(var(--thumb-x)) scale(var(--lift-x, 1), var(--lift-y, 1));
-  transition: transform .24s cubic-bezier(.22,.85,.28,1.12), background-color .14s;
-}
-.section-switch.lifted {
-  --lift-x: 1.2;
-  --lift-y: 1.44;
-}
-.section-switch.lifted::before {
-  background: linear-gradient(155deg, var(--glass-edge), transparent 60%), var(--glass);
-  box-shadow: inset 0 1px 1px var(--glass-edge), 0 3px 9px var(--shadow);
-}
-.section-switch.tracking::before { transition-duration: 0s; }
-.section-switch button {
   min-height: 40px;
+  padding: 0 7px;
   border-radius: inherit;
+  display: grid;
+  place-items: center;
   text-align: center;
+  white-space: nowrap;
   font-size: max(12px, .75rem);
   font-weight: 500;
-  color: var(--segment-text);
-  cursor: pointer;
+  line-height: normal;
   transition: transform .18s ease-out;
 }
-.section-switch:not([data-hover]) [aria-selected="true"],
-.section-switch[data-hover="home"] #homeTab,
-.section-switch[data-hover="news"] #newsTab { color: #0a84ff; }
-.section-switch[data-hover="home"] #homeTab, .section-switch[data-hover="news"] #newsTab {
-  transform: scale(1.12);
+.section-switch button {
+  position: relative;
+  z-index: 1;
+  color: var(--segment-text);
+  cursor: pointer;
 }
+.section-switch:not(.segment-ready) [aria-selected="true"] { color: #0a84ff; }
+.section-accent {
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  box-sizing: border-box;
+  padding: 4px;
+  color: #0a84ff;
+  visibility: hidden;
+}
+.section-switch.segment-ready .section-accent { visibility: visible; }
+.section-switch[data-hover="home"] #homeTab,
+.section-switch[data-hover="news"] #newsTab,
+.section-switch[data-hover="home"] .section-accent span:first-child,
+.section-switch[data-hover="news"] .section-accent span:last-child { transform: scale(1.12); }
 #sections {
   position: relative;
   overflow: clip;
@@ -467,7 +471,7 @@ body.show-news #scene, body.show-news #scene * { animation-play-state: paused !i
 #newsList li:first-child h2 { font-size: 1.25rem; }
 .news-story:active { opacity: .82; }
 @media (prefers-reduced-motion: reduce) {
-  #sections > [role="tabpanel"], .section-switch::before, .section-switch button { transition: none; }
+  #sections > [role="tabpanel"], .section-switch button, .section-accent span { transition: none; }
 }
 
 /* ---- Trang chủ khi xoay ngang ----
@@ -486,8 +490,8 @@ body.show-news #scene, body.show-news #scene * { animation-play-state: paused !i
   }
 
   .section-bar { padding: calc(var(--home-top) + 4px) var(--pad-r) 6px var(--pad-l); }
-  .section-switch { width: min(248px, 40vw); }
-  .section-switch button { min-height: 34px; }
+  .section-switch { min-width: min(135px, 40vw); max-width: 40vw; }
+  .section-switch button, .section-accent span { min-height: 34px; }
 
   #sections { min-height: calc(100svh - var(--home-top) - var(--bar-h)); }
 

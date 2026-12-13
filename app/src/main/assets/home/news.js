@@ -135,73 +135,174 @@
     history.replaceState({ ...history.state, summitNews: toNews }, '');
   }
 
-  // Match SegmentedGlassThumb: preview under the finger, commit on release, cancel on a vertical pan.
-  let gesture = null;
-  let dropTimer;
-  // 0 = chạm xuống, 1 = đổi ô khi kéo, 2 = nhả tay (giống viên kính native). Native chỉ rung cho trang chủ Summit.
+  // Web counterpart of native SegmentedGlassThumb V2.2. One contour masks the
+  // accent labels and paints the thumb. Only run frames while springs are active.
+  const thumb = track.querySelector('.section-thumb-shape');
+  const accent = track.querySelector('.section-accent');
+  const darkMode = matchMedia('(prefers-color-scheme: dark)');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+  const makeSpring = x => ({ x, v: 0, target: x });
+  const travel = makeSpring(0), lift = makeSpring(0), bend = makeSpring(0);
+  let gesture = null, raf = 0, lastFrame = 0, dropAt = 0, relaxAt = 0, size = { w: 0, h: 0 };
+  let hover = -1;
+  // Native AnimationSystem presets: MENU_MORPH, MENU_POP/BACK, QUICK.
+  function advance(s, response, damping, dt) {
+    const omega = 2 * Math.PI / response;
+    const steps = Math.max(1, Math.ceil(dt / .004));
+    const step = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      s.v += ((s.target - s.x) * omega * omega - 2 * damping * omega * s.v) * step;
+      s.x += s.v * step;
+    }
+    if (Math.abs(s.x - s.target) < .0005 && Math.abs(s.v) < .015) snap(s, s.target);
+  }
+  function snap(s, value) { s.x = s.target = value; s.v = 0; }
+  const moving = s => s.x !== s.target || s.v !== 0;
+  const arcs = Array.from({ length: 4 }, (_, corner) => Array.from({ length: 25 }, (_, step) => {
+    const angle = (corner - 1 + step / 24) * Math.PI / 2;
+    return [Math.cos(angle), Math.sin(angle)];
+  }));
+  function mix(a, b, t) { return a.map((v, i) => Math.round(v + (b[i] - v) * t)); }
+  function renderThumb() {
+    const { w, h } = size;
+    if (w <= 8 || h <= 8) return;
+    const cell = (w - 8) / 2, inner = h - 8;
+    const deform = clamp(bend.x, -1, 1), speed = Math.abs(deform), swell = lift.x;
+    const hw = cell * (.5 + .10 * swell + .16 * speed);
+    const hh = (inner + (h * 1.2 - inner) * swell) * .5 * (1 - .08 * speed);
+    const cx = 4 + (travel.x + .5) * cell + deform * cell * .065, cy = h / 2;
+    const r = Math.min(hw, hh), warp = deform * .40;
+    const points = [];
+    arcs.forEach((arc, k) => {
+      const ox = k < 2 ? hw - r : r - hw, oy = k === 0 || k === 3 ? r - hh : hh - r;
+      arc.forEach(([cos, sin]) => {
+        const u = (ox + r * cos) / hw;
+        points.push(`${(cx + hw * (u + warp * (1 - u * u))).toFixed(2)} ${(cy + oy + r * sin).toFixed(2)}`);
+      });
+    });
+    const path = 'M' + points.join('L') + 'Z';
+    thumb.setAttribute('d', path);
+    accent.style.clipPath = `path('${path}')`;
+    const t = clamp(swell, 0, 1), dark = darkMode.matches;
+    const rgb = mix(dark ? [76,76,81] : [255,255,255], dark ? [48,48,55] : [248,248,252], t);
+    thumb.style.fill = `rgba(${rgb.join(',')},${1 - .23 * t})`;
+    const rim = mix(dark ? [92,92,98] : [220,220,226], dark ? [180,180,192] : [255,255,255], t);
+    thumb.style.stroke = `rgba(${rim.join(',')},${1 - .45 * t})`;
+    track.classList.add('segment-ready');
+  }
+  function resize() {
+    size = { w: track.clientWidth, h: track.clientHeight };
+    renderThumb();
+  }
+  function requestFrame() {
+    if (raf) return;
+    lastFrame = performance.now();
+    raf = requestAnimationFrame(frame);
+  }
+  function frame(now) {
+    raf = 0;
+    const dt = clamp((now - lastFrame) / 1000, 0, .05);
+    lastFrame = now;
+    if (relaxAt && now >= relaxAt) { relaxAt = 0; bend.target = 0; }
+    if (!gesture?.dragging) {
+      advance(travel, .34, .85, dt);
+      bend.target = clamp(travel.v / 3.5, -1, 1);
+    }
+    if (!gesture && dropAt && now >= dropAt && !moving(travel)) { lift.target = 0; dropAt = 0; }
+    advance(lift, lift.target ? .22 : .24, lift.target ? .60 : .70, dt);
+    advance(bend, .20, 1, dt);
+    renderThumb();
+    if (moving(travel) || moving(lift) || moving(bend) || dropAt || relaxAt) raf = requestAnimationFrame(frame);
+  }
+  function settle(index, animate = true) {
+    relaxAt = 0;
+    if (!animate || reduced.matches) {
+      snap(travel, index); snap(lift, 0); snap(bend, 0); dropAt = 0;
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0; renderThumb(); return;
+    }
+    travel.target = index;
+    lift.target = 1;
+    dropAt = gesture ? 0 : Math.max(dropAt, performance.now() + 260);
+    requestFrame();
+  }
   function haptic(kind) {
     try { window.EdgeBridge && window.EdgeBridge.haptic(kind); } catch (_) {}
   }
-  function follow(x) {
-    const cell = gesture.cell;
-    const local = x - gesture.left;
-    const inset = Math.max(0, cell * .1 - 14);
-    const offset = Math.min(cell - inset, Math.max(inset, local - cell / 2));
-    track.style.setProperty('--thumb-x', offset + 'px');
-    const hover = local >= cell ? 'news' : 'home';
-    if (track.dataset.hover !== hover) {
-      if (track.dataset.hover) haptic(1);
-      track.dataset.hover = hover;
-    }
+  function slot(x) {
+    const rect = track.getBoundingClientRect();
+    return clamp((x - rect.left - 4) / ((rect.width - 8) / 2) - .5, 0, 1);
   }
-
+  function setHover(index) {
+    if (index === hover) return;
+    if (hover !== -1 && index !== -1) haptic(1);
+    hover = index;
+    if (index === -1) delete track.dataset.hover;
+    else track.dataset.hover = index ? 'news' : 'home';
+  }
+  function choose(toNews, animate = true) {
+    settle(toNews ? 1 : 0, animate);
+    select(toNews);
+  }
   track.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0 || gesture) return;
-    const rect = track.getBoundingClientRect();
-    gesture = { id: event.pointerId, left: rect.left + 4, cell: (rect.width - 8) / 2, start: performance.now() };
+    const now = performance.now(), pos = slot(event.clientX);
+    gesture = { id: event.pointerId, startX: event.clientX, startY: event.clientY,
+      start: now, last: pos, lastTime: now, dragging: false };
     track.setPointerCapture(event.pointerId);
-    clearTimeout(dropTimer);
-    track.classList.add('lifted');
-    haptic(0);
-    follow(event.clientX);
+    haptic(0); setHover(Math.round(pos));
+    settle(Math.round(pos));
   });
   track.addEventListener('pointermove', event => {
     if (gesture?.id !== event.pointerId) return;
-    if (performance.now() - gesture.start >= 140) track.classList.add('tracking');
-    follow(event.clientX);
+    const dx = event.clientX - gesture.startX, dy = event.clientY - gesture.startY;
+    if (!gesture.dragging) {
+      if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(dy)) return;
+      gesture.dragging = true;
+    }
+    const now = performance.now(), pos = slot(event.clientX);
+    const velocity = (pos - gesture.last) * 1000 / Math.max(1, now - gesture.lastTime);
+    snap(travel, pos);
+    if (!reduced.matches) { lift.target = 1; bend.target = clamp(velocity / 3.5, -1, 1); relaxAt = now + 55; }
+    gesture.last = pos; gesture.lastTime = now;
+    setHover(Math.round(pos)); renderThumb(); requestFrame();
   });
   function finish(event) {
     if (gesture?.id !== event.pointerId) return;
-    if (event.type === 'pointerup') {
-      follow(event.clientX);
-      haptic(2);
-      const toNews = track.dataset.hover === 'news';
-      select(toNews);
-      (toNews ? newsTab : homeTab).focus({ preventScroll: true });
-    }
-    const remaining = Math.max(0, 260 - (performance.now() - gesture.start));
-    gesture = null;
-    track.classList.remove('tracking');
-    track.style.removeProperty('--thumb-x');
-    delete track.dataset.hover;
-    dropTimer = setTimeout(() => track.classList.remove('lifted'), remaining);
+    const commit = event.type === 'pointerup';
+    const index = commit ? Math.round(slot(event.clientX)) : Number(showingNews);
+    const start = gesture.start;
+    gesture = null; setHover(-1);
+    if (commit) { haptic(2); select(Boolean(index)); (index ? newsTab : homeTab).focus({ preventScroll: true }); }
+    settle(index);
+    if (!reduced.matches) dropAt = Math.max(performance.now(), start + 260);
   }
   track.addEventListener('pointerup', finish);
   track.addEventListener('pointercancel', finish);
   track.addEventListener('lostpointercapture', finish);
-  homeTab.addEventListener('click', () => select(false));
-  newsTab.addEventListener('click', () => select(true));
+  // Pointer gestures commit on release; keyboard/assistive technology clicks still work.
+  homeTab.addEventListener('click', event => { if (event.detail === 0) choose(false); });
+  newsTab.addEventListener('click', event => { if (event.detail === 0) choose(true); });
+  new ResizeObserver(resize).observe(track);
+  darkMode.addEventListener('change', renderThumb);
+  reduced.addEventListener('change', () => settle(Number(showingNews), false));
+  // Finish transient gestures when hidden; avoid a stale lifted thumb on return.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { gesture = null; setHover(-1); settle(Number(showingNews), false); }
+  });
+  resize();
   refresh.addEventListener('click', () => loadNews(true));
   track.addEventListener('keydown', event => {
     if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const toNews = event.key === 'Home' ? false : event.key === 'End' ? true : !showingNews;
-    select(toNews);
+    choose(toNews);
     (toNews ? newsTab : homeTab).focus({ preventScroll: true });
   });
   if (history.state?.summitNews) {
     // Rebuild the previous feed before the browser restores its saved scroll position.
     restoreNews();
-    select(true);
+    choose(true, false);
   }
 })();
