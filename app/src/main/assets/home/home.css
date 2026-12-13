@@ -469,3 +469,61 @@ body.show-news #scene, body.show-news #scene * { animation-play-state: paused !i
 @media (prefers-reduced-motion: reduce) {
   #sections > [role="tabpanel"], .section-switch::before, .section-switch button { transition: none; }
 }
+
+/* ---- Trang chủ khi xoay ngang ----
+   Hai cột: mèo + đồng hồ + lời chào đứng yên bên trái (sticky), thẻ thời tiết cuộn bên phải.
+   Kích thước cột trái tính theo chiều CAO màn hình để không bao giờ tràn khi xoay ngang trên điện thoại.
+   Dọc: #hero là display: contents nên bố cục dọc giữ nguyên như cũ. */
+#hero { display: contents; }
+
+@media (orientation: landscape) and (min-width: 560px) {
+  :root {
+    --bar-h: 52px;
+    --pad-l: max(28px, env(safe-area-inset-left, 0px));
+    --pad-r: max(28px, env(safe-area-inset-right, 0px));
+    --view-h: calc(100svh - var(--home-top) - var(--bar-h) - var(--home-bottom));
+    --hero-w: clamp(200px, min(42vw, calc((var(--view-h) - 32px) / .97)), 460px);
+  }
+
+  .section-bar { padding: calc(var(--home-top) + 4px) var(--pad-r) 6px var(--pad-l); }
+  .section-switch { width: min(248px, 40vw); }
+  .section-switch button { min-height: 34px; }
+
+  #sections { min-height: calc(100svh - var(--home-top) - var(--bar-h)); }
+
+  #homePanel {
+    min-height: calc(var(--view-h) - 4px);
+    display: grid;
+    grid-template-columns: minmax(0, var(--hero-w)) minmax(0, 420px);
+    justify-content: center;
+    align-items: center;
+    column-gap: clamp(24px, 5vw, 64px);
+    padding: 4px var(--pad-r) 20px var(--pad-l);
+  }
+  /* Tắt thời tiết: chỉ còn một cột, đặt giữa màn hình. */
+  #homePanel:has(#weather[hidden]) { grid-template-columns: minmax(0, var(--hero-w)); }
+
+  #hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    grid-column: 1;
+    align-self: start;
+    position: sticky;
+    top: calc(var(--home-top) + var(--bar-h));
+    height: calc(var(--view-h) - 4px);
+    min-width: 0;
+  }
+  #cat { width: calc(var(--hero-w) * .86); }
+  #clock { width: var(--hero-w); }
+  #greeting { font-size: 16px; max-width: var(--hero-w); }
+
+  #weather { grid-column: 2; margin-top: 0; width: 100%; padding-bottom: 4px; }
+  #homePanel:has(#weather[hidden]) #hero { grid-column: 1; }
+
+  #newsPanel { padding: 8px var(--pad-r) 24px var(--pad-l); }
+  .news-column { max-width: 960px; }
+  #newsList { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #newsList li:first-child { grid-column: 1 / -1; }
+}
