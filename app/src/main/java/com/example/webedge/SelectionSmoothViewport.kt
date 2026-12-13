@@ -1,6 +1,8 @@
 package com.example.webedge
 
+import android.content.res.Configuration
 import android.webkit.WebView
+import kotlin.math.roundToInt
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
 
@@ -59,13 +61,18 @@ internal class SelectionSmoothViewport(private val allow: (WebView) -> Boolean,
         if (hadInset) insetsChanged()
     }
 
-    fun apply(view: WebView, insets: WindowInsetsCompat, barBottom: Int, reservePx: Int,
+    fun apply(view: WebView, insets: WindowInsetsCompat, barBottom: Int,
               adaptive: Boolean, addressSession: Boolean, providerMajor: Int): WindowInsetsCompat {
         val session = active ?: return insets
         if (!allowVirtual || session.view !== view || session.url != view.url || !allow(view)) return insets
         val ime = WindowInsetsCompat.Type.ime()
         if (!SelectionSmoothPolicy.virtualBottomAllowed(providerMajor, adaptive, addressSession,
                 insets.isVisible(ime) || insets.getInsets(ime).bottom > 0)) return insets
+        val reservePx = SelectionSmoothPolicy.reservePx(
+            view.resources.displayMetrics.density, view.height,
+            insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()).bottom,
+            view.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        )
         return WindowInsetsCompat.Builder(insets)
             .setInsets(ime, Insets.of(0, 0, 0, barBottom + reservePx))
             .setVisible(ime, true)
@@ -75,6 +82,20 @@ internal class SelectionSmoothViewport(private val allow: (WebView) -> Boolean,
 
 internal object SelectionSmoothPolicy {
     const val RESERVE_DP = 72
+    private const val GESTURE_GAP_DP = 8
+    private const val LANDSCAPE_GAP_DP = 16
+    private const val LANDSCAPE_MIN_DP = 24
+
+    fun reservePx(density: Float, height: Int, gestureBottom: Int, landscape: Boolean): Int {
+        fun dp(value: Int) = (value * density).roundToInt()
+        return if (landscape) {
+            maxOf(gestureBottom + dp(LANDSCAPE_GAP_DP), dp(LANDSCAPE_MIN_DP))
+                .coerceAtMost(height * 12 / 100)
+        } else {
+            maxOf(dp(RESERVE_DP), gestureBottom + dp(GESTURE_GAP_DP))
+        }
+    }
+
     fun virtualBottomAllowed(providerMajor: Int, adaptive: Boolean, addressSession: Boolean, realIme: Boolean) =
         providerMajor >= 139 && !adaptive && !addressSession && !realIme
 }

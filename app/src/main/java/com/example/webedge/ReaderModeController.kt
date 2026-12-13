@@ -4,7 +4,9 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.view.ActionMode
 import android.view.Choreographer
@@ -13,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -121,55 +124,6 @@ internal class ReaderModeController(
 
     // Reader uses the same Summit toolbar as web selection, but samples its own paper/text.
     private var readerSelection: SelectionPillController? = null
-    private val labTrace = ReaderLabTrace()
-    private var labHud: TextView? = null
-
-    private fun attachLabHud(layer: FrameLayout) {
-        val hud = TextView(activity).apply {
-            text = "READER LAB 4 · RELEASE/DEBUG\nĐang đo…"
-            textSize = 9f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0xD922252B.toInt())
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-            maxWidth = dp(305)
-            includeFontPadding = false
-            isClickable = false
-            isLongClickable = false
-            isFocusable = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setTextIsSelectable(false)
-        }
-        labHud = hud
-        layer.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(6)
-            marginEnd = dp(6)
-        })
-    }
-    private val labSampleTick = object : Runnable {
-        override fun run() {
-            if (overlay == null || exiting) return
-            traceLabSnapshot("heartbeat")
-            speechBannerHandler.postDelayed(this, 250L)
-        }
-    }
-    private fun traceLabSnapshot(stage: String, force: Boolean = false) {
-        val scroll = scrollView ?: return
-        val body = articleBody ?: return
-        if (!scroll.isAttachedToWindow || !body.isAttachedToWindow || body.layout == null) return
-        runCatching {
-            if (stage == "heartbeat" || force) {
-                val summary = labTrace.hudSnapshot(scroll, body)
-                labHud?.let { if (it.text.toString() != summary) it.text = summary }
-            }
-            labTrace.snapshot(stage, scroll, body, readerSelection?.hasActiveSession == true, force)
-        }
-            .onFailure { ReaderLabTrace.emit("snapshot unavailable: ${it.javaClass.simpleName}") }
-    }
-    fun traceLabWindowTouch(event: android.view.MotionEvent, handled: Boolean) {
-        labTrace.touch("window", event, handled)
-        if (event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) traceLabSnapshot("window-cancel", true)
-    }
     fun closeSelection() { readerSelection?.close() }
     fun observeSelectionTouch(event: android.view.MotionEvent) { readerSelection?.observeTouch(event) }
 
@@ -183,17 +137,6 @@ internal class ReaderModeController(
     // Keep the platform TextView; suppress only the AppCompat requirement for this class.
     @android.annotation.SuppressLint("AppCompatCustomView")
     private inner class ReaderBodyTextView : TextView(activity) {
-        override fun onSelectionChanged(selStart: Int, selEnd: Int) {
-            super.onSelectionChanged(selStart, selEnd)
-            if (articleBody === this) traceLabSnapshot("selection-change")
-        }
-
-        override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
-            val handled = super.dispatchTouchEvent(event)
-            labTrace.touch("text", event, handled)
-            return handled
-        }
-
         override fun startActionMode(callback: ActionMode.Callback): ActionMode? =
             startActionMode(callback, ActionMode.TYPE_FLOATING)
 
@@ -341,17 +284,9 @@ internal class ReaderModeController(
         // Attach the Reader BlurTarget to the window before creating any BlurView.
         // BlurView needs an attached target to capture the live Reader text behind the glass.
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
-        // Reader fullscreen experiment: no toolbar or toolbar-only scroll listener.
+        buildToolbar(layer, value)
         applyPalette()
         onVisibilityChanged(true)
-        labTrace.reset()
-        attachLabHud(layer)
-        ReaderLabTrace.emit("open lab4 (debug and release; HUD)")
-        speechBannerHandler.removeCallbacks(labSampleTick)
-        layer.doOnLayout {
-            if (overlay === layer && !exiting) traceLabSnapshot("first-layout", true)
-        }
-        speechBannerHandler.postDelayed(labSampleTick, 250L)
         followSpeech = true; manualScrollUntil = 0L; fingerDown = false
         speechBannerHandler.removeCallbacks(syncTick)
         speechBannerHandler.post(syncTick)
@@ -444,7 +379,7 @@ internal class ReaderModeController(
     fun updateInsets() {
         val current = overlay ?: return
         val scroll = scrollView ?: return
-        scroll.setPadding(leftInset(), topInset() + dp(22), rightInset(), 0)
+        scroll.setPadding(leftInset(), topInset() + dp(22), rightInset(), bottomInset() + dp(96))
         toolbar?.let { view ->
             (view.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 applyBarMargins(lp)
@@ -532,10 +467,6 @@ internal class ReaderModeController(
     }
 
     private fun clearViews() {
-        speechBannerHandler.removeCallbacks(labSampleTick)
-        ReaderLabTrace.emit("close lab4")
-        labHud = null
-        labTrace.reset()
         closeSelection()
         readerSelection = null
         dismissSpeechChoices()
@@ -584,6 +515,26 @@ internal class ReaderModeController(
 
     private fun buildArticleContent(layer: FrameLayout, value: ReaderArticle) {
         val scroll = object : ScrollView(activity) {
+            // TextView asks its parents to reveal the moving selection line. Reduce only
+            // that logical viewport, leaving the paper, padding and text drawing intact.
+            override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
+                val normal = super.computeScrollDeltaToGetChildRectOnScreen(rect)
+                if (readerSelection?.hasActiveSession != true || articleBody?.hasSelection() != true ||
+                    rect.top <= scrollY || rect.height() >= height) return normal
+
+                val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val gestures = rootWindowInsets?.getInsets(WindowInsets.Type.mandatorySystemGestures())
+                val reserve = SelectionSmoothPolicy.reservePx(resources.displayMetrics.density,
+                    height, gestures?.bottom ?: 0, landscape)
+                var visibleBottom = height - bottomInset() - reserve
+                if (!landscape) toolbar?.takeIf { it.isShown && it.isLaidOut }?.let {
+                    visibleBottom = minOf(visibleBottom, it.y.toInt())
+                }
+                // Keep the entire line visible even at large font sizes.
+                val delta = rect.bottom - scrollY - maxOf(visibleBottom, rect.height())
+                return if (delta > 0) maxOf(normal, delta) else normal
+            }
+
             override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
                 when (ev.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> fingerDown = true
@@ -592,37 +543,13 @@ internal class ReaderModeController(
                         manualScrollUntil = android.os.SystemClock.elapsedRealtime() + 8000L
                     }
                 }
-                val handled = super.dispatchTouchEvent(ev)
-                labTrace.touch("scroll-dispatch", ev, handled, "scrollY=$scrollY h=$height bottom=$paddingBottom")
-                return handled
-            }
-
-            override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
-                val handled = super.onInterceptTouchEvent(ev)
-                labTrace.touch("scroll-intercept", ev, handled)
-                return handled
-            }
-
-            override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
-                val handled = super.onTouchEvent(ev)
-                labTrace.touch("scroll-own", ev, handled)
-                return handled
-            }
-
-            override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
-                super.requestDisallowInterceptTouchEvent(disallowIntercept)
-                ReaderLabTrace.emit("scroll disallowIntercept=$disallowIntercept")
-            }
-
-            override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
-                super.onScrollChanged(l, t, oldl, oldt)
-                if (t != oldt) labTrace.scrollChanged(t, oldt)
+                return super.dispatchTouchEvent(ev)
             }
         }.apply {
             isFillViewport = false
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            setPadding(leftInset(), topInset() + dp(22), rightInset(), 0)
+            setPadding(leftInset(), topInset() + dp(22), rightInset(), bottomInset() + dp(96))
         }
         scrollView = scroll
         val content = LinearLayout(activity).apply {

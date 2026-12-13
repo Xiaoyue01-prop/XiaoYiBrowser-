@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
+import android.view.ActionMode
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -54,6 +55,25 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
 
     private lateinit var store: Store
     private var web: WebView? = null
+    private var selectionMode: ActionMode? = null
+    private val selectionSmooth = SelectionSmoothViewport(
+        allow = { it === web && it.isShown && !closing && !isFinishing && !isDestroyed },
+        insetsChanged = { web?.let { it.requestApplyInsets() } }
+    )
+
+    override fun onActionModeFinished(mode: ActionMode) {
+        if (mode === selectionMode) {
+            selectionMode = null
+            selectionSmooth.end()
+        }
+        super.onActionModeFinished(mode)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        web?.requestApplyInsets()
+    }
+
     private var sheet: View? = null
     private var scrim: View? = null
     private var progressBar: View? = null
@@ -169,7 +189,24 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         target.addView(sheetView, sheetLp)
 
         // --- WebView ---
-        val view = WebView(webViewContext(store.webDarkMode))
+        val view = object : WebView(webViewContext(store.webDarkMode)) {
+            override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? =
+                super.startActionMode(callback, type)?.also { mode ->
+                    if (type == ActionMode.TYPE_FLOATING) {
+                        selectionMode = mode
+                        selectionSmooth.start(this)
+                    }
+                }
+        }
+        val providerMajor = WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0
+        // Only Chromium sees the virtual IME. The portrait floor (72dp) already clears
+        // the back button (46dp + 12dp margin + 8dp gap). Root and detents see real insets.
+        ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val adjusted = selectionSmooth.apply(view, insets, bars.bottom, adaptive = false,
+                addressSession = false, providerMajor = providerMajor)
+            ViewCompat.onApplyWindowInsets(view, adjusted)
+        }
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(view, true)
@@ -370,6 +407,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         }
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
+                selectionSmooth.end(v)
                 currentUrl = url
                 AdBlocker.onMainFrameNavigation(v, url)
                 updateTitle(v, url)
@@ -720,6 +758,8 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
     override fun onDestroy() {
         if (!browserStarted) { super.onDestroy(); return }
         dismissMenu(false)
+        selectionSmooth.end()
+        selectionMode = null
         GlassSystem.overrideTone(null)
         web?.let { view ->
             AdBlocker.forget(view)

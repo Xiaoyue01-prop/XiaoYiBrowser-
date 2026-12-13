@@ -276,10 +276,12 @@ class NativeSelectionLabActivity : Activity() {
             viewport.smooth -> "?smooth=1"
             else -> ""
         }
-        view.loadUrl("https://appassets.androidplatform.net/assets/selection-lab/$page.html$query")
+        val diagnostics = if (DeveloperTools.ENABLED) (if (query.isEmpty()) "?" else "&") + "zones=1" else ""
+        view.loadUrl("https://appassets.androidplatform.net/assets/selection-lab/$page.html$query$diagnostics")
     }
 
     private fun updateMetricsLabel() {
+        if (!DeveloperTools.ENABLED) return
         val nativeH = web?.height?.let { (it / density).roundToInt() } ?: 0
         val m = lastMetrics
         val layoutH = m?.optDouble("layoutH")?.takeIf { it.isFinite() }
@@ -295,8 +297,11 @@ class NativeSelectionLabActivity : Activity() {
         val gaps = m?.optInt("frameOver25", 0) ?: 0
         val boost = if (viewport == Viewport.SMOOTH_EDGE_BOOST)
             " · +" + (m?.optInt("boostCss") ?: 0) + "px (" + (m?.optString("boostState") ?: "chờ") + ")" else ""
-        metricsLabel.text = "WebView: ${nativeH}dp · L: ${layoutH?.roundToInt() ?: "—"} / V: ${visualH?.roundToInt() ?: "—"} CSS\n" +
-            "Δ L−V: $delta CSS · Cuộn: $doc / $box\n" +
+        // Keep the fixed four-line panel so instrumentation never moves the page.
+        val zone = m?.optString("zone", "none") ?: "none"
+        val auto = if (zone != "none" && (m?.optDouble("speedCss", 0.0) ?: 0.0) > 0) "running" else "stopped"
+        metricsLabel.text = "Web: ${nativeH}dp · L/V: ${layoutH?.roundToInt() ?: "—"}/${visualH?.roundToInt() ?: "—"} CSS · zone=$zone\n" +
+            "Δ $delta · Cuộn: $doc/$box · autoscroll=$auto\n" +
             "Tốc độ: $current · đỉnh: $peak CSS/s$boost\n" +
             "rAF p95: $frameP95 ms · >25ms: $gaps/$frames"
     }

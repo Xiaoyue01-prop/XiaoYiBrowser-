@@ -18,7 +18,15 @@ class SelectionSmoothPolicyTest {
         }
     }
 
-    @Test fun usesFixed72DpFromLab() {
-        assertEquals(72, SelectionSmoothPolicy.RESERVE_DP)
+    @Test fun portraitKeepsLabMinimumAndClearsTallGestureArea() {
+        assertEquals(216, SelectionSmoothPolicy.reservePx(3f, 2200, 140, false))
+        assertEquals(156, SelectionSmoothPolicy.reservePx(2f, 1600, 140, false))
+    }
+
+    @Test fun landscapeUsesThinMinimumAndFloorsHeightCap() {
+        assertEquals(48, SelectionSmoothPolicy.reservePx(2f, 1000, 0, true))
+        assertEquals(82, SelectionSmoothPolicy.reservePx(2f, 1000, 50, true))
+        assertEquals(96, SelectionSmoothPolicy.reservePx(2f, 806, 140, true))
+        assertEquals(0, SelectionSmoothPolicy.reservePx(2f, 0, 140, true))
     }
 }

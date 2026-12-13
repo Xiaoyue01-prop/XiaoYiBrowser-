@@ -62,9 +62,26 @@
     speed = elapsed >= 300 ? Math.abs(y - first.y) * 1000 / elapsed : 0;
     peak = Math.max(peak, speed);
   };
+  // Sample the selected endpoint against the visual viewport / nested scrollport.
+  function zone() {
+    const sel = window.getSelection();
+    if (!sel?.rangeCount || sel.isCollapsed || !sel.focusNode) return 'none';
+    const caret = document.createRange();
+    caret.setStart(sel.focusNode, sel.focusOffset);
+    caret.collapse(true);
+    const r = caret.getClientRects()[0];
+    if (!r) return 'none';
+    const vv = window.visualViewport;
+    const top = vv?.offsetTop ?? 0, bottom = top + (vv?.height ?? window.innerHeight);
+    const bounds = box?.getBoundingClientRect();
+    const start = Math.max(top, bounds?.top ?? top), end = Math.min(bottom, bounds?.bottom ?? bottom);
+    if (r.bottom < start - 24 || r.top > end + 24) return 'none';
+    return r.bottom >= end - 24 ? 'bottom' : r.top <= start + 24 ? 'top' : 'none';
+  }
   const report = (event) => {
     lastReportAt = performance.now();
     console.info('SelectionLab ' + JSON.stringify({
+    zone: params.has('zones') ? zone() : undefined,
     event, timeMs: Math.round(performance.now()),
     documentY: window.scrollY, containerY: box?.scrollTop ?? null,
     layoutH: document.documentElement.clientHeight,
