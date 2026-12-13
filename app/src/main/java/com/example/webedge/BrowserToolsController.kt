@@ -208,7 +208,16 @@ class BrowserToolsController(
             val currentIndex = container.indexOfChild(row.card)
             if (currentIndex != index) {
                 (row.card.parent as? ViewGroup)?.removeView(row.card)
-                container.addView(row.card, index.coerceAtMost(container.childCount))
+                container.addView(row.card, index.coerceAtMost(container.childCount),
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (index == 0) 0 else dp(10) })
+            } else {
+                // Rows are reused across refreshes/removals; the first row must not retain a gap.
+                val lp = row.card.layoutParams as LinearLayout.LayoutParams
+                val gap = if (index == 0) 0 else dp(10)
+                if (lp.topMargin != gap) {
+                    lp.topMargin = gap
+                    row.card.layoutParams = lp
+                }
             }
         }
     }

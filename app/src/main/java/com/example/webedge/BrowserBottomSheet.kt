@@ -152,7 +152,7 @@ class BrowserBottomSheet(
                 // samples the Activity's WebView target, not the entire dialog window.
                 foreground = tint
                 setupWith(target, 1f, false)
-                configureLocalBackdropBlur(16f)
+                configureLocalBackdropBlur(10f)
                 setMaterialTint(Color.TRANSPARENT)
                 setBlurEnabled(false)
             }.also { sheet.addView(it, FrameLayout.LayoutParams(-1, -1)) }
@@ -320,11 +320,16 @@ class BrowserBottomSheet(
         }
         var glassActive = false
         var disposedGlass = false
+        val debugBackdrop = (activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        var lastReportedGlass: Boolean? = null
+        if (debugBackdrop && surfaceGlass == null) {
+            android.util.Log.d("SummitSheetGlass", "opaque fallback: no permitted browser source")
+        }
         fun refreshSheetSurface(color: Int? = GlassSystem.currentPageBackground()) {
             val surface = GlassSystem.pageSurfaceColor(color)
             (sheet.background as? GradientDrawable)?.setColor(surface)
             // Fixed local graphite tint, independent of the global optical tint animation.
-            tint.color = (surface and 0x00ffffff) or 0xD9000000.toInt()
+            tint.color = (surface and 0x00ffffff) or 0xA6000000.toInt()
         }
         fun updateSurfaceGlass() {
             val glass = surfaceGlass ?: return
@@ -338,6 +343,14 @@ class BrowserBottomSheet(
                 source.width > 0 && source.height > 0 && source.isHardwareAccelerated &&
                 glass.isAttachedToWindow && glass.isHardwareAccelerated &&
                 SummitBackdrop.displayList(source).hasDisplayList()
+            // This records eligibility, not proof that the GPU rendered the source pixels.
+            // No URLs or page content in diagnostics; only on initial state or a transition.
+            if (debugBackdrop && lastReportedGlass != allowed) {
+                lastReportedGlass = allowed
+                android.util.Log.d("SummitSheetGlass", if (allowed)
+                    "local backdrop eligible; tint=65%; blurDp=10"
+                else "opaque fallback: source or window not eligible")
+            }
             if (allowed != glassActive) {
                 glassActive = allowed
                 glass.setBlurEnabled(allowed)
