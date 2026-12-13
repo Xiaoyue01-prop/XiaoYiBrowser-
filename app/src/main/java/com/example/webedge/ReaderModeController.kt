@@ -376,7 +376,7 @@ internal class ReaderModeController(
     fun updateInsets() {
         val current = overlay ?: return
         val scroll = scrollView ?: return
-        scroll.setPadding(leftInset(), topInset() + dp(22), rightInset(), bottomInset())
+        scroll.setPadding(leftInset(), topInset() + dp(22), rightInset(), 0)
         toolbar?.let { view ->
             (view.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 applyBarMargins(lp)
@@ -512,7 +512,11 @@ internal class ReaderModeController(
 
     private fun buildArticleContent(layer: FrameLayout, value: ReaderArticle) {
         val scroll = object : ScrollView(activity) {
+            private var labMoveLogged = false
             override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+                if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) labMoveLogged = false
+                val trace = ev.actionMasked != android.view.MotionEvent.ACTION_MOVE || !labMoveLogged
+                if (ev.actionMasked == android.view.MotionEvent.ACTION_MOVE) labMoveLogged = true
                 when (ev.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> fingerDown = true
                     android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
@@ -520,13 +524,15 @@ internal class ReaderModeController(
                         manualScrollUntil = android.os.SystemClock.elapsedRealtime() + 8000L
                     }
                 }
-                return super.dispatchTouchEvent(ev)
+                val handled = super.dispatchTouchEvent(ev)
+                if (trace) android.util.Log.d("SummitReaderLab", "reader action=${ev.actionMasked} y=${ev.y.toInt()} h=$height bottom=$paddingBottom scrollY=$scrollY handled=$handled")
+                return handled
             }
         }.apply {
             isFillViewport = false
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            setPadding(leftInset(), topInset() + dp(22), rightInset(), bottomInset())
+            setPadding(leftInset(), topInset() + dp(22), rightInset(), 0)
         }
         scrollView = scroll
         val content = LinearLayout(activity).apply {

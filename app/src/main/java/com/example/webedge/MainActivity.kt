@@ -1033,7 +1033,31 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (readerModeController?.isActive == true) return
         toolbar.setBarHidden(hide)
     }
-    private fun updateBarVisibility() = toolbar.updateBarVisibility()
+    private fun updateBarVisibility() {
+        if (readerModeController?.isActive == true) {
+            disableBrowserChromeForReaderLab()
+            return
+        }
+        toolbar.updateBarVisibility()
+    }
+
+    // Diagnostic only: the native Reader owns the full touch area, not hidden browser chrome.
+    private fun disableBrowserChromeForReaderLab() {
+        if (bar.visibility != View.GONE) {
+            AnimationSystem.cancel(bar)
+            bar.clearFocus()
+            bar.visibility = View.GONE
+        }
+        if (dockEdge.isSide) {
+            toolbar.syncSideVisibility(false, true)
+            toolbar.sideRailView.visibility = View.GONE
+            toolbar.sideSearchButton.visibility = View.GONE
+        }
+        bottomFade.visibility = View.GONE
+        suggestionSurface.visibility = View.GONE
+        orbController?.setToolbarAvailable(false)
+        orbController?.setTemporarilyHidden(true)
+    }
     private fun updateNav() = toolbar.updateNav()
     private fun showDomain() = toolbar.showDomain()
     private fun leaveEdit() = toolbar.leaveEdit()
@@ -2471,8 +2495,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (isLockUiActive()) return super.dispatchTouchEvent(ev)
         // Reader owns its native surface; do not feed taps into hidden browser chrome gestures.
         if (readerModeController?.isActive == true) {
-            if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                logReaderLabInsets("ACTION_CANCEL", ViewCompat.getRootWindowInsets(root))
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_UP ||
+                ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                android.util.Log.d("SummitReaderLab", "window action=${ev.actionMasked} y=${ev.y.toInt()} rootH=${root.height} bar=${bar.visibility}")
+                if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    logReaderLabInsets("ACTION_CANCEL", ViewCompat.getRootWindowInsets(root))
+                }
             }
             readerModeController?.observeSelectionTouch(ev)
             return super.dispatchTouchEvent(ev)
@@ -2849,14 +2877,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             logReaderLabInsets("before-hide", rootInsets)
             applyReaderLabImmersive()
 
-            suggestionController.hide()
-            suggestionSurface.visibility = View.GONE
-            bar.visibility = View.INVISIBLE
+            suggestionController.hide(immediate = true)
+            disableBrowserChromeForReaderLab()
             topFadeController.view.visibility = View.GONE
-            bottomFade.visibility = View.GONE
-            orbController?.setToolbarAvailable(false)
-            orbController?.setTemporarilyHidden(true)
-            if (dockEdge.isSide) syncOrbMenuVisibility()
             updateBottomReserve()
         } else {
             ReaderLiveUpdate.cancel(this)
