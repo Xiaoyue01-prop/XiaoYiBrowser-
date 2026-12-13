@@ -40,6 +40,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import eightbitlab.com.blurview.BlurTarget
 import eightbitlab.com.blurview.BlurView
@@ -182,6 +183,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private data class ListeningOpen(val item: ListeningSpaceStore.Item, val owner: WebView, val deadline: Long, val originRect: android.graphics.RectF?)
     private var listeningOpen: ListeningOpen? = null
     private var readerStatusWasVisible = true
+    private var readerNavigationWasVisible = true
+    private var readerPreviousBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
     private var readerBarWasHidden = false
 
     private var d = 1f
@@ -1055,7 +1058,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             currentWeb.post { client.captureEchoHistory(currentWeb) }
         }
         if (readerModeController?.isActive == true) {
-            WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.statusBars())
+            applyReaderLabImmersive()
         } else {
             fullscreenVideoController?.reapplyImmersiveIfShowing()
         }
@@ -1073,7 +1076,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (hasFocus && !isLockUiActive()) {
             syncAutomaticGrip()
             if (readerModeController?.isActive == true) {
-                WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.statusBars())
+                applyReaderLabImmersive()
             } else {
                 fullscreenVideoController?.reapplyImmersiveIfShowing()
             }
@@ -1094,7 +1097,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         rotationDiagnostics.requestFrameSample("config")
         if (!isLockUiActive()) {
             if (readerModeController?.isActive == true) {
-                WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.statusBars())
+                applyReaderLabImmersive()
             } else {
                 fullscreenVideoController?.reapplyImmersiveIfShowing()
             }
@@ -1684,6 +1687,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            if (readerModeController?.isActive == true) logReaderLabInsets("insets", insets)
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
@@ -2467,6 +2471,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (isLockUiActive()) return super.dispatchTouchEvent(ev)
         // Reader owns its native surface; do not feed taps into hidden browser chrome gestures.
         if (readerModeController?.isActive == true) {
+            if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                logReaderLabInsets("ACTION_CANCEL", ViewCompat.getRootWindowInsets(root))
+            }
             readerModeController?.observeSelectionTouch(ev)
             return super.dispatchTouchEvent(ev)
         }
@@ -2810,6 +2817,22 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         )
     }
 
+    // Diagnostic only: allow Android to reveal transient system bars by swiping an edge.
+    private fun applyReaderLabImmersive() {
+        val controller = WindowCompat.getInsetsController(window, root)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun logReaderLabInsets(stage: String, insets: WindowInsetsCompat?) {
+        if (insets == null) return
+        android.util.Log.d("SummitReaderLab", "$stage navVisible=${insets.isVisible(WindowInsetsCompat.Type.navigationBars())} " +
+            "nav=${insets.getInsets(WindowInsetsCompat.Type.navigationBars())} " +
+            "mandatory=${insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())} " +
+            "gestures=${insets.getInsets(WindowInsetsCompat.Type.systemGestures())} " +
+            "root=${root.width}x${root.height}")
+    }
+
     private fun onReaderVisibilityChanged(active: Boolean) {
         if (dockEdge.isSide) ViewCompat.requestApplyInsets(blurTarget)
         if (active) {
@@ -2821,9 +2844,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             readerBarWasHidden = barHidden
             val rootInsets = ViewCompat.getRootWindowInsets(root)
             readerStatusWasVisible = rootInsets?.isVisible(WindowInsetsCompat.Type.statusBars()) ?: true
-            // Keep navigation gestures available. Reader hides only the status bar;
-            // a single Android edge-Back gesture must reach the normal Back dispatcher.
-            controller.hide(WindowInsetsCompat.Type.statusBars())
+            readerNavigationWasVisible = rootInsets?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
+            readerPreviousBarsBehavior = controller.systemBarsBehavior
+            logReaderLabInsets("before-hide", rootInsets)
+            applyReaderLabImmersive()
 
             suggestionController.hide()
             suggestionSurface.visibility = View.GONE
@@ -2836,8 +2860,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             updateBottomReserve()
         } else {
             ReaderLiveUpdate.cancel(this)
+            controller.systemBarsBehavior = readerPreviousBarsBehavior
             if (readerStatusWasVisible) controller.show(WindowInsetsCompat.Type.statusBars())
             else controller.hide(WindowInsetsCompat.Type.statusBars())
+            if (readerNavigationWasVisible) controller.show(WindowInsetsCompat.Type.navigationBars())
+            else controller.hide(WindowInsetsCompat.Type.navigationBars())
 
             suggestionSurface.visibility = View.GONE
             topFadeController.view.visibility = View.VISIBLE

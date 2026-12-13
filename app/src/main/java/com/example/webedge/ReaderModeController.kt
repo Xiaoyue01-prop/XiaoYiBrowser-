@@ -281,7 +281,7 @@ internal class ReaderModeController(
         // Attach the Reader BlurTarget to the window before creating any BlurView.
         // BlurView needs an attached target to capture the live Reader text behind the glass.
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
-        buildToolbar(layer, value)
+        // Reader fullscreen experiment: no toolbar or toolbar-only scroll listener.
         applyPalette()
         onVisibilityChanged(true)
         followSpeech = true; manualScrollUntil = 0L; fingerDown = false
@@ -376,7 +376,7 @@ internal class ReaderModeController(
     fun updateInsets() {
         val current = overlay ?: return
         val scroll = scrollView ?: return
-        scroll.setPadding(leftInset(), topInset() + dp(22), rightInset(), bottomInset() + dp(96))
+        scroll.setPadding(leftInset(), topInset() + dp(22), rightInset(), bottomInset())
         toolbar?.let { view ->
             (view.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 applyBarMargins(lp)
@@ -526,7 +526,7 @@ internal class ReaderModeController(
             isFillViewport = false
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            setPadding(leftInset(), topInset() + dp(22), rightInset(), bottomInset() + dp(96))
+            setPadding(leftInset(), topInset() + dp(22), rightInset(), bottomInset())
         }
         scrollView = scroll
         val content = LinearLayout(activity).apply {
