@@ -1720,8 +1720,10 @@ class TabSwitcherController(
                 val available = View.MeasureSpec.getSize(widthMeasureSpec)
                 val portraitChrome = 2 * dp(12) + bottomBar.paddingLeft + bottomBar.paddingRight +
                     2 * (dp(52) + dp(4) + dp(8) + dp(8))
-                countPill.layoutParams.width = if (hostRoot.width > hostRoot.height)
-                    (hostRoot.height - portraitChrome).coerceIn(0, available) else -1
+                val safeWidth = if (hostRoot.width > hostRoot.height)
+                    (hostRoot.height - portraitChrome).coerceIn(0, available) else available
+                val preferred = modeControl?.preferredWidthPx(dp(48)) ?: safeWidth
+                countPill.layoutParams.width = minOf(safeWidth, preferred)
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }.apply { clipChildren = false; clipToPadding = false }

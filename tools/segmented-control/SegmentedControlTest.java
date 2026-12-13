@@ -107,6 +107,36 @@ public class SegmentedControlTest {
         assertEquals(0f,(float)value("bend"),0f);
         assertEquals(0f,(float)value("lift"),0f);
     }
+    @Test public void tapTravelDeformsAndRetargetsWithoutRestart() throws Exception {
+        touch(0,54); touch(1,54);
+        advance(4);
+        float before=(float)value("position");
+        assertTrue(before>0f && before<2f);
+        assertTrue((float)value("bend")<0f);
+        Object spring=value("travel");
+        touch(0,254); touch(1,254);
+        assertSame(spring,value("travel"));
+        assertEquals(before,(float)value("position"),.001f);
+        advance(90);
+        assertEquals(Arrays.asList(0,2),commits);
+        assertEquals(2f,(float)value("position"),0f);
+        assertEquals(0f,(float)value("bend"),0f);
+        assertEquals(0f,(float)value("lift"),0f);
+    }
+    @Test public void compactWidthHonorsLabelsAndParentCap() {
+        GlassSystem.SegmentedControl two=new GlassSystem.SegmentedControl(a,1f,false,
+            Arrays.asList("A","B"),0,Color.BLUE,Color.RED,new ColorDrawable(Color.BLACK),null,28,12f,
+            i->Unit.INSTANCE);
+        assertEquals(154,two.preferredWidthPx(48));
+        assertEquals(240,control.preferredWidthPx(48));
+        int height=View.MeasureSpec.makeMeasureSpec(48,View.MeasureSpec.EXACTLY);
+        two.getView().measure(View.MeasureSpec.makeMeasureSpec(308,View.MeasureSpec.AT_MOST),height);
+        assertEquals(154,two.getView().getMeasuredWidth());
+        two.getOptions().get(1).setText("Longer website permission label");
+        assertTrue(two.preferredWidthPx(48)>154);
+        two.getView().measure(View.MeasureSpec.makeMeasureSpec(200,View.MeasureSpec.AT_MOST),height);
+        assertEquals(200,two.getView().getMeasuredWidth());
+    }
     @Test public void cancelRegrabAndDetach() throws Exception {
         touch(0,54); advance(10); touch(3,54); advance(2);
         touch(0,154); advance(25);

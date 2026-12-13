@@ -1,0 +1,3 @@
+# Liquid Segmented Control V2.1 — stronger local deformation
+
+Only SegmentedGlassThumb geometry/velocity tuning in GlassSystem.kt changes. Rest and stationary held geometry remain unchanged. Velocity saturation 7 -> 3.5 cells/s; horizontal warp amplitude 0.23 -> 0.40; speed width contribution 0.14 -> 0.16 per half-width; up to 8% vertical compression during motion. Strain clamped to [-1,1] for monotonic warp. Existing springs, overflow overlay, hit testing, glyph masks and callbacks unchanged. No global LiquidGeometry or other controls changed. Parameters are experimental and require visual/device verification.

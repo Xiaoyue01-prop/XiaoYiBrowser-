@@ -1026,7 +1026,21 @@ half4 main(float2 coord) {
         textSizeSp: Float = 12f,
         private val onSelect: (Int) -> Unit
     ) {
-        val view = FrameLayout(context)
+        val view: FrameLayout = object : FrameLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val mode = View.MeasureSpec.getMode(widthMeasureSpec)
+                val available = View.MeasureSpec.getSize(widthMeasureSpec)
+                val height = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.EXACTLY)
+                    View.MeasureSpec.getSize(heightMeasureSpec) else (48f * density).toInt()
+                // WRAP_CONTENT callers get a compact, centred track; respect exact widths and parent caps.
+                val width = when (mode) {
+                    View.MeasureSpec.EXACTLY -> available
+                    View.MeasureSpec.AT_MOST -> minOf(available, preferredWidthPx(height))
+                    else -> preferredWidthPx(height)
+                }
+                super.onMeasure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), heightMeasureSpec)
+            }
+        }
         val options: List<TextView>
         var selectedIndex: Int = initialIndex.coerceIn(0, labels.size - 1)
             private set
@@ -1087,6 +1101,15 @@ half4 main(float2 coord) {
                     onSelect(index)
                 } else track.settle(index, true)
             }
+        }
+
+        /** Equal cells, compact by default, but reserve enough width for the longest actual label. */
+        fun preferredWidthPx(heightPx: Int): Int {
+            val ratio = when (count) { 2 -> 3.2f; 3 -> 5f; else -> count * 1.6f }
+            val longest = options.maxOf { label ->
+                label.paint.measureText(label.text.toString()) + label.paddingLeft + label.paddingRight + 8f * density
+            }
+            return kotlin.math.ceil(maxOf(heightPx * ratio, longest * count + 8f * density)).toInt()
         }
 
         /** Đổi ô đang chọn từ bên ngoài (không gọi onSelect). */
@@ -1430,8 +1453,13 @@ half4 main(float2 coord) {
         private var pointer = -1
         private var lastSlot = 0f
         private var lastTime = 0L
+        private var travelTarget = committed.toFloat()
+        private var liftTarget = 0f
+        private var touchStartX = 0f
+        private var dragging = false
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         private val screenLocation = IntArray(2)
-        private val drop = Runnable { swell(0f) }
+        private val drop = Runnable { if (pointer == -1 && travel?.isRunning != true) swell(0f) }
         private val relax = Runnable { stretch(0f) }
 
         fun setPalette(selected: Int, normal: Int) {
@@ -1448,11 +1476,14 @@ half4 main(float2 coord) {
         private fun reshape() {
             val h = (height - paddingTop - paddingBottom).toFloat()
             if (cell <= 0 || h <= 0) return
-            val speed = kotlin.math.abs(bend)
-            val halfW = cell * (.5f + .10f * lift + .14f * speed)
-            val halfH = (h + (height * 1.2f - h) * lift) * .5f
+            // A stronger, bounded local strain; never change the rest or held-at-rest size.
+            val deformation = bend.coerceIn(-1f, 1f)
+            val speed = kotlin.math.abs(deformation)
+            val halfW = cell * (.5f + .10f * lift + .16f * speed)
+            val halfH = (h + (height * 1.2f - h) * lift) * .5f * (1f - .08f * speed)
             val slot = if (layoutDirection == LAYOUT_DIRECTION_RTL) count - 1 - position else position
-            var cx = paddingLeft + (slot + .5f) * cell - bend * cell * .045f
+            // Lead edge extends into the next cell; the trailing edge follows with less extension.
+            var cx = paddingLeft + (slot + .5f) * cell + deformation * cell * .065f
             // Very wide two-way selectors can reach the physical window edge in landscape.
             // Shift only the excess into the window, retaining the full lift and stretch.
             if ((cx < halfW || cx + halfW > width) && isAttachedToWindow && rootView.width > halfW * 2f) {
@@ -1461,7 +1492,7 @@ half4 main(float2 coord) {
             }
             val cy = paddingTop + h * .5f
             val shape = LiquidGeometry.Contour(cx - halfW, cy - halfH, cx + halfW, cy + halfH,
-                minOf(halfW, halfH), warpX = bend * .23f)
+                minOf(halfW, halfH), warpX = deformation * .40f)
             LiquidContourPath.build(contour, shape)
             edge.strokeWidth = density.toInt().coerceAtLeast(1) * (1f - lift) + RIM_STROKE_DP * density * lift
             LiquidContourPath.build(stroke, shape, edge.strokeWidth * .5f)
@@ -1571,6 +1602,8 @@ half4 main(float2 coord) {
         }
 
         private fun swell(target: Float) {
+            if (liftTarget == target) return
+            liftTarget = target
             val old = swelling
             old?.cancel()
             swelling = AnimationSystem.springFloat(lift, target,
@@ -1585,25 +1618,68 @@ half4 main(float2 coord) {
                 AnimationSystem.QUICK, .001f, onUpdate = { bend = it; reshape() })
         }
 
+        private fun scheduleDrop() {
+            removeCallbacks(drop)
+            postDelayed(drop, (260L - (SystemClock.uptimeMillis() - down)).coerceAtLeast(0L))
+        }
+
+        private fun travelTo(target: Float) {
+            removeCallbacks(relax)
+            removeCallbacks(drop)
+            val running = travel
+            if (running != null && running.isRunning) {
+                // Retarget the same physical spring (DOWN/UP and rapid taps must not reset its velocity).
+                if (travelTarget != target) {
+                    travelTarget = target
+                    running.retarget(target)
+                }
+                return
+            }
+            if (position == target) {
+                stretch(0f)
+                if (pointer == -1) scheduleDrop()
+                return
+            }
+            swell(1f)
+            travelTarget = target
+            travel = AnimationSystem.springFloat(position, target, AnimationSystem.MENU_MORPH,
+                .0005f, onUpdate = { value ->
+                    position = value
+                    // Spring velocity is in logical cells/s; the contour is in physical coordinates.
+                    val direction = if (layoutDirection == LAYOUT_DIRECTION_RTL) -1f else 1f
+                    stretch(((travel?.velocity ?: 0f) * direction / 3.5f).coerceIn(-1f, 1f))
+                    reshape()
+                }, onEnd = { canceled, _, _ ->
+                    if (!canceled) {
+                        stretch(0f)
+                        if (pointer == -1) scheduleDrop()
+                    }
+                })
+        }
+
         fun settle(index: Int, animate: Boolean) {
             if (pointer != -1) finishTouch()
             committed = index
-            travel?.cancel()
-            if (animate && isAttachedToWindow && position != index.toFloat()) {
-                travel = AnimationSystem.springFloat(position, index.toFloat(), AnimationSystem.MENU_MORPH,
-                    .0005f, onUpdate = { position = it; reshape() })
+            if (animate && isAttachedToWindow) {
+                travelTo(index.toFloat())
             } else {
-                position = index.toFloat()
+                travel?.cancel()
+                travel = null
+                travelTarget = index.toFloat()
+                position = travelTarget
+                stretch(0f)
+                if (isAttachedToWindow) scheduleDrop()
                 reshape()
             }
         }
 
         private fun finishTouch() {
             pointer = -1
+            dragging = false
             parent?.requestDisallowInterceptTouchEvent(false)
             removeCallbacks(relax)
-            stretch(0f)
-            postDelayed(drop, (260L - (SystemClock.uptimeMillis() - down)).coerceAtLeast(0L))
+            if (travel?.isRunning != true) stretch(0f)
+            scheduleDrop()
             hover = -1
             onHover(-1)
         }
@@ -1617,7 +1693,9 @@ half4 main(float2 coord) {
                 pointer = event.getPointerId(0)
                 down = event.downTime
                 removeCallbacks(drop)
-                travel?.cancel()
+                removeCallbacks(relax)
+                dragging = false
+                touchStartX = event.x
                 swell(1f)
                 performHapticFeedback(HapticFeedbackConstants.GESTURE_START)
             }
@@ -1638,10 +1716,13 @@ half4 main(float2 coord) {
                     lastTime = event.eventTime
                     hover = index
                     onHover(index)
-                    travel = AnimationSystem.springFloat(position, target, AnimationSystem.MENU_MORPH,
-                        .0005f, onUpdate = { position = it; reshape() })
+                    // A tap on another cell travels to its centre, not to the exact finger pixel.
+                    travelTo(index.toFloat())
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    // Touch jitter must not turn a tap into an instantaneous position jump.
+                    if (!dragging && kotlin.math.abs(event.getX(p) - touchStartX) < touchSlop) return true
+                    dragging = true
                     travel?.cancel()
                     travel = null
                     position = target
@@ -1652,7 +1733,7 @@ half4 main(float2 coord) {
                     val velocity = (physical - lastSlot) * 1000f / elapsed
                     lastSlot = physical
                     lastTime = event.eventTime
-                    stretch((velocity / 7f).coerceIn(-1f, 1f))
+                    stretch((velocity / 3.5f).coerceIn(-1f, 1f))
                     removeCallbacks(relax)
                     postDelayed(relax, 55L)
                     if (index != hover) {
@@ -1683,6 +1764,8 @@ half4 main(float2 coord) {
             position = committed.toFloat()
             bend = 0f
             lift = 0f
+            liftTarget = 0f
+            travelTarget = committed.toFloat()
             hideOverflow()
             reshape()
             super.onDetachedFromWindow()

@@ -398,7 +398,10 @@ class BrowserToolsController(
             if (index == 0) renderPrivacy(body) else renderPermissions(body)
             scroll.scrollTo(0, 0)
         }
-        list.addView(tabs.view, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(14) })
+        list.addView(tabs.view, LinearLayout.LayoutParams(-2, dp(48)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(14)
+        })
         list.addView(body, LinearLayout.LayoutParams(-1, -2))
         scroll.addView(list)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -903,7 +906,8 @@ class BrowserToolsController(
                 }
             }
             control.view.contentDescription = kind.label
-            form.addView(control.view, LinearLayout.LayoutParams(-1, dp(48)).apply {
+            form.addView(control.view, LinearLayout.LayoutParams(-2, dp(48)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
                 topMargin = dp(5)
                 bottomMargin = dp(10)
             })

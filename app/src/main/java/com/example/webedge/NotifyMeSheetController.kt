@@ -528,7 +528,10 @@ internal class NotifyMeSheetController(
             trackFill = GlassSystem.createSegmentedTrack(28, density, dark)
         ) { index -> if (allowed()) { tab = index; render(true) } }
         // Keep the selector attached while switching sections so its glass thumb can animate.
-        scrollContent.addView(control.view, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(14) })
+        scrollContent.addView(control.view, LinearLayout.LayoutParams(-2, dp(48)).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(14)
+        })
         scrollContent.addView(body, LinearLayout.LayoutParams(-1, -2))
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         redraw = { render() }

@@ -73,7 +73,10 @@ internal class ListeningSpaceSheet(
             } else control.select(if (later) 1 else 0, animate = false)
         }
         // Keep the shared glass thumb attached: only replace the section body.
-        list.addView(control.view, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(14) })
+        list.addView(control.view, LinearLayout.LayoutParams(-2, dp(48)).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(14)
+        })
         (body.parent as? android.view.ViewGroup)?.removeView(body)
         list.addView(body, LinearLayout.LayoutParams(-1, -2))
         render()
