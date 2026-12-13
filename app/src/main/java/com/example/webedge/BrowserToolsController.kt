@@ -47,7 +47,7 @@ class BrowserToolsController(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val muted: Int get() = if (isNight()) Color.rgb(190, 192, 200) else Color.rgb(105, 105, 112)
-    private val cardColor: Int get() = if (isNight()) Color.rgb(43, 45, 52) else Color.rgb(247, 247, 249)
+    private val cardColor: Int get() = GlassSystem.pageCardColor(if (isNight()) Color.BLACK else Color.WHITE)
     private val sheet = BrowserBottomSheet(activity, density, isNight, foreground, accent)
     // Keep explicit surface callbacks only for the currently open in-app sheet.
     private val activeToneUpdates = mutableListOf<(Boolean) -> Unit>()
@@ -946,7 +946,7 @@ class BrowserToolsController(
         val surface = roundedDrawable(dp(18).toFloat(), cardColor)
         card.background = surface
         activeToneUpdates += { dark ->
-            surface.setColor(if (dark) Color.rgb(43, 45, 52) else Color.rgb(247, 247, 249))
+            surface.setColor(GlassSystem.pageCardColor(if (dark) Color.BLACK else Color.WHITE))
             card.invalidate()
         }
         return card

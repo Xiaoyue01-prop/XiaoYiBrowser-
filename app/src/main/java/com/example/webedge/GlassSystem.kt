@@ -63,8 +63,8 @@ object GlassSystem {
 
     internal const val GLASS_BLUR_RADIUS_DP = 2f
     // Frosted tint for panels and for controls when refraction is unavailable.
-    private const val LIGHT_GLASS_TINT = 0xAAF2F2F2.toInt()
-    private const val DARK_GLASS_TINT = 0xA8222222.toInt()
+    private const val LIGHT_GLASS_TINT = 0xAAF2F2F4.toInt()
+    private const val DARK_GLASS_TINT = 0xA82A2A2C.toInt()
 
     // Value indicates whether the BlurView's direct parent owns its foreground.
     private val blurSurfaces = java.util.WeakHashMap<BlurView, Boolean>()
@@ -106,14 +106,14 @@ object GlassSystem {
 
     /** Opaque surface for native sheets/windows. This is intentionally NOT a BlurView surface. */
     fun pageSurfaceColor(color: Int? = pageBackgroundColor): Int =
-        if (isDarkPage(color)) Color.rgb(30, 31, 36) else Color.WHITE
+        if (isDarkPage(color)) Color.rgb(42, 42, 44) else Color.rgb(242, 242, 244)
 
     /** Palette helpers for opaque sheet chrome; all consumers use the same page-driven theme. */
     fun pageSheetGrabberColor(color: Int? = pageBackgroundColor): Int =
         if (isDarkPage(color)) Color.argb(118, 255, 255, 255) else Color.argb(82, 0, 0, 0)
 
     fun pageSheetButtonColor(color: Int? = pageBackgroundColor): Int =
-        if (isDarkPage(color)) Color.argb(42, 255, 255, 255) else Color.argb(22, 0, 0, 0)
+        if (isDarkPage(color)) Color.rgb(69, 69, 71) else Color.rgb(229, 229, 232)
 
     fun pageScrimColor(): Int = Color.BLACK
 
@@ -124,9 +124,8 @@ object GlassSystem {
         if (isDarkPage(color)) Color.argb(115, 220, 220, 230) else Color.argb(135, 125, 125, 136)
 
     fun pageCardColor(color: Int? = pageBackgroundColor): Int =
-        // Dark-page cards need enough tint density to keep white labels readable over bright
-        // blurred regions (for example a white ad/image inside an otherwise dark page).
-        if (isDarkPage(color)) Color.argb(190, 37, 39, 46) else Color.argb(154, 255, 255, 255)
+        // Opaque, neutral raised surface: independent of the blurred backdrop.
+        if (isDarkPage(color)) Color.rgb(54, 54, 56) else Color.WHITE
 
     fun pagePrimaryText(color: Int? = pageBackgroundColor): Int =
         if (isDarkPage(color)) Color.WHITE else Color.rgb(18, 18, 20)
@@ -499,7 +498,7 @@ object GlassSystem {
     }
 
     internal fun sheetControlFill(): Int = GlassTonePalette.blend(
-        Color.rgb(238, 238, 242), Color.rgb(58, 59, 65), materialProgress
+        Color.rgb(229, 229, 232), Color.rgb(69, 69, 71), materialProgress
     )
 
     /** Dialog sheets see the Activity through their translucent window. */

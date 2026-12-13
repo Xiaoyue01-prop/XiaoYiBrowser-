@@ -82,9 +82,9 @@ class EntryListSheet(
 
     private val muted: Int get() = if (isNight()) Color.rgb(190, 192, 200) else Color.rgb(105, 105, 112)
     // Cùng bảng màu với Privacy Dashboard / Tải xuống (BrowserToolsController.card() và actionButton()).
-    private val cardColor: Int get() = if (isNight()) Color.rgb(43, 45, 52) else Color.rgb(247, 247, 249)
-    private val pillFill: Int get() = if (isNight()) Color.rgb(58, 58, 64) else Color.rgb(238, 238, 242)
-    private val pillStroke: Int get() = if (isNight()) Color.rgb(82, 82, 88) else Color.rgb(218, 218, 224)
+    private val cardColor: Int get() = GlassSystem.pageCardColor(if (isNight()) Color.BLACK else Color.WHITE)
+    private val pillFill: Int get() = GlassSystem.pageSheetButtonColor(if (isNight()) Color.BLACK else Color.WHITE)
+    private val pillStroke: Int get() = if (isNight()) Color.rgb(82, 82, 84) else Color.rgb(218, 218, 221)
 
     fun dismiss() {
         closeRowMenu(animated = false)

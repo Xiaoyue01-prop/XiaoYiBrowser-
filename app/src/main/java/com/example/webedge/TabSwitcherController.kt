@@ -51,7 +51,7 @@ class TabSwitcherController(
     private val toast: (String) -> Unit = {}
 ) {
     private fun menuTabsSurfaceColor(dark: Boolean): Int =
-        if (dark) Color.rgb(28, 28, 30) else Color.rgb(242, 242, 247)
+        GlassSystem.pageSurfaceColor(if (dark) Color.BLACK else Color.WHITE)
 
     // TextView hiển thị "N tab"; cập nhật khi đóng tab mà không dựng lại bảng.
     private var countLabel: TextView? = null
@@ -738,8 +738,8 @@ class TabSwitcherController(
                 val previewContent = FrameLayout(activity).apply {
                     background = GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
-                        if (isNight()) intArrayOf(Color.rgb(45, 47, 54), Color.rgb(29, 31, 37))
-                        else intArrayOf(Color.rgb(250, 247, 250), Color.rgb(231, 227, 235))
+                        if (isNight()) intArrayOf(Color.rgb(69, 69, 71), Color.rgb(42, 42, 44))
+                        else intArrayOf(Color.WHITE, Color.rgb(229, 229, 232))
                     ).apply { cornerRadius = dp(14).toFloat() }
                     clipToOutline = true
                 }

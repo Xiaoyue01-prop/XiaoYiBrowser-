@@ -157,8 +157,8 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
     /** Màn hình đầu tiên: animation anh đào + 3 nút (Đăng nhập Google; Khôi phục bằng key, Bỏ qua). */
     private fun renderWelcome() {
         val ink = 0xFFF4F1EE.toInt()
-        val bg = 0xFF131313.toInt()
-        val soft = 0xFF2A2A2A.toInt()
+        val bg = GlassSystem.pageSurfaceColor(android.graphics.Color.BLACK)
+        val soft = GlassSystem.pageCardColor(android.graphics.Color.BLACK)
         val muted = 0xFFA6A29E.toInt()
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
@@ -207,7 +207,7 @@ class RecoveryArchiveActivity : BiometricBrowserActivity() {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             typeface = inputFont
-            background = pill(0xFF222222.toInt(), 16)
+            background = pill(GlassSystem.pageSheetButtonColor(android.graphics.Color.BLACK), 16)
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
         action = pillButton(getString(R.string.recovery_select_file), soft, ink, 14f) {

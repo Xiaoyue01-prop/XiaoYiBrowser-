@@ -40,7 +40,7 @@ class FootballSheetController(
     // Không dùng tên "foreground" trong khối apply của View: nó trùng View.foreground (Drawable).
     private val ink: Int = foreground
     private val muted: Int get() = if (isNight()) Color.rgb(190, 192, 200) else Color.rgb(105, 105, 112)
-    private val cardColor: Int get() = if (isNight()) Color.rgb(43, 45, 52) else Color.rgb(247, 247, 249)
+    private val cardColor: Int get() = GlassSystem.pageCardColor(if (isNight()) Color.BLACK else Color.WHITE)
     private val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault())
 
     private var scope: CoroutineScope? = null
@@ -169,7 +169,7 @@ class FootballSheetController(
                 setTextColor(ink)
                 setHintTextColor(muted)
                 setPadding(dp(12), 0, dp(12), 0)
-                background = roundedDrawable(dp(10).toFloat(), if (isNight()) Color.rgb(58, 58, 64) else Color.WHITE)
+                background = roundedDrawable(dp(10).toFloat(), GlassSystem.pageSheetButtonColor(if (isNight()) Color.BLACK else Color.WHITE))
             }
             card.addView(input, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(10) })
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }

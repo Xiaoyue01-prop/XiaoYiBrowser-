@@ -134,7 +134,7 @@ class BrowserBottomSheet(
         val sheetLp = FrameLayout.LayoutParams(-1, -1)
         root.addView(sheet, sheetLp)
 
-        // Nền sheet đặc; header nằm trên vùng cuộn, không lấy hình từ website.
+        // Header remains on its own layer; the window compositor blurs the underlay, not the sheet itself.
         // Chỉ dùng header đặc dự phòng nếu nội dung không có vùng cuộn chính (ScrollView/ListView).
         val primaryScroll = (content as? ViewGroup)?.getChildAt(0)
             ?.takeIf { it is ScrollView || it is ListView } as? ViewGroup
@@ -293,7 +293,29 @@ class BrowserBottomSheet(
             if (secureContent) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
             window.attributes = window.attributes.apply {
-                blurBehindRadius = (GlassSystem.GLASS_BLUR_RADIUS_DP * density).toInt()
+                blurBehindRadius = (16f * density).toInt()
+            }
+        }
+        // This is a separate Dialog window. Reuse Android's cross-window blur rather than
+        // pointing a BlurView back at this sheet or copying private WebView pixels.
+        val blurManager = activity.getSystemService(WindowManager::class.java)
+        var blurAvailable = false
+        var observingBlur = false
+        fun refreshSheetSurface(color: Int? = GlassSystem.currentPageBackground()) {
+            val secureFlag = WindowManager.LayoutParams.FLAG_SECURE
+            val window = dlg.window
+            val safeToReveal = !secureContent && window != null &&
+                (window.attributes.flags and secureFlag) == 0 &&
+                (activity.window.attributes.flags and secureFlag) == 0 &&
+                BrowserLockPolicy.allowBrowserWindow(activity)
+            val surface = GlassSystem.pageSurfaceColor(color)
+            val fill = if (blurAvailable && safeToReveal) (surface and 0x00ffffff) or 0xD9000000.toInt() else surface
+            (sheet.background as? GradientDrawable)?.setColor(fill)
+        }
+        val blurListener = java.util.function.Consumer<Boolean> { enabled ->
+            if (observingBlur) {
+                blurAvailable = enabled
+                refreshSheetSurface()
             }
         }
         var secureOwnedByDialog = false
@@ -315,6 +337,7 @@ class BrowserBottomSheet(
                         if (!secureContent && BrowserLockPolicy.allowBrowserWindow(activity)) window.clearFlags(flag)
                         secureOwnedByDialog = false
                     }
+                    refreshSheetSurface()
                 }
             }
         )
@@ -322,6 +345,11 @@ class BrowserBottomSheet(
         val release = {
             if (!released) {
                 released = true
+                if (observingBlur) {
+                    observingBlur = false
+                    blurManager?.removeCrossWindowBlurEnabledListener(blurListener)
+                }
+                blurAvailable = false
                 GlassSystem.removePageToneObserver(windowRoot)
                 GlassSystem.unbindForegroundRoot(windowRoot)
                 // Hủy hộp thoại CỦA SHEET NÀY, không đọc field chung (có thể đã là sheet mới).
@@ -352,10 +380,22 @@ class BrowserBottomSheet(
         closing = false
         (activity as? BiometricBrowserActivity)?.registerBrowserWindow(dlg) { dismiss(immediate = true) }
         dlg.show()
+        // The listener reports initial support and subsequent power/device changes.
+        // Start opaque until support is confirmed; no bitmap is kept across sessions.
+        if (!secureContent && blurManager != null) {
+            observingBlur = true
+            try {
+                blurManager.addCrossWindowBlurEnabledListener(blurListener)
+            } catch (_: RuntimeException) {
+                observingBlur = false
+                blurAvailable = false
+                refreshSheetSurface()
+            }
+        }
         GlassSystem.bindForegroundRoot(windowRoot)
         GlassSystem.observePageTone(windowRoot) { color ->
             val dark = GlassSystem.isDarkPage(color)
-            (sheet.background as? GradientDrawable)?.setColor(GlassSystem.pageSurfaceColor(color))
+            refreshSheetSurface(color)
             if (primaryScroll == null) {
                 dragZone.setBackgroundColor(GlassSystem.pageSurfaceColor(color))
             } else {

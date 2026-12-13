@@ -8,7 +8,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
@@ -197,16 +196,9 @@ abstract class BiometricBrowserActivity : ComponentActivity() {
         const val REVEAL_SLIDE_MS = 680L
         const val FRAME_FALLBACK_MS = 300L
         const val LOCK_INSTRUCTION = "Xác thực bằng sinh trắc học hoặc mã khóa thiết bị."
-        // Exact four digit colors from assets/home/home.js (COLORS), in order.
-        val CLOCK_PALETTE = intArrayOf(0xFFD274B5.toInt(), 0xFFA99BFF.toInt(),
-            0xFF9B3BA8.toInt(), 0xFF4DA3FF.toInt())
-        const val LOCK_SCRIM = 0x73000000 // 45% black, stable contrast on every stop
     }
 
-    private fun lockBackground(): Drawable = LayerDrawable(arrayOf<Drawable>(
-        GradientDrawable(GradientDrawable.Orientation.TL_BR, CLOCK_PALETTE.copyOf()),
-        ColorDrawable(LOCK_SCRIM)
-    ))
+    private fun lockBackground(): Drawable = ColorDrawable(GlassSystem.pageSurfaceColor(Color.BLACK))
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     private fun browserContent(): ViewGroup? = window.decorView.findViewById(android.R.id.content)
