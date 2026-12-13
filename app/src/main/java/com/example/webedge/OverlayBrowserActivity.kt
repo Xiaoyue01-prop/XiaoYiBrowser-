@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -66,6 +67,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
     private var menuAnchor: View? = null
     private var menuLayer: View? = null
     private var menuPanel: View? = null
+    private var menuClosing = false
     /** Sheet đang ở tông tối (theo nền của chính trang trong sheet). */
     private var darkTone = false
 
@@ -180,7 +182,15 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         }
 
         // --- Tay nắm + thanh tiêu đề (vùng kéo để đóng) ---
-        val dragZone = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val dragZone = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            // The real overflow source grows beyond the header during liquid morph.
+            // WebView is the next sibling: disabling clipping alone cannot stop it
+            // from painting over the moving button. Raise the header without changing layout.
+            translationZ = dp(2).toFloat()
+            clipChildren = false
+            clipToPadding = false
+        }
         val grabber = View(this).apply { background = roundedDrawable(dp(3).toFloat(), grabberColor) }
         dragZone.addView(
             grabber,
@@ -189,7 +199,10 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
                 topMargin = dp(8)
             }
         )
-        val header = FrameLayout(this)
+        val header = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
         val closeBtn = ImageView(this).apply {
             setImageDrawable(PathIcon(Icons.CLOSE, textColor))
             setPadding(dp(10), dp(10), dp(10), dp(10))
@@ -255,6 +268,8 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
             alpha = 0f
         }
         header.addView(progress, FrameLayout.LayoutParams(-1, dp(2), Gravity.BOTTOM))
+        // The icon must also stay above the title and progress line while it pops.
+        moreBtn.bringToFront()
         dragZone.addView(header, LinearLayout.LayoutParams(-1, dp(56)))
 
         titleView = title
@@ -266,6 +281,53 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         // kể cả khi trang tự định vị phần đầu bằng position/transform.
         sheetView.addView(dragZone, LinearLayout.LayoutParams(-1, -2))
         sheetView.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // Floating back control: sibling of the BlurTarget, never part of its own sampled backdrop.
+        // Keep it below the modal menu layer (which is added to root later), and out of WebView layout.
+        val backSize = dp(46)
+        val backBtn = GlassSystem.createGlassPill(this, target, resources.displayMetrics.density, night).apply {
+            contentDescription = "Quay lại trang trước"
+            visibility = View.INVISIBLE
+        }
+        val backIcon = ImageView(this).apply {
+            setImageDrawable(PathIcon(Icons.ARROW_BACK, textColor))
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        backBtn.addView(backIcon, FrameLayout.LayoutParams(-1, -1))
+        root.addView(backBtn, FrameLayout.LayoutParams(backSize, backSize, Gravity.TOP or Gravity.LEFT))
+        AnimationSystem.press(backBtn, Constants.PRESS_SCALE_BTN)
+        backBtn.setOnClickListener {
+            if (!closing && menuPanel == null && view.canGoBack()) view.goBack()
+        }
+        fun updateBackAvailability() {
+            val available = view.canGoBack()
+            backBtn.isEnabled = available
+            backBtn.isClickable = available
+            backBtn.isFocusable = available
+            backIcon.alpha = if (available) 1f else 0.38f
+        }
+        updateBackAvailability()
+
+        // The sheet uses translationY + compensating bottom padding for its detents. Track the
+        // actual visible WebView rectangle rather than the raw sheet bottom or screen dimensions.
+        // Pre-draw follows drag/spring/inset changes without another animation or WebView resize.
+        var bottomSafeInset = 0
+        val backPosition = ViewTreeObserver.OnPreDrawListener {
+            val pageTop = sheetView.y + view.top
+            val pageBottom = minOf(sheetView.y + view.bottom, (root.height - bottomSafeInset).toFloat())
+            val x = sheetView.left + dp(16).toFloat()
+            val y = pageBottom - dp(12) - backSize
+            val fits = view.height > 0 && y >= pageTop + dp(8) && x + backSize <= sheetView.right - dp(16)
+            if (fits) {
+                if (backBtn.x != x) backBtn.x = x
+                if (backBtn.y != y) backBtn.y = y
+            }
+            val visibility = if (fits) View.VISIBLE else View.INVISIBLE
+            if (backBtn.visibility != visibility) backBtn.visibility = visibility
+            true
+        }
 
         // Đổi palette của sheet theo màu nền trang (sáng/tối). Chỉ làm khi sáng/tối thật sự đổi.
         fun applyTone(color: Int?) {
@@ -280,6 +342,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
             host.setTextColor(GlassSystem.pageSecondaryText(color))
             closeBtn.setImageDrawable(PathIcon(Icons.CLOSE, fg))
             moreBtn.setImageDrawable(PathIcon(Icons.MORE_HORIZ, fg))
+            backIcon.setImageDrawable(PathIcon(Icons.ARROW_BACK, fg))
             (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
             BrowserSheetMotion.configureWindow(window, root, dark)
         }
@@ -310,14 +373,25 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
                 currentUrl = url
                 AdBlocker.onMainFrameNavigation(v, url)
                 updateTitle(v, url)
+                updateBackAvailability()
             }
 
-            override fun onPageCommitVisible(v: WebView, url: String) = probeTone(v)
+            override fun doUpdateVisitedHistory(v: WebView, url: String, isReload: Boolean) {
+                super.doUpdateVisitedHistory(v, url, isReload)
+                // Includes same-document history changes (pushState / back / forward).
+                updateBackAvailability()
+            }
+
+            override fun onPageCommitVisible(v: WebView, url: String) {
+                updateBackAvailability()
+                probeTone(v)
+            }
 
             override fun onPageFinished(v: WebView, url: String) {
                 HttpsFirst.onLoaded(v, url)
                 currentUrl = url
                 updateTitle(v, url)
+                updateBackAvailability()
                 probeTone(v)
                 // Nhiều trang đổi nền sau khi tải xong (dark mode theo script): đo lại một lần nữa.
                 v.postDelayed({ if (!isDestroyed) probeTone(v) }, 700)
@@ -371,11 +445,21 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            bottomSafeInset = maxOf(bars.bottom, ime.bottom)
             BrowserSheetMotion.applyCenteredSafeMargins(sheetLp, bars, dp(BrowserSheetMotion.TOP_MARGIN_DP))
             sheetView.layoutParams = sheetLp
             detents.onInsets(ime.bottom)
             insets
         }
+        // Register for the attached root lifetime only.
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                v.viewTreeObserver.addOnPreDrawListener(backPosition)
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                if (v.viewTreeObserver.isAlive) v.viewTreeObserver.removeOnPreDrawListener(backPosition)
+            }
+        })
         setContentView(root)
         BrowserSheetMotion.configureWindow(window, root, night)
 
@@ -397,6 +481,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
     private class MenuItem(val icon: String, val label: String, val run: () -> Unit)
 
     private fun showMenu(anchor: View) {
+        if (closing || menuClosing) return
         if (menuPanel != null) {
             dismissMenu()
             return
@@ -458,8 +543,10 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
                 isClickable = true
                 background = roundedPressBackground(night)
                 setOnClickListener {
-                    dismissMenu()
-                    root.post { runCatching(item.run) }
+                    if (!menuClosing) {
+                        dismissMenu()
+                        root.post { runCatching(item.run) }
+                    }
                 }
             }
             row.addView(
@@ -484,12 +571,13 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         // Giống menu của Summit: thẻ mọc ĐÚNG tại chỗ nút (góc trên-phải của thẻ trùng góc trên-phải của nút, che luôn nút)
         // rồi bung xuống/sang trái. Đặt bằng margin (không dùng x/y: spring translation của morph sẽ ghi đè).
         val rootLoc = IntArray(2).also { root.getLocationOnScreen(it) }
-        val anchorLoc = IntArray(2).also { anchor.getLocationOnScreen(it) }
-        val anchorRight = anchorLoc[0] + anchor.width - rootLoc[0]
+        // Use the same resting bounds as the morph, excluding the press spring's scale.
+        val anchorBounds = LiquidMotionEngine.boundsOnScreen(anchor) ?: return
+        val anchorRight = (anchorBounds.right - rootLoc[0]).toInt()
         layer.addView(
             card,
             FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-                topMargin = anchorLoc[1] - rootLoc[1]
+                topMargin = (anchorBounds.top - rootLoc[1]).toInt().coerceAtLeast(0)
                 marginEnd = (root.width - anchorRight).coerceAtLeast(0)
             }
         )
@@ -504,8 +592,12 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
 
         var started = false
         fun startAnimation() {
-            if (menuPanel !== card || started) return
+            if (menuPanel !== card || menuClosing || started) return
             started = true
+            // The press-release spring and the liquid engine must not both write scale.
+            AnimationSystem.cancel(anchor)
+            anchor.scaleX = 1f
+            anchor.scaleY = 1f
             val morphing = LiquidMotionEngine.open(
                 card,
                 anchor,
@@ -548,31 +640,15 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
 
     private fun dismissMenu(animate: Boolean = true) {
         val card = menuPanel ?: return
+        if (menuClosing && animate) return
         val layer = menuLayer
         val anchor = menuAnchor
-        menuPanel = null
-        menuLayer = null
-        menuAnchor = null
-        val restoreAnchor = {
-            anchor?.let { source ->
-                AnimationSystem.spring(source, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)
-                AnimationSystem.spring(source, DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.MENU_MORPH)
-                AnimationSystem.scaleTo(source, 1f, 1f, AnimationSystem.MENU_MORPH)
-                AnimationSystem.fade(source, 1f, AnimationSystem.QUICK)
-            }
-            Unit
-        }
-        if (animate) {
-            blurSync?.hold(600)
-            // Thu hồi: co ngược về nút ba chấm đã bung ra.
-            LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) {
-                layer?.let { contentRoot?.removeView(it) }
-                restoreAnchor()
-            }
-        } else {
-            LiquidMotionEngine.cancel(card)
-            AnimationSystem.cancel(card)
-            layer?.let { contentRoot?.removeView(it) }
+        // Retain ownership until the closing handoff finishes; a second menu must
+        // not acquire the same real source while it is still being restored.
+        menuClosing = true
+        fun remove() {
+            if (menuPanel !== card) return
+            layer?.let { (it.parent as? ViewGroup)?.removeView(it) }
             anchor?.let { source ->
                 AnimationSystem.cancel(source)
                 source.translationX = 0f
@@ -581,6 +657,19 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
                 source.scaleY = 1f
                 source.alpha = 1f
             }
+            menuPanel = null
+            menuLayer = null
+            menuAnchor = null
+            menuClosing = false
+        }
+        if (animate) {
+            blurSync?.hold(600)
+            // Keep the layer modal until the real-source reverse morph is complete.
+            LiquidMotionEngine.close(card, AnimationSystem.MENU_MORPH_CLOSE) { remove() }
+        } else {
+            LiquidMotionEngine.cancel(card)
+            AnimationSystem.cancel(card)
+            remove()
         }
     }
 
