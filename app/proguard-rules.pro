@@ -36,3 +36,7 @@
     public <init>();
 }
 -keep,allowshrinking interface com.google.firebase.components.ComponentRegistrar
+
+# Temporary Reader Immersive Lab 3: retain diagnostic entry points in minified release.
+-keep class com.example.webedge.ReaderLabTrace { *; }
+-keep class com.example.webedge.ReaderLabTrace$Companion { *; }

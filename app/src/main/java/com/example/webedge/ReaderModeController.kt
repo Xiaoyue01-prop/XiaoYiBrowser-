@@ -121,6 +121,25 @@ internal class ReaderModeController(
 
     // Reader uses the same Summit toolbar as web selection, but samples its own paper/text.
     private var readerSelection: SelectionPillController? = null
+    private val labTrace = ReaderLabTrace()
+    private val labSampleTick = object : Runnable {
+        override fun run() {
+            if (overlay == null || exiting) return
+            traceLabSnapshot("heartbeat")
+            speechBannerHandler.postDelayed(this, 250L)
+        }
+    }
+    private fun traceLabSnapshot(stage: String, force: Boolean = false) {
+        val scroll = scrollView ?: return
+        val body = articleBody ?: return
+        if (!scroll.isAttachedToWindow || !body.isAttachedToWindow || body.layout == null) return
+        runCatching { labTrace.snapshot(stage, scroll, body, readerSelection?.hasActiveSession == true, force) }
+            .onFailure { ReaderLabTrace.emit("snapshot unavailable: ${it.javaClass.simpleName}") }
+    }
+    fun traceLabWindowTouch(event: android.view.MotionEvent, handled: Boolean) {
+        labTrace.touch("window", event, handled)
+        if (event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) traceLabSnapshot("window-cancel", true)
+    }
     fun closeSelection() { readerSelection?.close() }
     fun observeSelectionTouch(event: android.view.MotionEvent) { readerSelection?.observeTouch(event) }
 
@@ -134,6 +153,17 @@ internal class ReaderModeController(
     // Keep the platform TextView; suppress only the AppCompat requirement for this class.
     @android.annotation.SuppressLint("AppCompatCustomView")
     private inner class ReaderBodyTextView : TextView(activity) {
+        override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+            super.onSelectionChanged(selStart, selEnd)
+            if (articleBody === this) traceLabSnapshot("selection-change")
+        }
+
+        override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+            val handled = super.dispatchTouchEvent(event)
+            labTrace.touch("text", event, handled)
+            return handled
+        }
+
         override fun startActionMode(callback: ActionMode.Callback): ActionMode? =
             startActionMode(callback, ActionMode.TYPE_FLOATING)
 
@@ -284,6 +314,13 @@ internal class ReaderModeController(
         // Reader fullscreen experiment: no toolbar or toolbar-only scroll listener.
         applyPalette()
         onVisibilityChanged(true)
+        labTrace.reset()
+        ReaderLabTrace.emit("open lab3 (debug and release)")
+        speechBannerHandler.removeCallbacks(labSampleTick)
+        layer.doOnLayout {
+            if (overlay === layer && !exiting) traceLabSnapshot("first-layout", true)
+        }
+        speechBannerHandler.postDelayed(labSampleTick, 250L)
         followSpeech = true; manualScrollUntil = 0L; fingerDown = false
         speechBannerHandler.removeCallbacks(syncTick)
         speechBannerHandler.post(syncTick)
@@ -464,6 +501,9 @@ internal class ReaderModeController(
     }
 
     private fun clearViews() {
+        speechBannerHandler.removeCallbacks(labSampleTick)
+        ReaderLabTrace.emit("close lab3")
+        labTrace.reset()
         closeSelection()
         readerSelection = null
         dismissSpeechChoices()
@@ -512,11 +552,7 @@ internal class ReaderModeController(
 
     private fun buildArticleContent(layer: FrameLayout, value: ReaderArticle) {
         val scroll = object : ScrollView(activity) {
-            private var labMoveLogged = false
             override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-                if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) labMoveLogged = false
-                val trace = ev.actionMasked != android.view.MotionEvent.ACTION_MOVE || !labMoveLogged
-                if (ev.actionMasked == android.view.MotionEvent.ACTION_MOVE) labMoveLogged = true
                 when (ev.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> fingerDown = true
                     android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
@@ -525,8 +561,30 @@ internal class ReaderModeController(
                     }
                 }
                 val handled = super.dispatchTouchEvent(ev)
-                if (trace) android.util.Log.d("SummitReaderLab", "reader action=${ev.actionMasked} y=${ev.y.toInt()} h=$height bottom=$paddingBottom scrollY=$scrollY handled=$handled")
+                labTrace.touch("scroll-dispatch", ev, handled, "scrollY=$scrollY h=$height bottom=$paddingBottom")
                 return handled
+            }
+
+            override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
+                val handled = super.onInterceptTouchEvent(ev)
+                labTrace.touch("scroll-intercept", ev, handled)
+                return handled
+            }
+
+            override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
+                val handled = super.onTouchEvent(ev)
+                labTrace.touch("scroll-own", ev, handled)
+                return handled
+            }
+
+            override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+                super.requestDisallowInterceptTouchEvent(disallowIntercept)
+                ReaderLabTrace.emit("scroll disallowIntercept=$disallowIntercept")
+            }
+
+            override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+                super.onScrollChanged(l, t, oldl, oldt)
+                if (t != oldt) labTrace.scrollChanged(t, oldt)
             }
         }.apply {
             isFillViewport = false

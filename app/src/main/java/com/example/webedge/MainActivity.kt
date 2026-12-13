@@ -2494,16 +2494,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         screenTranslate?.onTouch(ev)
         if (isLockUiActive()) return super.dispatchTouchEvent(ev)
         // Reader owns its native surface; do not feed taps into hidden browser chrome gestures.
-        if (readerModeController?.isActive == true) {
-            if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_UP ||
-                ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                android.util.Log.d("SummitReaderLab", "window action=${ev.actionMasked} y=${ev.y.toInt()} rootH=${root.height} bar=${bar.visibility}")
-                if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                    logReaderLabInsets("ACTION_CANCEL", ViewCompat.getRootWindowInsets(root))
-                }
+        val activeReader = readerModeController
+        if (activeReader?.isActive == true) {
+            activeReader.observeSelectionTouch(ev)
+            val handled = super.dispatchTouchEvent(ev)
+            activeReader.traceLabWindowTouch(ev, handled)
+            if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                logReaderLabInsets("ACTION_CANCEL", ViewCompat.getRootWindowInsets(root))
             }
-            readerModeController?.observeSelectionTouch(ev)
-            return super.dispatchTouchEvent(ev)
+            return handled
         }
         if (::web.isInitialized) {
             selectionPill.observeTouch(ev)
@@ -2854,7 +2853,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun logReaderLabInsets(stage: String, insets: WindowInsetsCompat?) {
         if (insets == null) return
-        android.util.Log.d("SummitReaderLab", "$stage navVisible=${insets.isVisible(WindowInsetsCompat.Type.navigationBars())} " +
+        ReaderLabTrace.emit("$stage navVisible=${insets.isVisible(WindowInsetsCompat.Type.navigationBars())} " +
             "nav=${insets.getInsets(WindowInsetsCompat.Type.navigationBars())} " +
             "mandatory=${insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())} " +
             "gestures=${insets.getInsets(WindowInsetsCompat.Type.systemGestures())} " +
