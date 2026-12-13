@@ -146,6 +146,9 @@ object AnimationSystem {
         val isRunning: Boolean
             get() = animation.isRunning
 
+        /** Preserve velocity when a drag changes target between frames. */
+        internal fun retarget(target: Float) = animation.animateToFinalPosition(target)
+
         fun cancel() {
             animation.cancel()
         }

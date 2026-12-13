@@ -9,6 +9,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Outline
+import android.graphics.Matrix
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -1029,13 +1032,10 @@ half4 main(float2 coord) {
             private set
 
         private val count = labels.size
-        private val track = FrameLayout(context)
-        private val thumb = SegmentedGlassThumb(context, density, isNight)
-        private val indicator = thumb.view
+        private val track = SegmentedGlassThumb(context, density, isNight, count, selectedIndex)
 
         init {
             val pad = (4 * density).toInt()
-            val cellHeight = (40 * density).toInt()
             view.background = trackFill
             view.clipChildren = false
             view.clipToPadding = false
@@ -1050,11 +1050,12 @@ half4 main(float2 coord) {
             track.clipChildren = false
             track.clipToPadding = false
             view.addView(track, FrameLayout.LayoutParams(-1, -1))
-            track.addView(indicator, FrameLayout.LayoutParams(0, cellHeight, Gravity.TOP or Gravity.START))
+            preserveForegroundPalette(track)
 
             options = labels.map { title ->
                 TextView(context).apply {
                     text = title
+                    setTextColor(Color.WHITE)
                     textSize = textSizeSp
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     gravity = Gravity.CENTER
@@ -1073,28 +1074,25 @@ half4 main(float2 coord) {
             options.forEach { row.addView(it, LinearLayout.LayoutParams(0, -1, 1f)) }
             track.addView(row, FrameLayout.LayoutParams(-1, -1))
 
-            refreshOptions()
-            track.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateIndicator(animate = false) }
-            thumb.attach(
-                track, count,
-                currentIndex = { selectedIndex },
-                onHover = { refreshOptions(it) },
-                onRelease = { index ->
-                    if (index != selectedIndex) {
-                        selectedIndex = index
-                        onSelect(index)
-                    }
-                    refreshOptions()
-                    updateIndicator(animate = true)
+            track.setPalette(selectedColor, normalColor)
+            track.onHover = { hover ->
+                options.forEachIndexed { i, label ->
+                    AnimationSystem.scaleTo(label, if (i == hover) 1.12f else 1f, spec = AnimationSystem.MENU_POP)
                 }
-            )
+            }
+            track.onCommit = { index ->
+                if (index != selectedIndex) {
+                    // Start settling before calling out. A rejected change can override this synchronously.
+                    select(index)
+                    onSelect(index)
+                } else track.settle(index, true)
+            }
         }
 
         /** Đổi ô đang chọn từ bên ngoài (không gọi onSelect). */
         fun select(index: Int, animate: Boolean = true) {
             selectedIndex = index.coerceIn(0, count - 1)
-            refreshOptions()
-            updateIndicator(animate)
+            track.settle(selectedIndex, animate)
         }
 
         /** Updates the control when the webpage beneath an open native overlay changes tone. */
@@ -1108,40 +1106,8 @@ half4 main(float2 coord) {
             (view.background as? GradientDrawable)?.setColor(
                 if (dark) Color.argb(94, 36, 38, 44) else Color.argb(30, 118, 118, 128)
             )
-            thumb.setTheme(dark)
-            refreshOptions()
-        }
-
-        private fun refreshOptions(hover: Int = -1) {
-            options.forEachIndexed { index, option ->
-                val active = if (hover >= 0) index == hover else index == selectedIndex
-                option.setTextColor(if (active) selectedColor else normalColor)
-                AnimationSystem.scaleTo(option, if (hover == index) 1.12f else 1f, spec = AnimationSystem.MENU_POP)
-            }
-        }
-
-        private fun updateIndicator(animate: Boolean) {
-            val available = track.width - track.paddingLeft - track.paddingRight
-            if (available <= 0) return
-            val cellWidth = available / count
-            val innerHeight = track.height - track.paddingTop - track.paddingBottom
-            val params = indicator.layoutParams as FrameLayout.LayoutParams
-            if (params.width != cellWidth || params.height != innerHeight) {
-                params.width = cellWidth
-                params.height = innerHeight
-                indicator.layoutParams = params
-            }
-            val target = selectedIndex * cellWidth.toFloat()
-            if (animate) {
-                AnimationSystem.spring(
-                    indicator,
-                    androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_X,
-                    target,
-                    AnimationSystem.MENU_MORPH
-                )
-            } else {
-                indicator.translationX = target
-            }
+            track.dark = dark
+            track.setPalette(selectedColor, normalColor)
         }
     }
 
@@ -1392,7 +1358,7 @@ half4 main(float2 coord) {
     /**
      * Hiệu ứng "nổi lên" khi chạm giữ của một viên kéo: viên đặc nhạt đi, lớp kính trong hiện ra, viên phình
      * theo [liftScaleX]/[liftScaleY]. Thả tay thì co lại, nhưng giữ nổi ít nhất [minLiftMs] để cú chạm nhanh
-     * vẫn thấy được hiệu ứng. Dùng chung cho [GlassSwitch] và [SegmentedGlassThumb] (và pager thẻ sau này).
+     * vẫn thấy được hiệu ứng. Dùng cho [GlassSwitch].
      * [host] là view được phóng to và cũng là nơi đặt callback hạ xuống.
      */
     class GlassLift(
@@ -1439,133 +1405,287 @@ half4 main(float2 coord) {
         }
     }
 
-    /**
-     * Viên chọn của thanh chọn phân đoạn kiểu iOS 26 (tab bar trong video tham chiếu).
-     * Lúc nghỉ là viên đặc nằm dưới nhãn; khi chạm giữ, viên đặc nhạt đi, hiện lớp kính trong,
-     * phình to hơn thanh một chút và trượt theo ngón tay. Thả tay thì co lại và lăn về ô gần nhất.
-     * Mọi hành vi kính của thanh này nằm ở đây; người gọi chỉ cấp callback.
-     */
-    class SegmentedGlassThumb(context: Context, private val density: Float, private var isNight: Boolean) {
-        val view = FrameLayout(context)
-        private val solid = View(context)
-        private val glass = View(context)
-        private val lifter = GlassLift(
-            host = view, solid = solid, glass = glass, solidLiftedAlpha = 0f,
-            liftScaleX = LIFT_SCALE_X, liftScaleY = { liftScaleY() }, minLiftMs = MIN_LIFT_MS
-        )
+    /** One physical path, in track coordinates, drives the material, rim and glyph masks. */
+    private class SegmentedGlassThumb(
+        context: Context, private val density: Float, var dark: Boolean,
+        private val count: Int, private var committed: Int
+    ) : FrameLayout(context), ViewTreeObserver.OnPreDrawListener {
+        lateinit var onHover: (Int) -> Unit
+        lateinit var onCommit: (Int) -> Unit
+        private val contour = Path()
+        private val stroke = Path()
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val accent = Paint()
+        private val neutral = Paint()
+        private val cell get() = (width - paddingLeft - paddingRight).toFloat() / count
+        private var position = committed.toFloat()
+        private var lift = 0f
+        private var bend = 0f
+        private var travel: AnimationSystem.FloatSpringHandle? = null
+        private var swelling: AnimationSystem.FloatSpringHandle? = null
+        private var strain: AnimationSystem.FloatSpringHandle? = null
+        private var hover = -1
+        private var down = 0L
+        private var pointer = -1
+        private var lastSlot = 0f
+        private var lastTime = 0L
+        private val screenLocation = IntArray(2)
+        private val drop = Runnable { swell(0f) }
+        private val relax = Runnable { stretch(0f) }
 
-        init {
-            val radius = PILL_RADIUS_DP * density
-            solid.background = GradientDrawable().apply {
-                cornerRadius = radius
-                setColor(if (isNight) Color.rgb(76, 76, 81) else Color.WHITE)
-                setStroke(density.toInt().coerceAtLeast(1), if (isNight) Color.rgb(92, 92, 98) else Color.rgb(220, 220, 226))
+        fun setPalette(selected: Int, normal: Int) {
+            accent.colorFilter = PorterDuffColorFilter(selected, PorterDuff.Mode.SRC_IN)
+            neutral.colorFilter = PorterDuffColorFilter(normal, PorterDuff.Mode.SRC_IN)
+            invalidate()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            reshape()
+        }
+
+        private fun reshape() {
+            val h = (height - paddingTop - paddingBottom).toFloat()
+            if (cell <= 0 || h <= 0) return
+            val speed = kotlin.math.abs(bend)
+            val halfW = cell * (.5f + .10f * lift + .14f * speed)
+            val halfH = (h + (height * 1.2f - h) * lift) * .5f
+            val slot = if (layoutDirection == LAYOUT_DIRECTION_RTL) count - 1 - position else position
+            var cx = paddingLeft + (slot + .5f) * cell - bend * cell * .045f
+            // Very wide two-way selectors can reach the physical window edge in landscape.
+            // Shift only the excess into the window, retaining the full lift and stretch.
+            if ((cx < halfW || cx + halfW > width) && isAttachedToWindow && rootView.width > halfW * 2f) {
+                getLocationInWindow(screenLocation)
+                cx = cx.coerceIn(halfW - screenLocation[0], rootView.width - screenLocation[0] - halfW)
             }
-            glass.background = GlassSystem.registerFallbackSurface(GradientDrawable().apply {
-                cornerRadius = radius
-            })
-            glass.foreground = registerRimSurface(GlassRimDrawable(radius, density))
-            glass.alpha = 0f
-            view.addView(solid, FrameLayout.LayoutParams(-1, -1))
-            view.addView(glass, FrameLayout.LayoutParams(-1, -1))
-            view.elevation = 2f * density
+            val cy = paddingTop + h * .5f
+            val shape = LiquidGeometry.Contour(cx - halfW, cy - halfH, cx + halfW, cy + halfH,
+                minOf(halfW, halfH), warpX = bend * .23f)
+            LiquidContourPath.build(contour, shape)
+            edge.strokeWidth = density.toInt().coerceAtLeast(1) * (1f - lift) + RIM_STROKE_DP * density * lift
+            LiquidContourPath.build(stroke, shape, edge.strokeWidth * .5f)
+            invalidate()
+            val spills = shape.top < 0 || shape.bottom > height || shape.left < 0 || shape.right > width
+            if (spills && isAttachedToWindow) {
+                showOverflow()
+                overflow.invalidateSelf()
+            } else hideOverflow()
         }
 
-        fun setTheme(dark: Boolean) {
-            if (isNight == dark) return
-            isNight = dark
-            (solid.background as? GradientDrawable)?.apply {
-                setColor(if (dark) Color.rgb(76, 76, 81) else Color.WHITE)
-                setStroke(
-                    density.toInt().coerceAtLeast(1),
-                    if (dark) Color.rgb(92, 92, 98) else Color.rgb(220, 220, 226)
-                )
+        private fun material(canvas: Canvas) {
+            val t = lift.coerceIn(0f, 1f)
+            fill.color = GlassTonePalette.blend(if (dark) Color.rgb(76, 76, 81) else Color.WHITE, currentOverlayColor, t)
+            edge.color = GlassTonePalette.blend(if (dark) Color.rgb(92, 92, 98) else Color.rgb(220, 220, 226), glassRimColor(), t)
+            canvas.drawPath(contour, fill)
+            canvas.drawPath(stroke, edge)
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            canvas.save()
+            canvas.clipRect(0, 0, width, height)
+            material(canvas)
+            // Tint the same rendered row, including compound drawables, in track space.
+            // Child scale, changing tab counts and fractional cell widths need no inverse mapping.
+            drawLabels(canvas, false, neutral)
+            drawLabels(canvas, true, accent)
+            canvas.restore()
+        }
+
+        private fun drawLabels(canvas: Canvas, inside: Boolean, tint: Paint) {
+            val checkpoint = canvas.save()
+            if (if (inside) canvas.clipPath(contour) else canvas.clipOutPath(contour)) {
+                canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), tint)
+                super.dispatchDraw(canvas)
+            }
+            canvas.restoreToCount(checkpoint)
+        }
+
+        // A scroll viewport, rounded sheet outline or hardware layer can clip a child even
+        // with clipChildren=false. Only the protruding pixels go into the window overlay.
+        private var host: View? = null
+        private val toHost = Matrix()
+        private val nextMatrix = Matrix()
+        private val damage = RectF()
+        private val localVisible = Rect()
+        private var ancestorAlpha = 1f
+        private val overflow = object : Drawable() {
+            override fun draw(canvas: Canvas) {
+                if (!isShown || ancestorAlpha <= 0f || !getLocalVisibleRect(localVisible)) return
+                val checkpoint = canvas.save()
+                canvas.concat(toHost)
+                canvas.clipOutRect(0, 0, width, height)
+                if (localVisible.top > 0 || localVisible.bottom < height) {
+                    canvas.clipRect(-width, if (localVisible.top > 0) localVisible.top else -height,
+                        width * 2, if (localVisible.bottom < height) localVisible.bottom else height * 2)
+                }
+                if (ancestorAlpha < 1f) canvas.saveLayerAlpha(-width.toFloat(), -height.toFloat(),
+                    width * 2f, height * 2f, (ancestorAlpha * 255).toInt())
+                material(canvas)
+                canvas.restoreToCount(checkpoint)
+            }
+            override fun setAlpha(alpha: Int) = Unit
+            override fun setColorFilter(filter: ColorFilter?) = Unit
+            @Suppress("OVERRIDE_DEPRECATION")
+            override fun getOpacity() = PixelFormat.TRANSLUCENT
+        }
+
+        private fun showOverflow() {
+            if (host == null) {
+                host = rootView
+                rootView.overlay.add(overflow)
+                viewTreeObserver.addOnPreDrawListener(this)
+            }
+            onPreDraw()
+        }
+
+        override fun onPreDraw(): Boolean {
+            val root = host ?: return true
+            nextMatrix.reset()
+            transformMatrixToGlobal(nextMatrix)
+            root.transformMatrixToLocal(nextMatrix)
+            var ancestor: View? = this
+            var alpha = 1f
+            while (ancestor != null && ancestor !== root) {
+                alpha *= ancestor.alpha
+                ancestor = ancestor.parent as? View
+            }
+            if (ancestorAlpha != alpha || toHost != nextMatrix || overflow.bounds.isEmpty) {
+                ancestorAlpha = alpha
+                toHost.set(nextMatrix)
+                damage.set(-cell, -height.toFloat(), width + cell, height * 2f)
+                toHost.mapRect(damage)
+                overflow.setBounds(kotlin.math.floor(damage.left).toInt(), kotlin.math.floor(damage.top).toInt(),
+                    kotlin.math.ceil(damage.right).toInt(), kotlin.math.ceil(damage.bottom).toInt())
+                overflow.invalidateSelf()
+            }
+            return true
+        }
+
+        private fun hideOverflow() {
+            val root = host ?: return
+            root.overlay.remove(overflow)
+            overflow.setBounds(0, 0, 0, 0)
+            if (viewTreeObserver.isAlive) viewTreeObserver.removeOnPreDrawListener(this)
+            host = null
+        }
+
+        private fun swell(target: Float) {
+            val old = swelling
+            old?.cancel()
+            swelling = AnimationSystem.springFloat(lift, target,
+                if (target == 1f) AnimationSystem.MENU_POP else AnimationSystem.MENU_POP_BACK,
+                .001f, old?.velocity ?: 0f, onUpdate = { lift = it; reshape() })
+        }
+
+        private fun stretch(target: Float) {
+            val spring = strain
+            if (spring != null && spring.isRunning) spring.retarget(target)
+            else if (target != bend) strain = AnimationSystem.springFloat(bend, target,
+                AnimationSystem.QUICK, .001f, onUpdate = { bend = it; reshape() })
+        }
+
+        fun settle(index: Int, animate: Boolean) {
+            if (pointer != -1) finishTouch()
+            committed = index
+            travel?.cancel()
+            if (animate && isAttachedToWindow && position != index.toFloat()) {
+                travel = AnimationSystem.springFloat(position, index.toFloat(), AnimationSystem.MENU_MORPH,
+                    .0005f, onUpdate = { position = it; reshape() })
+            } else {
+                position = index.toFloat()
+                reshape()
             }
         }
 
-        /** Cao viên kính lúc nổi = chiều cao thanh x LIFT_OVER_TRACK, để thấy rõ viền trên và dưới của cả dải. */
-        private fun liftScaleY(): Float {
-            val trackH = (view.parent as? View)?.height ?: 0
-            return if (trackH > 0 && view.height > 0) trackH * LIFT_OVER_TRACK / view.height else FALLBACK_LIFT_SCALE
+        private fun finishTouch() {
+            pointer = -1
+            parent?.requestDisallowInterceptTouchEvent(false)
+            removeCallbacks(relax)
+            stretch(0f)
+            postDelayed(drop, (260L - (SystemClock.uptimeMillis() - down)).coerceAtLeast(0L))
+            hover = -1
+            onHover(-1)
         }
 
-        /**
-         * Gắn cử chỉ cho [track] (có [count] ô bằng nhau, trừ padding của track).
-         * [onHover] báo ô đang nằm dưới ngón tay lúc kéo; [onRelease] báo ô được chọn khi thả
-         * (hoặc ô hiện tại nếu bị huỷ). Người gọi tự đưa viên về đúng ô sau [onRelease].
-         */
         @android.annotation.SuppressLint("ClickableViewAccessibility")
-        fun attach(
-            track: View,
-            count: Int,
-            currentIndex: () -> Int,
-            onHover: (Int) -> Unit,
-            onRelease: (Int) -> Unit
-        ) {
-            var hover = -1
-            track.setOnTouchListener { v, e ->
-                val available = (v.width - v.paddingLeft - v.paddingRight).toFloat()
-                if (available <= 0f) return@setOnTouchListener false
-                val cell = available / count
-                fun indexAt(x: Float) = ((x - v.paddingLeft) / cell).toInt().coerceIn(0, count - 1)
-                // Khi viên phình to, giữ phần tràn ra ngoài thanh không quá MAX_OVERFLOW_DP để khỏi bị cắt ở mép màn hình.
-                val overflow = cell * (LIFT_SCALE_X - 1f) / 2f
-                val inset = (overflow - MAX_OVERFLOW_DP * density).coerceAtLeast(0f)
-                fun thumbX(x: Float) = (x - v.paddingLeft - cell / 2f).coerceIn(inset, cell * (count - 1) - inset)
-                when (e.actionMasked) {
-                    android.view.MotionEvent.ACTION_DOWN -> {
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
-                        AnimationSystem.unclipParents(view)
-                        lifter.cancelPendingDrop()
-                        lifter.lift(true)
-                        v.performHapticFeedback(HapticFeedbackConstants.GESTURE_START)
-                        hover = indexAt(e.x)
-                        onHover(hover)
-                        AnimationSystem.spring(view, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_X, thumbX(e.x), AnimationSystem.MENU_MORPH)
-                        true
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (cell <= 0f) return false
+            val action = event.actionMasked
+            if (action == MotionEvent.ACTION_DOWN) {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                pointer = event.getPointerId(0)
+                down = event.downTime
+                removeCallbacks(drop)
+                travel?.cancel()
+                swell(1f)
+                performHapticFeedback(HapticFeedbackConstants.GESTURE_START)
+            }
+            if (pointer == -1) return false
+            val p = event.findPointerIndex(pointer)
+            if (action == MotionEvent.ACTION_CANCEL || p < 0 ||
+                (action == MotionEvent.ACTION_POINTER_UP && event.actionIndex == p)) {
+                finishTouch()
+                settle(committed, true)
+                return true
+            }
+            val physical = ((event.getX(p) - paddingLeft) / cell - .5f).coerceIn(0f, count - 1f)
+            val target = if (layoutDirection == LAYOUT_DIRECTION_RTL) count - 1 - physical else physical
+            val index = (target + .5f).toInt()
+            when (action) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastSlot = physical
+                    lastTime = event.eventTime
+                    hover = index
+                    onHover(index)
+                    travel = AnimationSystem.springFloat(position, target, AnimationSystem.MENU_MORPH,
+                        .0005f, onUpdate = { position = it; reshape() })
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    travel?.cancel()
+                    travel = null
+                    position = target
+                    reshape()
+                    // Velocity in cells/s keeps the response consistent at different densities.
+                    // The signed spring filters event jitter and preserves momentum on reversal.
+                    val elapsed = (event.eventTime - lastTime).coerceAtLeast(1L)
+                    val velocity = (physical - lastSlot) * 1000f / elapsed
+                    lastSlot = physical
+                    lastTime = event.eventTime
+                    stretch((velocity / 7f).coerceIn(-1f, 1f))
+                    removeCallbacks(relax)
+                    postDelayed(relax, 55L)
+                    if (index != hover) {
+                        hover = index
+                        performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
+                        onHover(index)
                     }
-                    android.view.MotionEvent.ACTION_MOVE -> {
-                        // Ngay sau khi chạm: nối mượt từ vị trí cũ. Sau đó bám trực tiếp ngón tay, không trễ.
-                        if (e.eventTime - e.downTime < FOLLOW_SMOOTH_MS) {
-                            AnimationSystem.spring(view, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_X, thumbX(e.x), AnimationSystem.QUICK)
-                        } else {
-                            AnimationSystem.cancel(view, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_X)
-                            view.translationX = thumbX(e.x)
-                        }
-                        val i = indexAt(e.x)
-                        if (i != hover) {
-                            hover = i
-                            v.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
-                            onHover(i)
-                        }
-                        true
-                    }
-                    android.view.MotionEvent.ACTION_UP -> {
-                        v.performHapticFeedback(HapticFeedbackConstants.GESTURE_END)
-                        lifter.dropLater()
-                        onRelease(if (hover >= 0) hover else currentIndex())
-                        hover = -1
-                        true
-                    }
-                    android.view.MotionEvent.ACTION_CANCEL -> {
-                        lifter.dropLater()
-                        onRelease(currentIndex())
-                        hover = -1
-                        true
-                    }
-                    else -> false
+                }
+                MotionEvent.ACTION_UP -> {
+                    performHapticFeedback(HapticFeedbackConstants.GESTURE_END)
+                    finishTouch()
+                    onCommit(index)
                 }
             }
+            return true
         }
 
-        private companion object {
-            // Nở ngang vừa phải (không dài ra nhiều), nở dọc để cao hơn thanh chọn ~20%. Chỉnh độ nở ở hai hằng số này.
-            const val LIFT_SCALE_X = 1.2f
-            const val LIFT_OVER_TRACK = 1.2f
-            const val FALLBACK_LIFT_SCALE = 1.3f
-            const val MIN_LIFT_MS = 260L
-            const val MAX_OVERFLOW_DP = 14f
-            const val FOLLOW_SMOOTH_MS = 140L
+        override fun onDetachedFromWindow() {
+            if (pointer != -1) finishTouch()
+            removeCallbacks(drop)
+            removeCallbacks(relax)
+            travel?.cancel()
+            swelling?.cancel()
+            strain?.cancel()
+            travel = null
+            swelling = null
+            strain = null
+            position = committed.toFloat()
+            bend = 0f
+            lift = 0f
+            hideOverflow()
+            reshape()
+            super.onDetachedFromWindow()
         }
     }
 }
