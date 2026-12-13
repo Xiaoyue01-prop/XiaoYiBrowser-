@@ -18,13 +18,24 @@ internal class ReaderLabTrace {
     private var previousState: String? = null
     private var previousSampleAt = 0L
 
+    private var hudLastTouch = "--"
+    private var hudCancelCount = 0
+    private var hudPreviousMotion: Triple<Int, Int, Int>? = null
+    private var hudChangedAt = 0L
+
     fun reset() {
         lastMove.clear(); lastScrollLog = 0L
         previousState = null; previousSampleAt = 0L
+        hudLastTouch = "--"; hudCancelCount = 0
+        hudPreviousMotion = null; hudChangedAt = 0L
     }
 
     fun touch(stage: String, event: MotionEvent, handled: Boolean, detail: String = "") {
         val now = SystemClock.uptimeMillis()
+        if (stage == "window") {
+            hudLastTouch = "${MotionEvent.actionToString(event.actionMasked).removePrefix("ACTION_")} ${event.rawX.toInt()},${event.rawY.toInt()}"
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) hudCancelCount++
+        }
         if (event.actionMasked == MotionEvent.ACTION_MOVE && now - (lastMove[stage] ?: -1000L) < 100L) return
         lastMove[stage] = now
         emit("touch $stage action=${MotionEvent.actionToString(event.actionMasked)} t=${event.eventTime} down=${event.downTime} local=${event.x.toInt()},${event.y.toInt()} raw=${event.rawX.toInt()},${event.rawY.toInt()} pointers=${event.pointerCount} handled=$handled $detail")
@@ -52,6 +63,39 @@ internal class ReaderLabTrace {
         val x = pos[0] + body.totalPaddingLeft + layout.getPrimaryHorizontal(offset) - body.scrollX
         val y = pos[1] + body.totalPaddingTop + layout.getLineBottom(line) - body.scrollY
         return "line=$line approxScreen=${x.toInt()},$y"
+    }
+
+    /** Passive on-screen readout. Selection PopupWindow touches may bypass Activity. */
+    fun hudSnapshot(scroll: ScrollView, body: TextView): String {
+        val now = SystemClock.uptimeMillis()
+        val start = body.selectionStart
+        val end = body.selectionEnd
+        val selected = start >= 0 && end >= 0 && start != end
+        val motion = Triple(start, end, scroll.scrollY)
+        if (!selected || motion != hudPreviousMotion) hudChangedAt = now
+        hudPreviousMotion = if (selected) motion else null
+        val still = ((now - hudChangedAt) / 100L).coerceAtLeast(0L)
+        val child = scroll.getChildAt(0)
+        val margins = child?.layoutParams as? android.view.ViewGroup.MarginLayoutParams
+        val range = ((child?.height ?: 0) + (margins?.topMargin ?: 0) + (margins?.bottomMargin ?: 0) - scroll.height + scroll.paddingTop + scroll.paddingBottom).coerceAtLeast(0)
+        val insets = ViewCompat.getRootWindowInsets(scroll)
+        val nav = WindowInsetsCompat.Type.navigationBars()
+        val mandatory = insets?.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
+        val gestures = insets?.getInsets(WindowInsetsCompat.Type.systemGestures())
+        val location = IntArray(2); scroll.getLocationOnScreen(location)
+        val visible = Rect(); scroll.getGlobalVisibleRect(visible)
+        val frame = Rect(); scroll.getWindowVisibleDisplayFrame(frame)
+        val pos = endpoint(body, end)
+        return buildString {
+            append("READER LAB 4 · RELEASE/DEBUG · px\n")
+            append("Nav=${insets?.getInsets(nav)?.bottom ?: "?"} visible=${insets?.isVisible(nav)}  mandatory=${mandatory?.bottom ?: "?"}\n")
+            append("Gestures L/R/B=${gestures?.left ?: "?"}/${gestures?.right ?: "?"}/${gestures?.bottom ?: "?"}\n")
+            append("Bottom view=${location[1] + scroll.height} vis=${visible.bottom} win=${frame.bottom} pad=${scroll.paddingBottom}\n")
+            append("ScrollY=${scroll.scrollY}/$range down=${scroll.canScrollVertically(1)}\n")
+            append("Selection=$start..$end  still=${if (selected) "${still / 10}.${still % 10}s" else "--"}\n")
+            append("End~ $pos\n")
+            append("Window touch=$hudLastTouch cancel=$hudCancelCount")
+        }
     }
 
     fun snapshot(stage: String, scroll: ScrollView, body: TextView, activePill: Boolean, force: Boolean = false) {

@@ -122,6 +122,30 @@ internal class ReaderModeController(
     // Reader uses the same Summit toolbar as web selection, but samples its own paper/text.
     private var readerSelection: SelectionPillController? = null
     private val labTrace = ReaderLabTrace()
+    private var labHud: TextView? = null
+
+    private fun attachLabHud(layer: FrameLayout) {
+        val hud = TextView(activity).apply {
+            text = "READER LAB 4 · RELEASE/DEBUG\nĐang đo…"
+            textSize = 9f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xD922252B.toInt())
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            maxWidth = dp(305)
+            includeFontPadding = false
+            isClickable = false
+            isLongClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setTextIsSelectable(false)
+        }
+        labHud = hud
+        layer.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(6)
+            marginEnd = dp(6)
+        })
+    }
     private val labSampleTick = object : Runnable {
         override fun run() {
             if (overlay == null || exiting) return
@@ -133,7 +157,13 @@ internal class ReaderModeController(
         val scroll = scrollView ?: return
         val body = articleBody ?: return
         if (!scroll.isAttachedToWindow || !body.isAttachedToWindow || body.layout == null) return
-        runCatching { labTrace.snapshot(stage, scroll, body, readerSelection?.hasActiveSession == true, force) }
+        runCatching {
+            if (stage == "heartbeat" || force) {
+                val summary = labTrace.hudSnapshot(scroll, body)
+                labHud?.let { if (it.text.toString() != summary) it.text = summary }
+            }
+            labTrace.snapshot(stage, scroll, body, readerSelection?.hasActiveSession == true, force)
+        }
             .onFailure { ReaderLabTrace.emit("snapshot unavailable: ${it.javaClass.simpleName}") }
     }
     fun traceLabWindowTouch(event: android.view.MotionEvent, handled: Boolean) {
@@ -315,7 +345,8 @@ internal class ReaderModeController(
         applyPalette()
         onVisibilityChanged(true)
         labTrace.reset()
-        ReaderLabTrace.emit("open lab3 (debug and release)")
+        attachLabHud(layer)
+        ReaderLabTrace.emit("open lab4 (debug and release; HUD)")
         speechBannerHandler.removeCallbacks(labSampleTick)
         layer.doOnLayout {
             if (overlay === layer && !exiting) traceLabSnapshot("first-layout", true)
@@ -502,7 +533,8 @@ internal class ReaderModeController(
 
     private fun clearViews() {
         speechBannerHandler.removeCallbacks(labSampleTick)
-        ReaderLabTrace.emit("close lab3")
+        ReaderLabTrace.emit("close lab4")
+        labHud = null
         labTrace.reset()
         closeSelection()
         readerSelection = null
