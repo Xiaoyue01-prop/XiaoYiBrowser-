@@ -2603,6 +2603,16 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         maybeOpenHomeAfterIdle()
     }
 
+    /** Only an attached, non-private browser source may be sampled by a tool sheet. */
+    internal fun toolSheetBackdropTarget(): BlurTarget? {
+        if (isFinishing || isDestroyed || isLockUiActive() ||
+            !::blurTarget.isInitialized || !::tabManager.isInitialized || !::web.isInitialized ||
+            tabManager.isPrivateMode || tabManager.getForWebView(web)?.isPrivate != false ||
+            (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0
+        ) return null
+        return blurTarget.takeIf { it.isAttachedToWindow && it.isShown && web.isAttachedToWindow && web.isShown }
+    }
+
     /** Tab đang xem có phải tab riêng tư không; false khi Activity chưa khởi tạo đủ. */
     private fun isActiveTabPrivate(): Boolean =
         ::tabManager.isInitialized && ::web.isInitialized &&

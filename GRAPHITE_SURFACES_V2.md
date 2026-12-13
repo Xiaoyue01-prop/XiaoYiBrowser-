@@ -1,0 +1,10 @@
+# Summit — Graphite Surfaces V2 / Local Sheet Glass
+
+Baseline: Summit-Graphite-Surfaces-V1.zip.
+
+- Remove FLAG_BLUR_BEHIND from BrowserBottomSheet. Preserve its existing outside scrim, palette, layout, detents and top fade.
+- Add a local LiquidGlassBlurView as the first child of the sheet, clipped by the existing sheet outline. Its source is the browser Activity's existing WebView BlurTarget, never the Dialog's own target. Use the pinned BlurView 3.2.0 with scale factor 1, noise disabled, and 16 dp blur. Retain the graphite surface RGB at 217/255 (~85%) tint on the glass only, and the existing AGSL optical edge when supported. The opaque graphite surface remains underneath as a fallback.
+- Existing sheet header controls continue sampling their independent contentTarget, outside their own view hierarchy. No new bitmap capture, PixelCopy, repeated layout, or polling timer. The glass follows native BlurView screen registration while detents move and is invalidated when the underlying Activity draws.
+- Do not enable the browser backdrop in secure sheets, private tabs, locked state, secure windows, unready/detached sources, or software-rendered windows. Hide local glass on policy changes; remove draw/pre-draw observers and the local glass on release. Other Activities without the approved MainActivity source use the opaque palette.
+- Keep MenuTabs, other popups, lock/recovery surfaces, SegmentedControl, Home Page, scroll physics and existing glass engines unchanged.
+- Validation: 78 Python source-policy tests passed (including six GraphitePalettePolicyTest checks); native gesture and WebOrigin host checks passed (7 and 19 cases). No Android SDK/device build or visual/performance validation in this environment. In particular, cross-window RenderNode sampling, alignment during sheet drag, edge appearance, and nested header glass need testing on the target device. If the cross-window source cannot render on a device, the opaque palette is retained beneath it; actual GPU fallback behavior remains unverified.
