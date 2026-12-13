@@ -51,6 +51,9 @@ internal class SheetChoiceNavigation(
         GlassSystem.setGlassTextPalette(view)
     }
 
+    fun showForm(anchor: View, heading: String, form: View): Boolean =
+        !disposed && animation == null && choiceMenu.showForm(anchor, heading, form)
+
     fun showMenu(anchor: View, heading: String, labels: List<String>, selected: Int, onChoice: (Int) -> Unit) {
         if (disposed || labels.isEmpty() || animation != null || !anchor.isShown) return
         if (!choiceMenu.show(anchor, heading, labels, selected, onChoice)) {

@@ -86,17 +86,38 @@ internal class AnchoredChoiceMenu(
         ), surfaceTop, rootX, rootY, root.resources.configuration.orientation)
     }
 
+    /** A measured form uses the same sheet backdrop, origin morph and dismissal as a choice list. */
+    fun showForm(anchor: View, heading: String, form: View): Boolean =
+        present(anchor, heading, emptyList(), -1, form) {}
+
     /** Returns false when the caller needs its compact-layout fallback. */
-    fun show(anchor: View, heading: String, labels: List<String>, selected: Int, onChoice: (Int) -> Unit): Boolean {
+    fun show(anchor: View, heading: String, labels: List<String>, selected: Int, onChoice: (Int) -> Unit): Boolean =
+        present(anchor, heading, labels, selected, null, onChoice)
+
+    private fun present(anchor: View, heading: String, labels: List<String>, selected: Int,
+                        form: View?, onChoice: (Int) -> Unit): Boolean {
         dismiss()
-        if (labels.isEmpty()) return false
+        if (form == null && labels.isEmpty()) return false
         val initial = geometry(anchor) ?: return false
-        val paint = TextView(context).apply { textSize = 15f }.paint
-        val edge = dockEdge()
-        val labelWidth = labels.maxOf { paint.measureText(it).toInt() }
-        fun place(direction: DockEdge) = AnchoredChoiceMenuPlacement.place(density, initial.viewport,
-            initial.anchor, initial.surfaceTop, labelWidth, labels.size, direction)
-        val bounds = (place(edge) ?: if (edge.isSide) place(DockEdge.BOTTOM) else null) ?: return false
+        val bounds = if (form != null) {
+            val safe = initial.viewport
+            val top = maxOf(initial.surfaceTop, safe.top)
+            val width = minOf(dp(348), safe.right - safe.left)
+            if (width < dp(120) || safe.bottom - top < dp(60)) return false
+            form.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val height = minOf(form.measuredHeight, safe.bottom - top)
+            val x = ((initial.anchor.left + initial.anchor.right - width) / 2).coerceIn(safe.left, safe.right - width)
+            val y = ((initial.anchor.top + initial.anchor.bottom - height) / 2).coerceIn(top, safe.bottom - height)
+            Bounds(x, y, x + width, y + height)
+        } else {
+            val paint = TextView(context).apply { textSize = 15f }.paint
+            val edge = dockEdge()
+            val labelWidth = labels.maxOf { paint.measureText(it).toInt() }
+            fun place(direction: DockEdge) = AnchoredChoiceMenuPlacement.place(density, initial.viewport,
+                initial.anchor, initial.surfaceTop, labelWidth, labels.size, direction)
+            (place(edge) ?: if (edge.isSide) place(DockEdge.BOTTOM) else null) ?: return false
+        }
         val layer = FrameLayout(context).apply {
             setOnClickListener { close() }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -118,9 +139,9 @@ internal class AnchoredChoiceMenu(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        val scroll = ScrollView(context).apply {
+        val scroll = (if (form == null) ScrollView(context) else ElasticScrollView(context)).apply {
             isFillViewport = false
-            addView(rows, ViewGroup.LayoutParams(-1, -2))
+            addView(form ?: rows, ViewGroup.LayoutParams(-1, -2))
         }
         labels.forEachIndexed { i, label ->
             rows.addView(createChoiceRow(context, density, label, i == selected) {

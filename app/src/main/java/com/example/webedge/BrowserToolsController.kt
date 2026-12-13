@@ -388,9 +388,19 @@ class BrowserToolsController(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(10), dp(16), dp(22))
         }
-        val scroll = ScrollView(activity).apply { clipToPadding = false }
+        val scroll = ElasticScrollView(activity).apply { clipToPadding = false }
+        val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(body)
+        val tabs = GlassSystem.SegmentedControl(
+            activity, density, isNight(), listOf("Bảo mật", "Quyền website"), 0,
+            accent, muted, GlassSystem.createSegmentedTrack(PILL_RADIUS_DP, density, isNight())
+        ) { index ->
+            if (index == 0) renderPrivacy(body) else renderPermissions(body)
+            scroll.scrollTo(0, 0)
+        }
+        list.addView(tabs.view, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(14) })
+        list.addView(body, LinearLayout.LayoutParams(-1, -2))
+        scroll.addView(list)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         renderPrivacy(body)
 
@@ -412,7 +422,10 @@ class BrowserToolsController(
                 youtubeBlockedSummary = null
                 clearActiveToneUpdates()
             },
-            onPageToneChanged = { applyActivePageTone(it) }
+            onPageToneChanged = {
+                tabs.applyPageTone(GlassSystem.isDarkPage(it), accent, GlassSystem.pageSecondaryText(it))
+                applyActivePageTone(it)
+            }
         )
         handler.post(refreshStats)
     }
@@ -462,7 +475,13 @@ class BrowserToolsController(
         security.addView(header)
         line()
         section("THIẾT BỊ")
-        for ((label, value) in DeviceSecurityInfo.rows()) row(label, value)
+        val deviceRows = DeviceSecurityInfo.rows()
+        val name = row(deviceRows.first().first, deviceRows.first().second)
+        deviceRows.drop(1).forEach { (label, value) -> row(label, value) }
+        host?.lifecycleScope?.launch {
+            val commercial = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { DeviceSecurityInfo.marketingName }
+            name.text = commercial
+        }
         line()
         section("BẢO MẬT PHẦN CỨNG")
         row("Nhà cung cấp", "Android Keystore")
@@ -471,8 +490,6 @@ class BrowserToolsController(
         val strongProbe = row("StrongBox", "Chưa kiểm tra")
         line()
         section("DỮ LIỆU CỤC BỘ")
-        val football = row("API-Football", "Chưa kiểm tra")
-        val gemini = row("Gemini", "Chưa kiểm tra")
         val recordState = row("Lịch sử, bookmark, tab, nhóm tab", "Đang đọc…")
         val journalState = row("Nhật ký đồng bộ trên máy", "Đang đọc…")
         val keyState = row("Khóa bảo vệ dữ liệu", "Đang đọc…")
@@ -508,14 +525,12 @@ class BrowserToolsController(
             enableButton.visibility = if (enabled || !status.healthy) View.GONE else View.VISIBLE
             if (!status.healthy) note.text = "Lưu trữ gặp lỗi. Summit giữ bản ghi hiện có và tạm dừng ghi/đồng bộ; hãy khởi động lại để kiểm tra. Không xóa dữ liệu ứng dụng."
         }
-        fun showReport(report: AdaptiveSecurity.Report, refreshSecrets: Boolean = false) {
+        fun showReport(report: AdaptiveSecurity.Report) {
             hardwareVerified = report.defaultProbe == "TEE · AES-GCM OK" || report.defaultProbe == "StrongBox · AES-GCM OK" || report.strongBoxProbe == "StrongBox · AES-GCM OK"
             set(headline, if (hardwareVerified) "Đã xác minh khóa phần cứng" else "Chưa xác minh khóa phần cứng", hardwareVerified)
             set(advertised, if (report.advertised) "Có" else "Không")
             set(defaultProbe, report.defaultProbe, report.defaultProbe in setOf("TEE · AES-GCM OK", "StrongBox · AES-GCM OK"))
             set(strongProbe, report.strongBoxProbe, report.strongBoxProbe == "StrongBox · AES-GCM OK")
-            set(football, if (refreshSecrets) "Đang đọc…" else report.secrets[AdaptiveSecurity.Secret.FOOTBALL] ?: "Không rõ")
-            set(gemini, if (refreshSecrets) "Đang đọc…" else report.secrets[AdaptiveSecurity.Secret.GEMINI] ?: "Không rõ")
             tone()
         }
         fun busy(value: Boolean) {
@@ -587,7 +602,7 @@ class BrowserToolsController(
         activeToneUpdates += { next -> dark = next; tone() }
         body.addView(security, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         AdaptiveSecurity.lastDiagnosisSnapshot()?.let {
-            showReport(it, refreshSecrets = true)
+            showReport(it)
             checkButton.text = "Kiểm tra lại bảo mật"
         }
         security.post {
@@ -700,99 +715,40 @@ class BrowserToolsController(
         linkCard.addView(InlineHelp.wrap(linkRow, "Bảo vệ theo dõi link", InlineHelp.text(activity, "Gỡ mã theo dõi click (fbclid, gclid...) khi bấm link sang trang khác. Giữ nguyên tham số UTM.")))
         body.addView(linkCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
-        addSectionTitle(body, "Quyền của website hiện tại")
-        val privateSession = isPrivateMode()
-        val origin = originFrom(currentUrl())
-        if (origin == null) {
-            val noSite = card()
-            noSite.addView(text("Chưa có website hợp lệ để quản lý quyền.", 13f, muted))
-            body.addView(noSite, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        } else {
+        val adSite = if (isPrivateMode()) null else AdBlocker.siteKey(currentUrl())
+        if (adSite != null) {
             val currentCard = card()
-            currentCard.addView(InlineHelp.wrap(text(displayOrigin(origin), 13f, foreground, true), "Quyền website", InlineHelp.text(activity, "Cài đặt bên dưới áp dụng cho origin hiện tại. Quyền hệ thống Android vẫn được kiểm tra riêng.")))
-            val adSite = if (privateSession) null else AdBlocker.siteKey(currentUrl())
-            if (adSite != null) {
-                val siteRow = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(4), 0, dp(8))
-                }
-                val siteTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-                siteTexts.addView(text("Chặn quảng cáo và tracker trên trang này", 13f, foreground, true))
-
-                siteRow.addView(siteTexts, LinearLayout.LayoutParams(0, -2, 1f))
-                val siteSwitch = GlassSystem.GlassSwitch(activity, density, isNight(), accent, !store.isAdBlockDisabledFor(adSite)) { checked ->
-                    store.setAdBlockDisabledFor(adSite, !checked)
-                    runCatching { webView().reload() }
-                    toast(if (checked) "Đã bật chặn trên $adSite" else "Đã tắt chặn trên $adSite")
-                }.apply { contentDescription = "Chặn quảng cáo và tracker trên trang này" }
-                activeToneUpdates += { dark -> siteSwitch.setTone(dark) }
-                siteRow.addView(siteSwitch, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-                currentCard.addView(InlineHelp.wrap(siteRow, "Chặn quảng cáo trên trang này", InlineHelp.text(activity, "Tắt nếu trang bị lỗi. Áp dụng cho $adSite và các trang con; trang sẽ tải lại.")))
+            currentCard.addView(text(adSite, 13f, foreground, true))
+            val siteRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(8))
             }
-            if (privateSession) {
-                currentCard.addView(
-                    text("Trong phiên riêng tư, quyền camera, microphone và vị trí luôn được hỏi lại; lựa chọn không được lưu.", 12f, muted)
-                        .apply { setPadding(0, dp(4), 0, dp(4)) }
-                )
-            } else {
-                addPermissionControl(currentCard, "Camera và microphone", store.getMediaPermission(origin)) {
-                    store.setMediaPermission(origin, it)
-                }
-                addPermissionControl(currentCard, "Vị trí", store.getGeoPermission(origin)) {
-                    store.setGeoPermission(origin, it)
-                }
-            }
+            val siteTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            siteTexts.addView(text("Chặn quảng cáo và tracker trên trang này", 13f, foreground, true))
+            siteRow.addView(siteTexts, LinearLayout.LayoutParams(0, -2, 1f))
+            val siteSwitch = GlassSystem.GlassSwitch(activity, density, isNight(), accent, !store.isAdBlockDisabledFor(adSite)) { checked ->
+                store.setAdBlockDisabledFor(adSite, !checked)
+                runCatching { webView().reload() }
+                toast(if (checked) "Đã bật chặn trên $adSite" else "Đã tắt chặn trên $adSite")
+            }.apply { contentDescription = "Chặn quảng cáo và tracker trên trang này" }
+            activeToneUpdates += { dark -> siteSwitch.setTone(dark) }
+            siteRow.addView(siteSwitch, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+            currentCard.addView(InlineHelp.wrap(siteRow, "Chặn quảng cáo trên trang này", InlineHelp.text(activity, "Tắt nếu trang bị lỗi. Áp dụng cho $adSite và các trang con; trang sẽ tải lại.")))
             body.addView(currentCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        }
-
-        addSectionTitle(body, "Quyền đã lưu cho website khác")
-        val otherPermissions = if (privateSession) emptyList() else store.sitePermissionEntries().filter { it.origin != origin }
-        if (otherPermissions.isEmpty()) {
-            val empty = card()
-            empty.addView(text("Chưa có quyền nào được lưu cho website khác.", 12f, muted))
-            body.addView(empty, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        } else {
-            otherPermissions.take(MAX_PERMISSION_ORIGINS).forEach { entry ->
-                val savedCard = card()
-                savedCard.addView(text(displayOrigin(entry.origin), 13f, foreground, true))
-                val summary = buildList {
-                    if (entry.media != PermissionState.ASK) add("Camera/mic: ${permissionLabel(entry.media)}")
-                    if (entry.location != PermissionState.ASK) add("Vị trí: ${permissionLabel(entry.location)}")
-                }.joinToString(" · ").ifBlank { "Không có quyền đã lưu" }
-                savedCard.addView(text(summary, 11f, muted).apply { setPadding(0, dp(4), 0, 0) })
-                savedCard.addView(actionButton("Đặt lại quyền", muted) {
-                    store.clearSitePermissions(entry.origin)
-                    renderPrivacy(body)
-                }, LinearLayout.LayoutParams(-2, dp(36)).apply { topMargin = dp(8) })
-                body.addView(savedCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-            }
-            if (otherPermissions.size > MAX_PERMISSION_ORIGINS) {
-                body.addView(text("Còn ${otherPermissions.size - MAX_PERMISSION_ORIGINS} website khác.", 11f, muted))
-            }
-            body.addView(actionButton("Đặt lại tất cả quyền đã lưu", Theme.DANGER_RED) {
-                sheet.confirm(
-                    title = "Đặt lại mọi quyền website?",
-                    message = "Tất cả lựa chọn cho phép/từ chối của website sẽ trở về trạng thái hỏi lại.",
-                    positive = "Đặt lại"
-                ) {
-                    store.clearSitePermissions(null)
-                    renderPrivacy(body)
-                }
-            }, LinearLayout.LayoutParams(-2, dp(38)).apply { topMargin = dp(8); bottomMargin = dp(12) })
         }
 
         addSectionTitle(body, "Dữ liệu website")
         val dataCard = card()
         dataCard.addView(InlineHelp.wrap(text("Xóa bộ nhớ website hiện tại", 13f, foreground, true), "Bộ nhớ website", InlineHelp.text(activity, "Xóa local storage và dữ liệu Web Storage của origin đang mở.")))
         dataCard.addView(actionButton("Xóa dữ liệu website", Theme.DANGER_RED) {
-            val site = originFrom(currentUrl())
+            val site = SiteOrigin.fromUrl(currentUrl())
             if (site == null) {
                 toast("Không xác định được website hiện tại")
             } else {
                 sheet.confirm(
                     title = "Xóa dữ liệu website?",
-                    message = "Dữ liệu Web Storage của ${displayOrigin(site)} sẽ bị xóa. Cookie không bị xóa bởi thao tác này.",
+                    message = "Dữ liệu Web Storage của $site sẽ bị xóa. Cookie không bị xóa bởi thao tác này.",
                     positive = "Xóa"
                 ) {
                     runCatching { webStorage().deleteOrigin(site) }
@@ -838,71 +794,131 @@ class BrowserToolsController(
         applyActivePageTone(GlassSystem.currentPageBackground())
     }
 
-    private fun addPermissionControl(
-        parent: LinearLayout,
-        label: String,
-        initialState: PermissionState,
-        onChange: (PermissionState) -> Unit
-    ) {
-        val group = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
+    private fun renderPermissions(body: LinearLayout) {
+        activeToneUpdates.clear()
+        body.removeAllViews()
+        blockedSummary = null
+        youtubeBlockedSummary = null
+        val privateSession = isPrivateMode()
+        val current = SiteOrigin.fromUrl(currentUrl())
+        val vault = store.sitePermissions
+        val saved = if (privateSession) emptyMap() else vault.entries()
+        fun domain(origin: String, permissions: SitePermissions) {
+            // Anchor on an unscaled parent. Rounding a pressed card under a fractional
+            // sheet detent can otherwise move the measured origin by one pixel.
+            val anchor = android.widget.FrameLayout(activity)
+            val row = card()
+            anchor.addView(row, android.widget.FrameLayout.LayoutParams(-1, -2))
+            row.addView(text(origin, 14f, foreground, true).apply {
+                textDirection = View.TEXT_DIRECTION_LTR
+                GlassSystem.setGlassTextPalette(this)
+            })
+            val summary = SiteCapability.entries.filter { permissions[it] != PermissionState.ASK }
+                .joinToString(" · ") { "${it.label} · ${permissionLabel(permissions[it])}" }
+            row.addView(text(summary.ifEmpty { "Hỏi lại khi truy cập" }, 12f, muted).apply {
+                setPadding(0, dp(5), 0, 0)
+                GlassSystem.setGlassTextPalette(this, secondary = true)
+            })
+            if (!privateSession && saved != null) {
+                row.setOnClickListener {
+                    if (!isPrivateMode()) openPermissionForm(anchor, origin) {
+                        if (body.isAttachedToWindow && anchor.parent === body) renderPermissions(body)
+                    }
+                }
+                AnimationSystem.press(row, Constants.PRESS_SCALE_ROW)
+            }
+            body.addView(anchor, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
-        val row = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        addSectionTitle(body, "Website hiện tại")
+        when {
+            current == null -> body.addView(text("Chưa mở website HTTP hoặc HTTPS.", 13f, muted))
+            saved == null -> body.addView(text(current, 14f, foreground, true))
+            else -> domain(current, saved[current] ?: SitePermissions())
         }
-        row.addView(text(label, 12f, foreground, true), LinearLayout.LayoutParams(0, -2, 1f))
-        val stateText = text(permissionLabel(initialState), 11f, muted)
-        row.addView(stateText)
-        group.addView(row)
-
-        // Thanh chọn phân đoạn dùng chung của app (viền kính chung, viên kính trượt): xem GlassSystem.SegmentedControl.
-        val choices = listOf(
-            "Hỏi lại" to PermissionState.ASK,
-            "Cho phép" to PermissionState.ALLOW,
-            "Chặn" to PermissionState.DENY
-        )
-        val control = GlassSystem.SegmentedControl(
-            context = activity,
-            density = density,
-            isNight = isNight(),
-            labels = choices.map { it.first },
-            initialIndex = choices.indexOfFirst { it.second == initialState },
-            selectedColor = accent,
-            normalColor = muted,
-            trackFill = GlassSystem.createSegmentedTrack(PILL_RADIUS_DP, density, isNight())
-        ) { index ->
-            val state = choices[index].second
-            onChange(state)
-            stateText.text = permissionLabel(state)
-            toast("Đã cập nhật quyền: $label")
+        if (privateSession) {
+            body.addView(text("Phiên riêng tư luôn hỏi lại. Lựa chọn chỉ áp dụng lần này và không được lưu.", 13f, muted))
+        } else {
+            addSectionTitle(body, "Website đã lưu")
+            when {
+                saved == null -> body.addView(text("Không đọc được kho quyền. Summit tạm chặn yêu cầu mới để bảo vệ bạn.", 13f, muted))
+                saved.keys.none { it != current } -> body.addView(text("Chưa có website khác được lưu quyền.", 13f, muted))
+                else -> saved.forEach { (origin, permissions) -> if (origin != current) domain(origin, permissions) }
+            }
+            body.addView(actionButton("Đặt lại tất cả quyền đã lưu", Theme.DANGER_RED) {
+                sheet.confirm(
+                    title = "Đặt lại mọi quyền website?",
+                    message = "Tất cả website sẽ trở về Hỏi lại. Hãy tải lại trang để dừng phiên sử dụng máy ảnh hoặc micro đang chạy.",
+                    positive = "Đặt lại"
+                ) {
+                    if (!isPrivateMode()) {
+                        if (vault.reset()) clearLocation(null) else toast("Không đặt lại được kho quyền")
+                        renderPermissions(body)
+                    }
+                }
+            }, LinearLayout.LayoutParams(-2, dp(44)).apply { topMargin = dp(10) })
         }
-        activeToneUpdates += { dark ->
-            control.applyPageTone(
-                dark,
-                selectedTextColor = accent,
-                normalTextColor = if (dark) Color.rgb(202, 204, 212) else Color.rgb(82, 82, 88)
-            )
-        }
-        group.addView(control.view, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(7) })
-        group.clipChildren = false
-        group.clipToPadding = false
-        parent.clipChildren = false
-        parent.clipToPadding = false
-        parent.addView(group, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        applyActivePageTone(GlassSystem.currentPageBackground())
     }
 
-    private fun originFrom(rawUrl: String): String? = runCatching {
-        val uri = Uri.parse(rawUrl)
-        val scheme = uri.scheme?.takeIf { it == "http" || it == "https" } ?: return@runCatching null
-        val host = uri.host?.takeIf { it.isNotBlank() } ?: return@runCatching null
-        "$scheme://$host${if (uri.port != -1) ":${uri.port}" else ""}"
-    }.getOrNull()
+    private fun clearLocation(origin: String?) {
+        // Normal profile only. WebView also receives retain=false for every new prompt.
+        runCatching {
+            val geo = android.webkit.GeolocationPermissions.getInstance()
+            if (origin == null) geo.clearAll() else {
+                geo.clear(origin)
+                geo.clear("$origin/")
+            }
+        }.onFailure { toast("Không thể xóa quyền vị trí trong WebView. Hãy tải lại trang.") }
+    }
 
-    private fun displayOrigin(origin: String): String =
-        runCatching { Uri.parse(origin).host?.removePrefix("www.") }.getOrNull() ?: origin
+    private fun openPermissionForm(anchor: View, origin: String, refresh: () -> Unit) {
+        val vault = store.sitePermissions
+        val initial = vault.lookup(origin, false) ?: return toast("Không đọc được kho quyền")
+        val form = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(16), dp(14), dp(12))
+        }
+        form.addView(text(origin, 15f, foreground, true).apply {
+            textDirection = View.TEXT_DIRECTION_LTR
+            GlassSystem.setGlassTextPalette(this)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        val choices = listOf(PermissionState.ALLOW, PermissionState.ASK, PermissionState.DENY)
+        var changed = false
+        SiteCapability.entries.forEach { kind ->
+            form.addView(text(kind.label, 13f, foreground, true).apply { GlassSystem.setGlassTextPalette(this) })
+            var selected = choices.indexOf(initial[kind])
+            lateinit var control: GlassSystem.SegmentedControl
+            control = GlassSystem.SegmentedControl(
+                activity, density, isNight(), listOf("Cho phép", "Hỏi lại", "Chặn"), selected,
+                accent, muted, GlassSystem.createSegmentedTrack(PILL_RADIUS_DP, density, isNight())
+            ) { index ->
+                val state = choices[index]
+                if (isPrivateMode() || !form.isAttachedToWindow || !vault.update(origin, kind, state)) {
+                    control.select(selected, animate = false)
+                    toast("Không lưu được quyền website")
+                } else {
+                    changed = true
+                    selected = index
+                    if (kind == SiteCapability.LOCATION && state != PermissionState.ALLOW) clearLocation(origin)
+                }
+            }
+            control.view.contentDescription = kind.label
+            form.addView(control.view, LinearLayout.LayoutParams(-1, dp(48)).apply {
+                topMargin = dp(5)
+                bottomMargin = dp(10)
+            })
+        }
+        form.addView(text("Quyền Android được kiểm tra riêng. Nếu trang đang dùng máy ảnh, micro hoặc vị trí, hãy tải lại trang để áp dụng thay đổi.", 12f, muted).apply {
+            GlassSystem.setGlassTextPalette(this, secondary = true)
+        })
+        form.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                if (changed) anchor.post { refresh() }
+            }
+        })
+        if (!sheet.showForm(anchor, origin, form)) toast("Không đủ chỗ mở menu. Hãy kéo bảng lên.")
+    }
 
     private fun permissionLabel(state: PermissionState): String = when (state) {
         PermissionState.ASK -> "Hỏi mỗi lần"
@@ -976,6 +992,5 @@ class BrowserToolsController(
         const val DOWNLOAD_REFRESH_MS = 1100L
         const val PRIVACY_REFRESH_MS = 1400L
         const val MAX_DOWNLOAD_ROWS = 40
-        const val MAX_PERMISSION_ORIGINS = 12
     }
 }

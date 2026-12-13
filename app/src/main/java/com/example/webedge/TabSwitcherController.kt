@@ -527,7 +527,7 @@ class TabSwitcherController(
         if (landscape) searchPill.keepKeyboardInline()
 
         // Các cột độc lập cùng cuộn, với chiều cao từng thẻ giữ nguyên khi xếp lại.
-        val scroll = ScrollView(activity).apply {
+        val scroll = ElasticScrollView(activity).apply {
             isFillViewport = false
             clipToPadding = false
             setPadding(0, dp(2), 0, dp(4))
@@ -1030,7 +1030,7 @@ class TabSwitcherController(
             val content = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
             }
-            val groupScroll = object : ScrollView(activity) {
+            val groupScroll = object : ElasticScrollView(activity) {
                 override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                     // Chừa chỗ cho đường phân cách và hàng tạo nhóm để chúng luôn nhìn thấy được.
                     val minGroupHeight = if (placement != null) 1 else dp(46)
@@ -1085,6 +1085,7 @@ class TabSwitcherController(
                     }
                     if (onLongClick != null) {
                         setOnLongClickListener {
+                            it.parent?.requestDisallowInterceptTouchEvent(true)
                             it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                             dismissGroupMenu()
                             container.post { onLongClick() }
@@ -1151,7 +1152,7 @@ class TabSwitcherController(
                 icon = StrokeGlyph(StrokeGlyph.Kind.PLUS, fg, dp(2).toFloat()),
                 onClick = { askNewGroup() }
             )
-            val page = if (scrollAll) ScrollView(activity).apply {
+            val page = if (scrollAll) ElasticScrollView(activity).apply {
                 addView(content, FrameLayout.LayoutParams(-1, -2))
             } else content
             card.addView(page, FrameLayout.LayoutParams(-1, -2))

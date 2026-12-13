@@ -157,7 +157,7 @@ internal class MenuController(
             currentUrl = { host.currentUrl },
             cookieManager = { host.cookieManagerFor(host.web) },
             webStorage = { host.webStorageFor(host.web) },
-            isPrivateMode = { tabManager.getForWebView(host.web)?.isPrivate == true },
+            isPrivateMode = { tabManager.isPrivateMode || tabManager.getForWebView(host.web)?.isPrivate != false },
             density = d,
             isNight = isNight,
             foreground = fg,
@@ -1008,7 +1008,7 @@ internal class MenuController(
             // viewport; the remaining actions are reachable by vertical scrolling.
             // Respect a smaller available height (landscape, insets, accessibility).
             val maxRowsHeight = rowHeight * 5
-            val scroll = object : ScrollView(activity) {
+            val scroll = object : ElasticScrollView(activity) {
                 override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                     val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) {
                         maxRowsHeight
@@ -1023,7 +1023,7 @@ internal class MenuController(
             box.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         // PageMenu có thêm một hàng In/PDF; cuộn khi chiều cao bị giới hạn.
-        val page = if (kind == Kind.PAGE) ScrollView(activity).apply {
+        val page = if (kind == Kind.PAGE) ElasticScrollView(activity).apply {
             isFillViewport = false
             isVerticalScrollBarEnabled = false
             addView(box, FrameLayout.LayoutParams(-1, -2))
@@ -1605,7 +1605,7 @@ internal class MenuController(
 
         val body = LinearLayout(activity)
         body.orientation = LinearLayout.VERTICAL
-        val scroll = ScrollView(activity)
+        val scroll = ElasticScrollView(activity)
         // Chừa một dải đệm ở trên và dưới: lúc chưa cuộn, mục đầu và mục cuối không bị mờ; cuộn tới sát mép thì mờ dần.
         scroll.clipToPadding = false
         scroll.setPadding(0, dp(EDGE_ZONE_DP), 0, dp(EDGE_ZONE_DP))
@@ -1745,6 +1745,7 @@ internal class MenuController(
                     host.load(entry.url)
                 }
                 row.setOnLongClickListener {
+                    it.parent?.requestDisallowInterceptTouchEvent(true)
                     store.remove(key, entry.url)
                     reopen() // Tải lại trang sau khi xóa (giữ nguyên ô tìm kiếm)
                     true

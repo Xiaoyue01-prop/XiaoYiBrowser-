@@ -11,3 +11,5 @@ python3 security-eval/SourcePolicyTest.py
 python3 security-eval/DeveloperToolsPolicyTest.py
 
 python3 security-eval/SheetGlassPolicyTest.py
+
+python3 security-eval/WebsitePermissionPolicyTest.py

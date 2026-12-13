@@ -72,6 +72,9 @@ class BrowserBottomSheet(
             destructive = destructive, secure = secure) { if (it) onConfirm() }
     }
 
+    internal fun showForm(anchor: View, heading: String, form: View): Boolean =
+        choices?.showForm(anchor, heading, form) == true
+
     fun chooseMenu(anchor: View, title: String, labels: List<String>, selectedIndex: Int, onChoice: (Int) -> Unit) {
         choices?.showMenu(anchor, title, labels, selectedIndex, onChoice)
     }

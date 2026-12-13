@@ -2,30 +2,42 @@ package com.example.webedge
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.example.webedge.SiteCapability.*
+
+internal enum class CaptureDevice(val resource: String, val permission: String, val kind: SiteCapability) {
+    VIDEO(PermissionRequest.RESOURCE_VIDEO_CAPTURE, Manifest.permission.CAMERA, CAMERA),
+    AUDIO(PermissionRequest.RESOURCE_AUDIO_CAPTURE, Manifest.permission.RECORD_AUDIO, MICROPHONE);
+
+    companion object {
+        fun requested(resources: Array<String>) = entries.filter { it.resource in resources }
+
+        fun granted(resources: Array<String>, approved: Set<CaptureDevice>, runtime: (String) -> Boolean) =
+            requested(resources).filter { it in approved && runtime(it.permission) }.map { it.resource }.toTypedArray()
+    }
+}
 
 class WebPermissionController(
     private val activity: ComponentActivity,
-    private val store: Store,
+    store: Store,
     private val dialog: () -> GlassDialogController,
     private val isActivityDestroyed: () -> Boolean,
     private val isPopupShowing: () -> Boolean
 ) {
-    private var pendingRequest: PermissionRequest? = null
-    private var pendingResources: Array<String> = emptyArray()
-    private var pendingMediaIsPrivate: Boolean = false
-    private var pendingGeoOrigin: String? = null
-    private var pendingGeoCallback: GeolocationPermissions.Callback? = null
-
+    private val vault = store.sitePermissions
+    private class Decision(val origin: String, val privateSession: Boolean, var revision: Long)
+    private class Media(val request: PermissionRequest, val decision: Decision) {
+        val approved = mutableSetOf<CaptureDevice>()
+    }
+    private class Geo(val raw: String, val callback: GeolocationPermissions.Callback, val owner: Any, val decision: Decision)
+    private var media: Media? = null
+    private var geo: Geo? = null
     private var mediaRuntimePending = false
     private var geoRuntimePending = false
-    private var geoOwner: Any? = null
-
     private val gate = activity as? BiometricBrowserActivity
     private val mediaLauncher = gate?.mediaPermissionLauncher
         ?: activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { onMediaRuntimeResult() }
@@ -39,173 +51,143 @@ class WebPermissionController(
     private fun hasRuntimePermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(activity, permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun originKey(origin: Uri): String =
-        "${origin.scheme}://${origin.host}${if (origin.port != -1) ":${origin.port}" else ""}"
+    private fun available() = !isActivityDestroyed() && gate?.isLockUiActive() != true && !isPopupShowing()
+
+    // A reset or edit while the Android dialog is open invalidates outstanding normal decisions.
+    private fun valid(d: Decision) = available() && (d.privateSession || d.revision == vault.revision)
+
+    private fun remember(d: Decision, kind: SiteCapability, allowed: Boolean): Boolean {
+        if (d.privateSession) return true
+        if (!vault.update(d.origin, kind, if (allowed) PermissionState.ALLOW else PermissionState.DENY)) return false
+        d.revision = vault.revision
+        return true
+    }
 
     fun requestMedia(request: PermissionRequest, isPrivate: Boolean = false) {
-        if (isActivityDestroyed() || !WebOrigin.accepts(request.origin.toString())) { request.deny(); return }
-        val supported = request.resources.filter {
-            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE || it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
-        }.toTypedArray()
-        if (supported.isEmpty()) { request.deny(); return }
-
-        if (pendingRequest != null || mediaRuntimePending) { request.deny(); return }
-        pendingRequest = request
-        pendingResources = supported
-        pendingMediaIsPrivate = isPrivate
-        if (isPopupShowing()) { denyPending(); return }
-
-        val origin = originKey(request.origin)
-        val savedPermission = if (pendingMediaIsPrivate) PermissionState.ASK else store.getMediaPermission(origin)
-        when (savedPermission) {
-            PermissionState.ALLOW -> ensureRuntimeAndGrantMedia()
-            PermissionState.DENY  -> denyPending()
-            PermissionState.ASK   -> askMedia(origin, request)
+        val origin = SiteOrigin.parse(request.origin.toString())
+        val devices = CaptureDevice.requested(request.resources)
+        if (origin == null || devices.isEmpty() || media != null || mediaRuntimePending || !available()) {
+            request.deny()
+            return
         }
-    }
-
-    private fun askMedia(origin: String, request: PermissionRequest) {
-        val requestedLabels = buildList {
-            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in pendingResources) add("camera")
-            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in pendingResources) add("micro")
-        }.joinToString(" và ")
-
-        dialog().show(
-            title = "Quyền trang web",
-            permissionPrompt = true,
-            message = "$origin muốn sử dụng $requestedLabels. Chỉ cho phép nếu bạn tin tưởng trang này.",
-            positive = "Cho phép", negative = "Từ chối",
-            // Chỉ lần này: cấp cho yêu cầu hiện tại, không ghi vào Store nên trang vẫn ở trạng thái "Hỏi" trong Privacy Dashboard.
-            neutral = "Chỉ lần này",
-            onNeutral = { if (pendingRequest === request) ensureRuntimeAndGrantMedia() }
-        ) { allowed, _ ->
-            if (pendingRequest !== request) return@show
-            if (!allowed) {
-                if (!pendingMediaIsPrivate) store.setMediaPermission(origin, PermissionState.DENY)
-                denyPending()
-            } else {
-                if (!pendingMediaIsPrivate) store.setMediaPermission(origin, PermissionState.ALLOW)
-                ensureRuntimeAndGrantMedia()
+        val saved = vault.lookup(origin, isPrivate) ?: return request.deny()
+        val pending = Media(request, Decision(origin, isPrivate, vault.revision))
+        media = pending
+        val ask = devices.filter {
+            if (saved[it.kind] == PermissionState.ALLOW) pending.approved.add(it)
+            saved[it.kind] == PermissionState.ASK
+        }
+        fun next(index: Int) {
+            if (media !== pending) return
+            if (!valid(pending.decision)) return denyMedia()
+            val device = ask.getOrNull(index)
+            if (device == null) {
+                val missing = pending.approved.map { it.permission }.filterNot(::hasRuntimePermission)
+                if (missing.isEmpty()) finishMedia() else {
+                    mediaRuntimePending = true
+                    try { mediaLauncher.launch(missing.toTypedArray()) }
+                    catch (_: Exception) { mediaRuntimePending = false; denyMedia() }
+                }
+                return
             }
-        }
-    }
-
-    private fun ensureRuntimeAndGrantMedia() {
-        val missing = mutableListOf<String>()
-        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in pendingResources && !hasRuntimePermission(Manifest.permission.CAMERA)) missing.add(Manifest.permission.CAMERA)
-        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in pendingResources && !hasRuntimePermission(Manifest.permission.RECORD_AUDIO)) missing.add(Manifest.permission.RECORD_AUDIO)
-        if (missing.isEmpty()) finishMediaRequest() else {
-            mediaRuntimePending = true
-            mediaLauncher.launch(missing.toTypedArray())
-        }
-    }
-
-    private fun finishMediaRequest() {
-        if (gate?.isLockUiActive() == true) { denyPending(); return }
-        val request = pendingRequest ?: return
-        val resources = pendingResources
-        pendingRequest = null; pendingResources = emptyArray(); pendingMediaIsPrivate = false
-        val allowed = resources.filter {
-            when (it) {
-                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> hasRuntimePermission(Manifest.permission.CAMERA)
-                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> hasRuntimePermission(Manifest.permission.RECORD_AUDIO)
-                else -> false
+            fun answer(allow: Boolean, save: Boolean) {
+                if (media !== pending) return
+                if (!valid(pending.decision) || (save && !remember(pending.decision, device.kind, allow))) {
+                    denyMedia()
+                    return
+                }
+                if (allow) pending.approved.add(device)
+                next(index + 1)
             }
-        }.toTypedArray()
-        runCatching { if (allowed.isEmpty()) request.deny() else request.grant(allowed) }
+            dialog().show(
+                title = device.kind.label, permissionPrompt = true,
+                message = "$origin muốn sử dụng ${device.kind.label.lowercase()}.",
+                positive = if (isPrivate) "Cho phép lần này" else "Cho phép", negative = "Từ chối",
+                neutral = if (isPrivate) null else "Chỉ lần này", onNeutral = { answer(true, false) }
+            ) { allowed, _ -> answer(allowed, true) }
+        }
+        next(0)
     }
 
-    private fun denyPending() {
-        val request = pendingRequest ?: return
-        pendingRequest = null; pendingResources = emptyArray(); pendingMediaIsPrivate = false
-        runCatching { request.deny() }
+    private fun finishMedia() {
+        val pending = media ?: return
+        media = null
+        val request = pending.request
+        runCatching {
+            val allowed = CaptureDevice.granted(request.resources, pending.approved, ::hasRuntimePermission)
+            if (allowed.isEmpty() || !valid(pending.decision)) request.deny() else request.grant(allowed)
+        }
+    }
+
+    private fun denyMedia() {
+        val pending = media ?: return
+        media = null
+        runCatching { pending.request.deny() }
     }
 
     fun requestGeolocation(origin: String, callback: GeolocationPermissions.Callback, isPrivate: Boolean = false, owner: Any = callback) {
-        if (isActivityDestroyed() || isPopupShowing() || !WebOrigin.accepts(origin)) { callback.invoke(origin, false, false); return }
-        if (pendingGeoCallback != null || geoRuntimePending) { callback.invoke(origin, false, false); return }
-        geoOwner = owner
-        pendingGeoOrigin = origin; pendingGeoCallback = callback
-        val savedPermission = if (isPrivate) PermissionState.ASK else store.getGeoPermission(origin)
-        when (savedPermission) {
-            PermissionState.ALLOW -> ensureRuntimeAndGrantGeo()
-            PermissionState.DENY -> {
-                pendingGeoOrigin = null; pendingGeoCallback = null; geoOwner = null
-                callback.invoke(origin, false, false)
+        val key = SiteOrigin.parse(origin)
+        if (key == null || !available() || geo != null || geoRuntimePending) {
+            callback.invoke(origin, false, false)
+            return
+        }
+        val saved = vault.lookup(key, isPrivate)
+        val pending = Geo(origin, callback, owner, Decision(key, isPrivate, vault.revision))
+        geo = pending
+        fun answer(allow: Boolean, save: Boolean) {
+            if (geo !== pending) return
+            if (!valid(pending.decision) || (save && !remember(pending.decision, LOCATION, allow)) || !allow) {
+                finishGeo(false)
+            } else if (hasLocation()) finishGeo(true)
+            else {
+                geoRuntimePending = true
+                try {
+                    geoLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+                } catch (_: Exception) { geoRuntimePending = false; finishGeo(false) }
             }
-            PermissionState.ASK -> {
-                dialog().show(
-                    title = "Vị trí của bạn",
-                    permissionPrompt = true,
-                    message = "$origin muốn truy cập vị trí của bạn.",
-                    positive = "Cho phép", negative = "Từ chối",
-                    neutral = "Chỉ lần này",
-                    onNeutral = { if (pendingGeoCallback === callback) ensureRuntimeAndGrantGeo() }
-                ) { allowed, _ ->
-                    if (pendingGeoCallback !== callback) return@show
-                    if (!isPrivate) {
-                        store.setGeoPermission(origin, if (allowed) PermissionState.ALLOW else PermissionState.DENY)
-                    }
-                    if (allowed) {
-                        ensureRuntimeAndGrantGeo()
-                    } else {
-                        pendingGeoOrigin = null; pendingGeoCallback = null; geoOwner = null
-                        callback.invoke(origin, false, false)
-                    }
-                }
-            }
+        }
+        when (saved?.location) {
+            PermissionState.ALLOW -> answer(true, false)
+            PermissionState.ASK -> dialog().show(
+                title = "Vị trí của bạn", permissionPrompt = true, message = "$key muốn truy cập vị trí của bạn.",
+                positive = if (isPrivate) "Cho phép lần này" else "Cho phép", negative = "Từ chối",
+                neutral = if (isPrivate) null else "Chỉ lần này", onNeutral = { answer(true, false) }
+            ) { allowed, _ -> answer(allowed, true) }
+            else -> finishGeo(false)
         }
     }
 
-    private fun ensureRuntimeAndGrantGeo() {
-        val origin = pendingGeoOrigin ?: return
-        val missing = listOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION).filterNot(::hasRuntimePermission)
-        if (missing.isEmpty()) finishGeoRequest() else {
-            geoRuntimePending = true
-            geoLauncher.launch(missing.toTypedArray())
-        }
-    }
+    private fun hasLocation() = hasRuntimePermission(Manifest.permission.ACCESS_COARSE_LOCATION) ||
+        hasRuntimePermission(Manifest.permission.ACCESS_FINE_LOCATION)
 
-    private fun finishGeoRequest() {
-        val origin = pendingGeoOrigin ?: return
-        val callback = pendingGeoCallback
-        pendingGeoOrigin = null; pendingGeoCallback = null; geoOwner = null
-        val allowed = gate?.isLockUiActive() != true && (hasRuntimePermission(Manifest.permission.ACCESS_FINE_LOCATION) || hasRuntimePermission(Manifest.permission.ACCESS_COARSE_LOCATION))
-        callback?.invoke(origin, allowed, false)
+    private fun finishGeo(allow: Boolean) {
+        val pending = geo ?: return
+        geo = null
+        pending.callback.invoke(pending.raw, allow && valid(pending.decision) && hasLocation(), false)
     }
 
     private fun onMediaRuntimeResult() {
         if (!mediaRuntimePending) return
         mediaRuntimePending = false
-        finishMediaRequest()
+        finishMedia()
     }
 
     private fun onGeoRuntimeResult() {
         if (!geoRuntimePending) return
         geoRuntimePending = false
-        finishGeoRequest()
+        finishGeo(true)
     }
 
     fun cancelMedia(request: PermissionRequest) {
-        if (pendingRequest === request) {
-            pendingRequest = null
-            pendingResources = emptyArray()
-            pendingMediaIsPrivate = false
-        }
+        if (media?.request === request) media = null
     }
 
     fun hideGeoPrompt(owner: Any) {
-        if (geoOwner === owner) {
-            // WebView withdrew the prompt. Ignore late dialog and platform results.
-            pendingGeoOrigin = null
-            pendingGeoCallback = null
-            geoOwner = null
-        }
+        if (geo?.owner === owner) geo = null
     }
 
     fun cancelAll() {
-        denyPending()
-        pendingGeoCallback?.invoke(pendingGeoOrigin.orEmpty(), false, false)
-        pendingGeoCallback = null; pendingGeoOrigin = null; geoOwner = null
+        denyMedia()
+        finishGeo(false)
     }
 }

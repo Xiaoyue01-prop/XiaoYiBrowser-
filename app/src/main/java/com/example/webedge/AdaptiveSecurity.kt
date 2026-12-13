@@ -60,6 +60,14 @@ internal object AdaptiveSecurity {
         }
         return generate(alias, false).also { level(it) }
     }
+    internal fun siteWrappingKey(context: Context, createIfMissing: Boolean): SecretKey = synchronized(lock) {
+        val alias = SitePermissionVault.NAME
+        existing(store(), alias) ?: run {
+            check(createIfMissing)
+            create(context, alias)
+        }
+    }
+
     // V2: the hardware key wraps a random 256-bit data key, not large JSON records.
     internal fun wrapRecordsKey(context: Context, encodedKey: String): String = synchronized(lock) {
         val name = ProtectedRecords.ALIAS

@@ -1230,6 +1230,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         WebMediaHub.jsRunner = { js -> runOnUiThread { if (::web.isInitialized) web.evaluateJavascript(js, null) } }
 
         store = Store.get(this)
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { store.sitePermissions.entries() }
         // Nền khởi động theo "Chế độ tối" của app, tránh nháy trắng trước khi trang chủ vẽ xong.
         window.setBackgroundDrawable(ColorDrawable(if (store.webDarkMode) 0xFF141416.toInt() else Color.WHITE))
         firstRunPermissions = FirstRunPermissions(this, store)
