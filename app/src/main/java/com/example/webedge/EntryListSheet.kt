@@ -523,9 +523,8 @@ class EntryListSheet(
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             setPadding(dp(12), 0, 0, 0)
         }
-        // Ba chấm hàng dọc: xoay icon ba chấm ngang 90 độ. Các nút thao tác dùng vật liệu kính nhẹ đồng bộ với sheet.
-        val more = circleButton(Icons.MORE_HORIZ, Color.TRANSPARENT, GlassSystem.pagePrimaryText(), "Tùy chọn")
-        more.rotation = 90f
+        // Dùng glyph ba chấm dọc; không xoay View vì đây là origin của LiquidMotionEngine.
+        val more = circleButton(Icons.MORE_VERT, Color.TRANSPARENT, GlassSystem.pagePrimaryText(), "Tùy chọn")
         applySheetGlass(more)
         more.setOnClickListener { showRowMenu(entry, more, row) }
         val delete = circleButton(Icons.TRASH, Color.TRANSPARENT, Color.WHITE, "Xóa").apply {
