@@ -8,11 +8,20 @@ class SheetGlassPolicyTest(unittest.TestCase):
     def test_material_shared_without_per_row_capture(self):
         s = source('GlassSystem')
         body = s.split('fun sheetControlBackground(', 1)[1].split('private fun sheetControlColors', 1)[0]
-        self.assertIn('GradientDrawable', body)
+        self.assertIn('LocalOpticalDrawable(density, radiusDp * density, sheetControlColors(accentFill))', body)
+        self.assertIn('LayerDrawable(arrayOf(surface, createBorder(', body)
+        self.assertNotIn('GradientDrawable', body)
         self.assertIn('createBorder(', body)
         self.assertIn('sheetControlSurfaces[surface]', body)
         self.assertNotIn('createBlurView', body)
         self.assertIn('surface.setColors(sheetControlColors(accent))', s)
+        local = source('LocalGlassLens')
+        self.assertIn('RuntimeShader(LiquidGlassBlurView.REFRACTION_AGSL)', local)
+        self.assertIn('shader.setInputShader("backdrop", source)', local)
+        self.assertIn('LinearGradient(', local)
+        self.assertIn('lens.draw(canvas, path, shape, backdrop, paint)', local)
+        for capture in ('BlurTarget', 'setupWith(', 'createBlurView(', 'drawToBitmap(', 'PixelCopy', 'rootView'):
+            self.assertNotIn(capture, local)
     def test_scroll_header_live_glass_sibling(self):
         s = source('BrowserBottomSheet')
         self.assertIn('val useLiveChrome = onChromeReady != null || primaryScroll != null', s)
@@ -31,8 +40,25 @@ class SheetGlassPolicyTest(unittest.TestCase):
     def test_primary_notify_keeps_disabled_contrast(self):
         s = source('NotifyMeSheetController')
         self.assertIn('intArrayOf(-android.R.attr.state_enabled)', s)
-        self.assertIn('setColor(fill)', s)
-        self.assertIn('foreground = GlassSystem.createBorder(PILL_RADIUS_DP', s)
+        self.assertIn('background = GlassSystem.localControlBackground(density, PILL_RADIUS_DP, fill)', s)
+        self.assertIn('foreground = null', s)
+        self.assertIn('GlassSystem.preserveForegroundPalette(this)', s)
+        self.assertIn('setTextColor(ColorStateList(states, intArrayOf(', s)
+        self.assertIn('refreshDrawableState()', s)
+        # Preserve both light/dark and disabled/enabled color pairs.
+        for color in ('Color.rgb(63, 65, 73)', 'Color.rgb(224, 225, 230)',
+                      'Color.rgb(25, 26, 30)', 'Color.rgb(202, 204, 212)',
+                      'Color.rgb(82, 82, 88)', 'Color.WHITE'):
+            self.assertIn(color, s.split('if (primary) {', 1)[1].split('        } else {', 1)[0])
+        factory = source('GlassSystem').split('fun localControlBackground(density: Float, radiusDp: Int, colors: ColorStateList)', 1)[1].split('private fun sheetControlColors', 1)[0]
+        self.assertIn('LocalOpticalDrawable(density, radiusDp * density, intArrayOf(color, color, color), colors)', factory)
+        self.assertIn('createBorder(radiusDp, density, isDarkPage())', factory)
+        local = source('LocalGlassLens')
+        self.assertIn('override fun isStateful() = stateColors?.isStateful == true', local)
+        self.assertIn('list.getColorForState(state, list.defaultColor)', local)
+        self.assertIn('setColors(intArrayOf(color, color, color))', local)
+        self.assertIn('source = null', local.split('fun setColors(', 1)[1].split('override fun isStateful', 1)[0])
+        self.assertIn('invalidateSelf()', local.split('fun setColors(', 1)[1].split('override fun isStateful', 1)[0])
     def test_sheet_surface_and_top_fade_preserved(self):
         s = source('BrowserBottomSheet')
         self.assertIn('setColor(GlassSystem.pageSurfaceColor())', s)
