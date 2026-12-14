@@ -9,7 +9,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Outline
+import android.graphics.LinearGradient
 import android.graphics.Matrix
+import android.graphics.Shader
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Paint
@@ -450,7 +452,7 @@ object GlassSystem {
     private fun registerRimSurface(drawable: GlassRimDrawable): GlassRimDrawable =
         drawable.also { rimSurfaces[it] = Unit }
 
-    private const val RIM_STROKE_DP = 1f
+    private const val RIM_STROKE_DP = 1.25f
 
     /**
      * Bán kính từng bề mặt kính. Nút và thanh (địa chỉ, tìm kiếm, nút tròn, nút chữ) dùng [PILL_RADIUS_DP]:
@@ -564,12 +566,39 @@ object GlassSystem {
     /** Viền kính trung tính đi theo góc bo của bề mặt trong lúc chuyển động. */
     internal fun glassRimColor(): Int = GlassTonePalette.blend(0x1D000000, 0x22FFFFFF, materialProgress)
 
+    /** Specular end colours of the rim gradient (lit corner, opposite corner, dim middle). */
+    private fun rimHighlight(): Int = GlassTonePalette.blend(0xCCFFFFFF.toInt(), 0xA6FFFFFF.toInt(), materialProgress)
+    private fun rimHighlightSoft(): Int = GlassTonePalette.blend(0x80FFFFFF.toInt(), 0x66FFFFFF.toInt(), materialProgress)
+
     private class GlassRimDrawable(private val radiusPx: Float, density: Float) : Drawable(), MorphBoundsTarget {
         private var morphRadius: Float? = null
         private var drawableAlpha = 255
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = RIM_STROKE_DP * density
+        }
+        private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = RIM_STROKE_DP * density
+        }
+        private var shaderKey = FloatArray(4) { Float.NaN }
+        private var shaderStart = 0
+        private var shaderEnd = 0
+        private fun updateHighlightShader(r: RectF) {
+            val hi = rimHighlight()
+            val soft = rimHighlightSoft()
+            if (shaderKey[0] == r.left && shaderKey[1] == r.top && shaderKey[2] == r.right &&
+                shaderKey[3] == r.bottom && shaderStart == hi && shaderEnd == soft) return
+            shaderKey[0] = r.left; shaderKey[1] = r.top; shaderKey[2] = r.right; shaderKey[3] = r.bottom
+            shaderStart = hi; shaderEnd = soft
+            val k = (r.width() + r.height()) / 4f
+            val cx = r.centerX()
+            val cy = r.centerY()
+            highlightPaint.shader = LinearGradient(
+                cx - k, cy - k, cx + k, cy + k,
+                intArrayOf(hi, Color.TRANSPARENT, Color.TRANSPARENT, soft),
+                floatArrayOf(0f, 0.34f, 0.66f, 1f), Shader.TileMode.CLAMP
+            )
         }
         private val rect = RectF()
         private val movingBounds = RectF()
@@ -598,21 +627,27 @@ object GlassSystem {
             if (b.width() <= 0 || b.height() <= 0) return
             val rim = glassRimColor()
             paint.color = rim
-            paint.alpha = (drawableAlpha * Color.alpha(rim) + 127) / 255
+            // Base ring is a little stronger than before; the gradient adds the lit edges on top.
+            paint.alpha = (drawableAlpha * minOf(255, Color.alpha(rim) * 3 / 2) + 127) / 255
+            highlightPaint.alpha = drawableAlpha
             val inset = paint.strokeWidth / 2f
             val c = contour
             if (moving && c != null && c.isWarped) {
                 LiquidContourPath.build(movingPath, c, inset)
+                updateHighlightShader(movingBounds)
                 canvas.drawPath(movingPath, paint)
+                canvas.drawPath(movingPath, highlightPaint)
                 return
             }
             if (moving) rect.set(movingBounds) else rect.set(b)
+            updateHighlightShader(rect)
             val halfW = rect.width() / 2f
             val halfH = rect.height() / 2f
             rect.inset(inset, inset)
             val rx = ((morphRadius ?: effectiveRadius()).coerceIn(0f, halfW) - inset).coerceAtLeast(0f)
             val ry = ((morphRadius ?: effectiveRadius()).coerceIn(0f, halfH) - inset).coerceAtLeast(0f)
             canvas.drawRoundRect(rect, rx, ry, paint)
+            canvas.drawRoundRect(rect, rx, ry, highlightPaint)
         }
 
         /** Bán kính không vượt quá nửa cạnh ngắn: [PILL_RADIUS_DP] cho ra viên thuốc đúng hình. */

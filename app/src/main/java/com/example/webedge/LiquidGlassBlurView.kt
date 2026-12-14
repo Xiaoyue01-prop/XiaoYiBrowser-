@@ -112,7 +112,7 @@ internal open class LiquidGlassBlurView(
         // Retain the adaptive RGB palette on both paths.
         val alpha = when {
             transientBlurDp != null && opticalActive -> (Color.alpha(tint) * .78f).roundToInt()
-            opticalActive -> (Color.alpha(tint) * (0.85f / 3f)).roundToInt()
+            opticalActive -> (Color.alpha(tint) * (1.15f / 3f)).roundToInt()
             else -> Color.alpha(tint)
         }
         // A layered backdrop must not silently become a high-alpha solid-looking
@@ -208,7 +208,7 @@ internal open class LiquidGlassBlurView(
     }
 
     internal companion object {
-        const val OPTICAL_BLUR_RADIUS_DP = 1.1f
+        const val OPTICAL_BLUR_RADIUS_DP = 2.4f
         const val TRANSIENT_FALLBACK_BLUR_DP = 8f
         const val UNWARP_AGSL = """
 // Inverse of x -> x + k*(1-x*x); stable also at k=0.
@@ -243,9 +243,9 @@ half4 shadeGlass(float2 p, float2 n, float depth, float band, float contentPass,
     if (contentPass > 0.0) return backdrop.eval(p - n * bend * contentPass / contentScale);
     half4 c = backdrop.eval(p - n * bend * curvature);
     float light = dot(n, float2(-0.48,-0.877));
-    float rim = exp(-depth / max(0.85 * density, 0.01));
-    // V5.4 diagnostic: disable broad grazing highlight only; preserve rim.
-    float glint = rim * (0.12 + 0.18 * abs(light));
+    float rim = exp(-depth / max(1.35 * density, 0.01));
+    // Rim highlight: wider and brighter, strongest on the lit top-left / bottom-right edges.
+    float glint = rim * (0.20 + 0.30 * abs(light));
     float shade = 0.10 * t * (1.0-rim) * max(-light,0.0);
     c.rgb = mix(c.rgb * half(1.0-shade), half3(c.a), half(glint));
     return c;
