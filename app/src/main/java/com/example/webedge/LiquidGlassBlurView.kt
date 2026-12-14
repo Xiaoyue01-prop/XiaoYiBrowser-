@@ -237,7 +237,7 @@ half4 shadeGlass(float2 p, float2 n, float depth, float band, float contentPass,
     float fall = (lead * lead / (2.0 * shoulder) + max(vfall - shoulder, 0.0)
                  - tail * tail / (2.0 * shoulder)) / (1.0 - shoulder);
     float peakSlope = 1.45 / sqrt(1.0 + 1.45 * 1.45);
-    float bend = min(12.0 * density, band * 0.70) * peakSlope * rise * (1.0 - fall);
+    float bend = min(16.0 * density, band * 0.78) * peakSlope * rise * (1.0 - fall);
     float curvature = 1.0 + 0.18 * abs(2.0 * n.x * n.y);
     bend *= opticalGain;
     if (contentPass > 0.0) return backdrop.eval(p - n * bend * contentPass / contentScale);
