@@ -11,6 +11,8 @@ interface PageEdgeHost {
     val density: Float
     val insetTop: Int
     val dockEdge: DockEdge get() = DockEdge.BOTTOM
+    /** Home-only left/right/maximum combined reserve in CSS dp. */
+    fun homeSideLayout(): Triple<Float, Float, Float>? = null
     val insetBottom: Int
     val imeBottom: Int
     val barHidden: Boolean
@@ -49,12 +51,13 @@ class PageEdgeController(
             else ((host.insetBottom + dp(bottomBarHeightDp + 16)) / d).toInt()
         val mode = if (host.isEdgeMode && !adaptive) "1" else "0"
         val bottom = bottomReserveCss()
+        val metrics = compactPillMetricsJs() + homeSideMetricsJs(target)
         // Trang đã nạp script rồi thì chỉ cập nhật vài con số; chỉ gửi cả đoạn script dài khi trang chưa có.
         target.evaluateJavascript(
             "(function(){if(!window.__edgeStarted)return 0;window.__edgeInset=" + insetCss +
                 ";window.__edgeMode=" + mode + ";window.__edgeBottom=" + bottom +
                 ";window.__edgeScrollBottom=" + scrollBottom +
-                ";window.__edgeCompact=" + shouldHideWebsiteBottomNav() + ";" + compactPillMetricsJs() +
+                ";window.__edgeCompact=" + shouldHideWebsiteBottomNav() + ";" + metrics +
                 "if(window.__edgeRun)window.__edgeRun();return 1})()"
         ) { result ->
             if (result != "1" && !host.isDestroyed && target === host.web && generation == injectionGeneration) {
@@ -64,11 +67,20 @@ class PageEdgeController(
                         .replace("%BOTTOM%", bottom.toString())
                         .replace("%SCROLL_BOTTOM%", scrollBottom.toString())
                         .replace("%COMPACT%", shouldHideWebsiteBottomNav().toString())
-                        .replace("%PILL_METRICS%", compactPillMetricsJs()),
+                        .replace("%PILL_METRICS%", metrics),
                     null
                 )
             }
         }
+    }
+
+    private fun homeSideMetricsJs(web: WebView): String {
+        if (!HomePage.isHome(web.url)) return ""
+        val geometry = host.homeSideLayout()
+        val value = geometry?.let { "[${it.first},${it.second},${it.third}]" } ?: "null"
+        // Guard the document as navigation can happen before evaluateJavascript runs.
+        return "if(location.origin==='https://appassets.androidplatform.net'&&" +
+            "location.pathname==='/assets/home/index.html')window.__summitHomeSide=$value;"
     }
 
     // Chỉ ẩn thanh điều hướng của website khi viên thuốc thực sự ở trạng thái thu gọn.

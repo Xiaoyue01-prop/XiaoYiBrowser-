@@ -139,6 +139,7 @@
   // accent labels and paints the thumb. Only run frames while springs are active.
   const thumb = track.querySelector('.section-thumb-shape');
   const accent = track.querySelector('.section-accent');
+  const lens = track.querySelector('.section-lens');
   const darkMode = matchMedia('(prefers-color-scheme: dark)');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
@@ -163,7 +164,6 @@
     const angle = (corner - 1 + step / 24) * Math.PI / 2;
     return [Math.cos(angle), Math.sin(angle)];
   }));
-  function mix(a, b, t) { return a.map((v, i) => Math.round(v + (b[i] - v) * t)); }
   function renderThumb() {
     const { w, h } = size;
     if (w <= 8 || h <= 8) return;
@@ -173,22 +173,29 @@
     const hh = (inner + (h * 1.2 - inner) * swell) * .5 * (1 - .08 * speed);
     const cx = 4 + (travel.x + .5) * cell + deform * cell * .065, cy = h / 2;
     const r = Math.min(hw, hh), warp = deform * .40;
-    const points = [];
+    const points = [], local = [];
+    const left = cx - hw, top = cy - hh;
     arcs.forEach((arc, k) => {
       const ox = k < 2 ? hw - r : r - hw, oy = k === 0 || k === 3 ? r - hh : hh - r;
       arc.forEach(([cos, sin]) => {
         const u = (ox + r * cos) / hw;
-        points.push(`${(cx + hw * (u + warp * (1 - u * u))).toFixed(2)} ${(cy + oy + r * sin).toFixed(2)}`);
+        const x = cx + hw * (u + warp * (1 - u * u)), y = cy + oy + r * sin;
+        points.push(`${x.toFixed(2)} ${y.toFixed(2)}`);
+        local.push(`${(x-left).toFixed(2)} ${(y-top).toFixed(2)}`);
       });
     });
     const path = 'M' + points.join('L') + 'Z';
     thumb.setAttribute('d', path);
     accent.style.clipPath = `path('${path}')`;
+    // Bounds are just the small lens, never the full WebView. Move it via transform.
+    lens.style.width = `${2*hw}px`;
+    lens.style.height = `${2*hh}px`;
+    lens.style.transform = `translate3d(${left}px,${top}px,0)`;
+    lens.style.clipPath = `path('M${local.join('L')}Z')`;
     const t = clamp(swell, 0, 1), dark = darkMode.matches;
-    const rgb = mix(dark ? [76,76,81] : [255,255,255], dark ? [48,48,55] : [248,248,252], t);
-    thumb.style.fill = `rgba(${rgb.join(',')},${1 - .23 * t})`;
-    const rim = mix(dark ? [92,92,98] : [220,220,226], dark ? [180,180,192] : [255,255,255], t);
-    thumb.style.stroke = `rgba(${rim.join(',')},${1 - .45 * t})`;
+    // Native optical material keeps the centre clear; do not paint an opaque SVG over the lens.
+    thumb.style.fill = dark ? `rgba(255,255,255,${.13 - .07*t})` : `rgba(255,255,255,${.32 - .16*t})`;
+    thumb.style.stroke = 'url(#section-lens-rim)';
     track.classList.add('segment-ready');
   }
   function resize() {

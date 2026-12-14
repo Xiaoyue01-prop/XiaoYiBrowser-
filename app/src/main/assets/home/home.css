@@ -368,17 +368,23 @@ button {
   touch-action: pan-y;
   user-select: none;
   overflow: visible;
-  background: linear-gradient(var(--track), var(--track)), var(--bg);
-  box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--line);
+  background: transparent;
 }
-/* Frost the track once; do not create a new backdrop per animation frame. */
+/* A separate track layer avoids turning the entire control into a backdrop root. */
+.section-switch::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+  background: var(--track);
+  box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--line);
+  pointer-events: none;
+}
+/* Frost the track lightly; the moving lens gets its own bounded optical surface. */
 @supports (backdrop-filter: blur(1px)) {
-  .section-switch {
-    background: rgba(235, 235, 243, .54);
-    backdrop-filter: blur(10px) saturate(1.25);
+  .section-switch::before {
+    background: rgba(235, 235, 243, .30);
+    backdrop-filter: blur(1px) saturate(1.15);
   }
   @media (prefers-color-scheme: dark) {
-    .section-switch { background: rgba(34, 34, 41, .58); }
+    .section-switch::before { background: rgba(34, 34, 41, .25); }
   }
 }
 .section-thumb, .section-accent {
@@ -387,6 +393,18 @@ button {
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+/* CSS/SVG equivalent of the native lens: actual backdrop displacement when supported,
+   with a small frosted surface as fallback. The contour and accent share JS geometry. */
+.section-lens {
+  position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; visibility: hidden;
+  background: rgba(255,255,255,.10);
+  backdrop-filter: blur(.6px) saturate(1.12);
+}
+.section-switch.segment-ready .section-lens { visibility: visible; }
+@media (prefers-color-scheme: dark) { .section-lens { background: rgba(255,255,255,.045); } }
+@supports (backdrop-filter: url(#section-lens-filter)) {
+  .section-lens { backdrop-filter: blur(.6px) url(#section-lens-filter) saturate(1.12); }
 }
 .section-thumb { overflow: visible; z-index: 0; }
 .section-thumb-shape {
@@ -483,14 +501,27 @@ body.show-news #scene, body.show-news #scene * { animation-play-state: paused !i
 @media (orientation: landscape) and (min-width: 560px) {
   :root {
     --bar-h: 52px;
-    --pad-l: max(28px, env(safe-area-inset-left, 0px));
-    --pad-r: max(28px, env(safe-area-inset-right, 0px));
+    --pad-l: max(28px, var(--home-safe-left, env(safe-area-inset-left, 0px)));
+    --pad-r: max(28px, var(--home-safe-right, env(safe-area-inset-right, 0px)));
+    --side-pad: calc(max(var(--home-side-budget, 0px), var(--pad-l) + var(--pad-r)) / 2);
+    --side-shift: calc((var(--pad-l) - var(--pad-r)) / 2);
     --view-h: calc(100svh - var(--home-top) - var(--bar-h) - var(--home-bottom));
     --hero-w: clamp(200px, min(42vw, calc((var(--view-h) - 32px) / .97)), 460px);
   }
 
-  .section-bar { padding: calc(var(--home-top) + 4px) var(--pad-r) 6px var(--pad-l); }
-  .section-switch { min-width: min(135px, 40vw); max-width: 40vw; }
+  /* Keep layout width fixed. Translate independently of the Home/News panel transition. */
+  .section-bar { padding: calc(var(--home-top) + 4px) var(--side-pad) 6px; }
+  .section-switch {
+    min-width: min(135px, 40vw); max-width: 40vw;
+    translate: var(--side-shift) 0;
+    transition: translate .36s cubic-bezier(.22,.72,.24,1);
+  }
+  #homePanel, #newsPanel {
+    translate: var(--side-shift) 0;
+    transition: transform .26s cubic-bezier(.22,.8,.25,1), visibility 0s,
+      translate .36s cubic-bezier(.22,.72,.24,1);
+  }
+  #sections > [inert] { transition-delay: 0s, .26s, 0s; }
   .section-switch button, .section-accent span { min-height: 34px; }
 
   #sections { min-height: calc(100svh - var(--home-top) - var(--bar-h)); }
@@ -502,7 +533,7 @@ body.show-news #scene, body.show-news #scene * { animation-play-state: paused !i
     justify-content: center;
     align-items: center;
     column-gap: clamp(24px, 5vw, 64px);
-    padding: 4px var(--pad-r) 20px var(--pad-l);
+    padding: 4px var(--side-pad) 20px;
   }
   /* Tắt thời tiết: chỉ còn một cột, đặt giữa màn hình. */
   #homePanel:has(#weather[hidden]) { grid-template-columns: minmax(0, var(--hero-w)); }
@@ -526,8 +557,12 @@ body.show-news #scene, body.show-news #scene * { animation-play-state: paused !i
   #weather { grid-column: 2; margin-top: 0; width: 100%; padding-bottom: 4px; }
   #homePanel:has(#weather[hidden]) #hero { grid-column: 1; }
 
-  #newsPanel { padding: 8px var(--pad-r) 24px var(--pad-l); }
+  #newsPanel { padding: 8px var(--side-pad) 24px; }
   .news-column { max-width: 960px; }
   #newsList { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #newsList li:first-child { grid-column: 1 / -1; }
+}
+
+@media (orientation: landscape) and (min-width: 560px) and (prefers-reduced-motion: reduce) {
+  .section-switch, #sections > [role="tabpanel"] { transition: none; }
 }

@@ -259,12 +259,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             toolbar.sideRailRows, cutoutBounds)
     }
 
-    private fun sideDockInsets(): DockLayout.Insets {
+    private fun sideDockInsets(edge: DockEdge = dockEdge): DockLayout.Insets {
         val insets = dockInsets()
-        return if (dockEdge.isSide && !isFullscreenVideoShowing() && !isInPictureInPictureMode &&
+        return if (edge.isSide && !isFullscreenVideoShowing() && !isInPictureInPictureMode &&
             readerModeController?.isActive != true) {
             val width = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-            DockLayout.sideReserve(dockEdge, insets, sidePosition(0), width,
+            DockLayout.sideReserve(edge, insets, sidePosition(0, edge), width,
                 dp(DockLayout.TOUCH_DP), dp(DockLayout.SIDE_GAP_DP))
         } else insets
     }
@@ -968,6 +968,19 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             override val density: Float get() = d
             override val insetTop: Int get() = this@MainActivity.insetTop
             override val dockEdge: DockEdge get() = this@MainActivity.dockEdge
+            override fun homeSideLayout(): Triple<Float, Float, Float>? {
+                if (!dockEdge.isSide || d <= 0f || !toolbar.isCreated) return null
+                fun pads(edge: DockEdge): Pair<Float, Float> {
+                    val safe = sideDockInsets(edge)
+                    return maxOf(28f, safe.left / d) to maxOf(28f, safe.right / d)
+                }
+                val left = pads(DockEdge.LEFT)
+                val right = pads(DockEdge.RIGHT)
+                val current = if (dockEdge == DockEdge.LEFT) left else right
+                // Both destinations share the same content width, even with an asymmetric cutout.
+                return Triple(current.first, current.second,
+                    maxOf(left.first + left.second, right.first + right.second))
+            }
             override val insetBottom: Int get() = this@MainActivity.insetBottom
             override val imeBottom: Int get() = addressIme.pageBottom
             override val barHidden: Boolean get() = this@MainActivity.barHidden

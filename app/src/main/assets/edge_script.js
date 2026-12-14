@@ -40,6 +40,14 @@ if (location.origin === 'https://appassets.androidplatform.net' && location.path
     var bottom = ((window.__edgeScrollBottom || 0) / viewportScale()) + 'px';
     if (root.style.getPropertyValue('--home-top') !== top) root.style.setProperty('--home-top', top);
     if (root.style.getPropertyValue('--home-bottom') !== bottom) root.style.setProperty('--home-bottom', bottom);
+    // Apply the target centre and a side-independent width together. Only Home consumes these.
+    var side = window.__summitHomeSide;
+    var names = ['--home-safe-left', '--home-safe-right', '--home-side-budget'];
+    names.forEach(function(name, i){
+      if (!side) { if (root.style.getPropertyValue(name)) root.style.removeProperty(name); return; }
+      var value = (side[i] / viewportScale()) + 'px';
+      if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
+    });
     var color = rgbOf(getComputedStyle(document.body || root).backgroundColor);
     // Trang chủ không có thanh menu cố định ở đỉnh: nội dung phải chạy dưới status bar (tràn viền),
     // nên không báo màu nền thành "màu thanh trên" (app sẽ tô đặc status bar thành dải trắng).
