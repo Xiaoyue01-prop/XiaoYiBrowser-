@@ -11,7 +11,7 @@ internal object MenuBackdropBounds {
 
     fun padding(width: Int, height: Int, density: Float, pull: Float, damping: Float,
                 corner: Float, blurRadius: Float, optics: Boolean): Pair<Int, Int> {
-        // Release starts from rest. Its first opposite peak is inside the drag envelope.
+        // ElasticPull bounds release energy to the drag envelope, including gesture momentum.
         val rebound = if (damping < 1f) exp(-Math.PI * damping / sqrt(1.0 - damping * damping)) else 0.0
         val limit = maxOf(pull.toDouble(), pull * rebound)
         val bend = if (optics) refraction(width, height, density, corner) else 0.0
