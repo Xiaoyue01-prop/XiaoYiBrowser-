@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.app.Activity
+import android.view.MotionEvent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -54,8 +55,8 @@ internal data class ReadingSnapshot(val title: String, val host: String, val per
  * Reader Module: a separate reading surface attached to the active browser tab.
  * It never replaces or reloads the source WebView; closing it reveals the same page again.
  *
- * Thanh công cụ giống Safari iOS 26: nút tròn thoát Reader, viên thuốc có nút Aa (kiểu hiển thị) và tên miền,
- * nút ba chấm (chia sẻ, sao chép, về đầu bài...). Bảng Aa và menu ba chấm bung ra từ chính nút được bấm,
+ * Thanh công cụ Reader: nút tròn Back ở ngoài cùng, viên thuốc Aa và ba chấm ở phía trong.
+ * Bảng Aa và menu ba chấm bung ra từ chính nút được bấm,
  * phủ lên thanh công cụ, dùng đúng chuyển động morph của nút Tab ([LiquidMotionEngine]).
  * Mọi bề mặt kính đều đi qua [GlassSystem], tông kính theo màu giấy đọc (sáng / sepia / tối).
  */
@@ -84,7 +85,11 @@ internal class ReaderModeController(
     private val notesSelection: (String) -> Unit = {},
     private val searchSelection: (String) -> Unit = {},
     /** Gọi khi thoát Reader (chỉ khi bài còn đang mở): tiến độ đã đọc lúc thoát, để orb hiện lại cho tới khi rời trang. */
-    private val onExited: (snapshot: ReadingSnapshot, articleUrl: String) -> Unit = { _, _ -> }
+    private val onExited: (snapshot: ReadingSnapshot, articleUrl: String) -> Unit = { _, _ -> },
+    private val initialGripSide: () -> GripSide = { GripSide.RIGHT },
+    private val onGripTouch: (View, MotionEvent) -> Unit = { _, _ -> },
+    private val onGripScroll: (View) -> Unit = {},
+    private val onGripLayout: (View) -> Unit = {}
 ) {
     private enum class ReaderTheme(val label: String) { LIGHT("Sáng"), SEPIA("Sepia"), DARK("Tối") }
     private enum class SurfaceKind { OPTIONS, MENU }
@@ -232,12 +237,33 @@ internal class ReaderModeController(
     }
 
 
-    private var toolbar: LinearLayout? = null
+    private var toolbar: FrameLayout? = null
+    private var readerReach: ReaderReachFusion? = null
+    var gripSide: GripSide = GripSide.RIGHT
+        private set
+    val gripSource: View? get() = scrollView
+    val gripMoving: Boolean get() = readerReach?.moving == true
+    val gripUiReady: Boolean get() = !exiting && surface == null &&
+        readerSelection?.hasActiveSession != true && articleBody?.hasSelection() != true &&
+        speechChoiceMenu?.isShowing != true && speechDialog?.isShowing != true &&
+        overlay?.let { LiquidMotionEngine.acceptsInput(it) } == true &&
+        toolbar?.let { it.isShown && it.isLaidOut && it.alpha >= .99f } == true
+
+    fun cancelGripMove() { readerReach?.cancel() }
+
+    fun moveGrip(side: GripSide, allowed: () -> Boolean, committed: () -> Unit) {
+        if (!gripUiReady || gripMoving || side == gripSide || side == GripSide.UNKNOWN) return
+        barCompactMotion?.cancel(); barCompactMotion = null
+        barCompact = false; barCompactProgress = 0f; scrollAccum = 0
+        pillFrame?.let { it.scaleX = 1f; it.scaleY = 1f }
+        readerReach?.move(side, { gripUiReady && allowed() }) {
+            gripSide = side
+            committed()
+        }
+    }
     private var aaButton: TextView? = null
     private var moreButton: View? = null
-    private var pillHost: TextView? = null
     private var pillFrame: FrameLayout? = null
-    private var backButton: View? = null
     private var barCompact = false
     private var barCompactProgress = 0f
     private var barCompactMotion: AnimationSystem.FloatSpringHandle? = null
@@ -270,6 +296,7 @@ internal class ReaderModeController(
         surface = null
         exiting = false
         article = value
+        gripSide = initialGripSide().let { if (it == GripSide.UNKNOWN) GripSide.RIGHT else it }
         isSerif = false
         fontSizeSp = 18f
         widthMode = 1
@@ -285,7 +312,7 @@ internal class ReaderModeController(
         // Attach the Reader BlurTarget to the window before creating any BlurView.
         // BlurView needs an attached target to capture the live Reader text behind the glass.
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
-        buildToolbar(layer, value)
+        buildToolbar(layer)
         applyPalette()
         onVisibilityChanged(true)
         followSpeech = true; manualScrollUntil = 0L; fingerDown = false
@@ -372,6 +399,7 @@ internal class ReaderModeController(
     }
 
     fun dismissMenusForRotation() {
+        cancelGripMove()
         dismissSpeechChoices()
         closeSelection()
         closeSurface(immediate = true)
@@ -389,7 +417,7 @@ internal class ReaderModeController(
         }
         surface?.let { s ->
             (s.card.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                applySurfaceMargins(lp, s.fromStart, s.origin)
+                applySurfaceMargins(lp)
                 s.card.layoutParams = lp
             }
         }
@@ -414,6 +442,7 @@ internal class ReaderModeController(
     fun exit(immediate: Boolean = false) {
         val layer = overlay ?: return
         if (exiting) return
+        cancelGripMove()
         closeSelection()
         dismissSpeechChoices()
         readerToaster?.clear(); readerToaster = null
@@ -440,6 +469,7 @@ internal class ReaderModeController(
     }
 
     fun destroy() {
+        cancelGripMove()
         closeSelection()
         dismissSpeechChoices()
         readerToaster?.clear(); readerToaster = null
@@ -468,6 +498,8 @@ internal class ReaderModeController(
     }
 
     private fun clearViews() {
+        cancelGripMove()
+        readerReach = null
         closeSelection()
         readerSelection = null
         dismissSpeechChoices()
@@ -496,9 +528,7 @@ internal class ReaderModeController(
         toolbar = null
         aaButton = null
         moreButton = null
-        pillHost = null
         pillFrame = null
-        backButton = null
         barCompactMotion?.cancel()
         barCompactMotion = null
         barCompactProgress = 0f
@@ -544,6 +574,7 @@ internal class ReaderModeController(
                         manualScrollUntil = android.os.SystemClock.elapsedRealtime() + 8000L
                     }
                 }
+                onGripTouch(this, ev)
                 return super.dispatchTouchEvent(ev)
             }
         }.apply {
@@ -609,6 +640,9 @@ internal class ReaderModeController(
         bodyLp.topMargin = dp(24)
         content.addView(body, bodyLp)
 
+        scroll.addOnLayoutChangeListener { view, l, t, r, b, ol, ot, or, ob ->
+            if (l != ol || t != ot || r != or || b != ob) onGripLayout(view)
+        }
         scroll.addView(content, FrameLayout.LayoutParams(-1, -2))
         // Reader owns a target around its scrolling article so the glass blurs the text directly beneath it.
         // Lớp giấy nằm TRONG target (dưới ScrollView) để ảnh mờ có màu nền thật như WebView ở trình duyệt,
@@ -632,29 +666,21 @@ internal class ReaderModeController(
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Thanh công cụ kiểu Safari: [‹]  [Aa  tên miền]  [⋯]
+    // Thanh công cụ Reader: [‹] [Aa ⋯]  ↔  [Aa ⋯] [‹]
     // ---------------------------------------------------------------------------------------------
 
-    private fun buildToolbar(layer: FrameLayout, value: ReaderArticle) {
+    private fun buildToolbar(layer: FrameLayout) {
         val glassTarget = readerBlurTarget ?: return
         val barHeight = Constants.BOTTOM_BAR_HEIGHT_DP
 
         val back = glassCircle(
             glassTarget, GlassSystem.Preset.TOOLBAR_BUTTON, Icons.ARROW_BACK, 13, "Thoát Reader"
         ) { exit() }
-        backButton = back
-        val more = glassCircle(
-            glassTarget, GlassSystem.Preset.ORB_BUTTON, Icons.MORE_HORIZ, 12, "Mở menu Reader"
-        ) { openMenu() }
-        moreButton = more
-
-        // Viên thuốc: cùng chất liệu kính với thanh địa chỉ của trình duyệt.
+        // Giữ nguyên preset kính của viên thuốc cũ, chỉ đổi kích thước và nội dung.
         val pill = FrameLayout(activity).apply {
             background = roundedDrawable(GlassSystem.Preset.ADDRESS_BAR.radiusDp * density, Color.TRANSPARENT)
             clipToOutline = true
             clipChildren = true
-            // Viên thuốc đang thu nhỏ thì chạm vào để mở rộng lại, như thanh địa chỉ của trình duyệt.
-            setOnClickListener { _ -> setBarCompact(false) }
         }
         pillFrame = pill
         pill.addView(
@@ -685,41 +711,52 @@ internal class ReaderModeController(
             AnimationSystem.press(this, Constants.PRESS_SCALE_PILL)
         }
         aaButton = aa
-        pillRow.addView(aa, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT))
-        val host = TextView(activity).apply {
-            text = value.source
-            textSize = Constants.ADDRESS_TEXT_SIZE_SP
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            GlassSystem.setGlassTextPalette(this)
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+        pillRow.addView(aa, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        val more = FrameLayout(activity).apply {
+            contentDescription = "Mở menu Reader"
+            isClickable = true
+            isFocusable = true
+            background = activity.roundedPressBackground(GlassSystem.isDarkPage(), PILL_RADIUS_DP.toFloat(), 2f, 3f)
+            addView(ImageView(activity).apply {
+                setImageDrawable(PathIcon(Icons.MORE_HORIZ, ICON_BASE))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            setOnClickListener { _ -> openMenu() }
+            AnimationSystem.press(this, Constants.PRESS_SCALE_PILL)
         }
-        pillHost = host
-        pillRow.addView(host, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        // Ô trống bên phải có cùng bề rộng với nút Aa để tên miền nằm chính giữa viên thuốc.
-        pillRow.addView(View(activity), LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT))
+        moreButton = more
+        pillRow.addView(more, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         pill.addView(pillRow, FrameLayout.LayoutParams(-1, -1))
 
-        val bar = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val bar = FrameLayout(activity).apply {
             clipChildren = false
             clipToPadding = false
         }
         toolbar = bar
-        bar.addView(back, LinearLayout.LayoutParams(dp(barHeight), dp(barHeight)))
-        val pillLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-        pillLp.setMargins(dp(8), 0, dp(8), 0)
-        bar.addView(pill, pillLp)
-        bar.addView(more, LinearLayout.LayoutParams(dp(barHeight), dp(barHeight)))
+        val sampler = GlassSystem.createRailFusionBlurView(activity, glassTarget, density).apply {
+            visibility = View.INVISIBLE
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val pad = dp(12)
+        // Extra sampler margin keeps the lens/rim inside its render bounds on both edges.
+        bar.addView(sampler, FrameLayout.LayoutParams(-1, dp(barHeight) + 2 * pad, Gravity.LEFT or Gravity.CENTER_VERTICAL).apply {
+            leftMargin = -pad; rightMargin = -pad
+        })
+        bar.addView(back, FrameLayout.LayoutParams(dp(barHeight), dp(barHeight), Gravity.LEFT or Gravity.CENTER_VERTICAL))
+        bar.addView(pill, FrameLayout.LayoutParams(dp(112), dp(barHeight), Gravity.LEFT or Gravity.CENTER_VERTICAL))
+        readerReach = ReaderReachFusion(bar, back, pill, sampler, dp(8), density, gripSide)
 
         val barLp = FrameLayout.LayoutParams(-1, dp(barHeight), Gravity.BOTTOM)
         applyBarMargins(barLp)
         layer.addView(bar, barLp)
 
-        // Cuộn xuống thì thu nhỏ thanh công cụ như viên thuốc của trình duyệt; cuộn lên hoặc về đầu bài thì mở lại.
-        scrollView?.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+        // Thu nhỏ tại chỗ khi cuộn, không làm mất các nút điều khiển.
+        scrollView?.setOnScrollChangeListener { view, _, scrollY, _, oldScrollY ->
+            onGripScroll(view)
+            if (gripMoving) cancelGripMove()
             val dy = scrollY - oldScrollY
             if (scrollY <= dp(24)) {
                 scrollAccum = 0
@@ -734,49 +771,27 @@ internal class ReaderModeController(
         }
     }
 
-    /** One spring drives the pill and both side buttons, so they collapse and expand together. */
+    /** Compact the pill in place; Back and the two actions stay available. */
     private fun setBarCompact(compact: Boolean) {
-        if (compact == barCompact || exiting) return
-        if (compact && (surface != null || !autoHide())) return
+        if (exiting || surface != null || gripMoving) return
+        if (compact && !autoHide()) return
+        val target = if (compact) 1f else 0f
+        if (compact == barCompact && (barCompactMotion?.isRunning == true ||
+                kotlin.math.abs(barCompactProgress - target) < .001f)) return
         val pill = pillFrame ?: return
-        val back = backButton ?: return
-        val more = moreButton ?: return
-        val aa = aaButton ?: return
-        if (pill.width == 0 || back.width == 0 || more.width == 0) return
+        if (pill.width == 0) return
         barCompact = compact
         barCompactMotion?.cancel()
-        val controls = listOf(back, more, aa)
-        val host = pillHost
-        // Stop independent press/fade springs before taking ownership of their transforms.
-        (controls + listOfNotNull(pill, host)).forEach { AnimationSystem.cancel(it) }
-        controls.forEach {
-            it.isPressed = false
-            it.isClickable = false
-            it.isFocusable = false
-            it.isEnabled = false
-            it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            it.visibility = View.VISIBLE
-        }
-        val target = if (compact) 1f else 0f
         val spec = if (compact) AnimationSystem.MENU_MORPH_CLOSE else AnimationSystem.MENU_MORPH
         fun applyProgress(value: Float) {
             val p = value.coerceIn(0f, 1f)
             barCompactProgress = p
-            pill.scaleX = 1f - .42f * p
-            pill.scaleY = 1f - .38f * p
-            host?.let { it.scaleX = 1f + .2f * p; it.scaleY = 1f + .2f * p }
-            aa.alpha = 1f - p
-            // All three are siblings. Use layout coordinates, not transformed window bounds.
-            val centerX = pill.left + pill.width / 2f
-            val centerY = pill.top + pill.height / 2f
-            for (button in listOf(back, more)) {
-                button.translationX = (centerX - button.left - button.width / 2f) * p
-                button.translationY = (centerY - button.top - button.height / 2f) * p
-                val scale = 1f - (1f - AnimationSystem.COLLAPSE_SCALE) * p
-                button.scaleX = scale
-                button.scaleY = scale
-                button.alpha = 1f - p
-            }
+            // Anchor the outer edges; no control is absorbed into a now-removed address pill.
+            val scale = 1f - .12f * p
+            pill.pivotX = if (gripSide == GripSide.LEFT) 0f else pill.width.toFloat()
+            pill.pivotY = pill.height / 2f
+            pill.scaleX = scale
+            pill.scaleY = scale
         }
         applyProgress(barCompactProgress)
         AnimationSystem.boostFrameRate(pill)
@@ -786,17 +801,7 @@ internal class ReaderModeController(
             onUpdate = { applyProgress(it) },
             onEnd = { canceled, _, _ ->
                 AnimationSystem.releaseFrameRate(pill)
-                if (!canceled) {
-                    applyProgress(target)
-                    controls.forEach {
-                        it.visibility = if (compact) View.INVISIBLE else View.VISIBLE
-                        it.isEnabled = !compact
-                        it.isClickable = !compact
-                        it.isFocusable = !compact
-                        it.importantForAccessibility = if (compact) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                            else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                    }
-                }
+                if (!canceled) applyProgress(target)
             }
         )
     }
@@ -841,43 +846,22 @@ internal class ReaderModeController(
     }
 
     private fun applyBarMargins(lp: FrameLayout.LayoutParams) {
-        val edge = dockEdge()
         lp.leftMargin = leftInset() + dp(14)
         lp.rightMargin = rightInset() + dp(14)
         lp.bottomMargin = bottomInset() + dp(10)
-        lp.gravity = Gravity.BOTTOM or when (edge) {
-            DockEdge.LEFT -> Gravity.LEFT
-            DockEdge.RIGHT -> Gravity.RIGHT
-            DockEdge.BOTTOM -> Gravity.START
-        }
-        val width = root.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
-        lp.width = if (edge.isSide) minOf(dp(360), (width - lp.leftMargin - lp.rightMargin).coerceAtLeast(1)) else -1
+        lp.gravity = Gravity.BOTTOM or Gravity.LEFT
+        lp.width = -1
     }
 
-    private fun availableInward(origin: View): Int? {
-        val edge = dockEdge()
-        if (!edge.isSide) return null
-        val bounds = LiquidMotionEngine.boundsOnScreen(origin) ?: return null
-        val location = IntArray(2).also(root::getLocationOnScreen)
-        return DockLayout.inwardSpace(edge, bounds.left.toInt() - location[0], bounds.right.toInt() - location[0],
-            leftInset() + dp(12), root.width - rightInset() - dp(12)) - dp(6)
-    }
+    private fun readerDockEdge(): DockEdge = if (gripSide == GripSide.LEFT) DockEdge.LEFT else DockEdge.RIGHT
 
-    private fun applySurfaceMargins(lp: FrameLayout.LayoutParams, fromStart: Boolean, origin: View) {
-        val edge = dockEdge()
-        val bounds = if (edge.isSide) LiquidMotionEngine.boundsOnScreen(origin) else null
-        val inward = availableInward(origin)
-        if (bounds != null && inward != null && inward >= dp(150)) {
-            val location = IntArray(2).also(root::getLocationOnScreen)
-            lp.gravity = Gravity.LEFT or Gravity.BOTTOM
-            lp.leftMargin = DockLayout.inwardLeft(edge, bounds.left.toInt() - location[0] - dp(6),
-                bounds.right.toInt() - location[0] + dp(6), lp.width)
-            lp.rightMargin = 0
-        } else {
-            lp.gravity = Gravity.BOTTOM or if (fromStart) Gravity.START else Gravity.END
-            lp.leftMargin = if (fromStart) leftInset() + dp(14) else 0
-            lp.rightMargin = if (fromStart) 0 else rightInset() + dp(14)
-        }
+    private fun applySurfaceMargins(lp: FrameLayout.LayoutParams) {
+        // Both controls live at the bottom, including landscape. Preserve the full compact menu
+        // width and anchor the card on the same safe edge; the engine still morphs from origin.
+        val edge = readerDockEdge()
+        lp.gravity = Gravity.BOTTOM or if (edge == DockEdge.LEFT) Gravity.LEFT else Gravity.RIGHT
+        lp.leftMargin = if (edge == DockEdge.LEFT) leftInset() + dp(14) else 0
+        lp.rightMargin = if (edge == DockEdge.RIGHT) rightInset() + dp(14) else 0
         lp.bottomMargin = bottomInset() + dp(10)
     }
 
@@ -894,7 +878,15 @@ internal class ReaderModeController(
     ) {
         val layer = overlay ?: return
         val glassTarget = readerBlurTarget ?: return
-        if (surface != null || exiting) return
+        if (surface != null || exiting || gripMoving) return
+        // The morph engine expects an unscaled parent for its real-source bounds.
+        // Restore the small pill before opening either panel, without touching its glass.
+        barCompactMotion?.cancel()
+        barCompactMotion = null
+        barCompact = false
+        barCompactProgress = 0f
+        scrollAccum = 0
+        pillFrame?.let { it.scaleX = 1f; it.scaleY = 1f }
         closeSelection()
         val preset = GlassSystem.Preset.MENU_CARD
 
@@ -938,8 +930,7 @@ internal class ReaderModeController(
             addView(content, FrameLayout.LayoutParams(-1, -2))
         }
         val available = (if (layer.width > 0) layer.width else root.width) - leftInset() - rightInset() - dp(28)
-        val inward = availableInward(origin)?.takeIf { it >= dp(150) }
-        val width = minOf(dp(widthDp), available, inward ?: available).coerceAtLeast(1)
+        val width = minOf(dp(widthDp), available).coerceAtLeast(1)
         content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         if (content.measuredHeight <= maxMenuHeight) {
@@ -950,7 +941,7 @@ internal class ReaderModeController(
             width, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or (if (fromStart) Gravity.START else Gravity.END)
         )
-        applySurfaceMargins(lp, fromStart, origin)
+        applySurfaceMargins(lp)
         layer.addView(card, lp)
         card.bringToFront()
 
@@ -1032,7 +1023,7 @@ internal class ReaderModeController(
 
     private fun openOptions() {
         val origin = aaButton ?: return
-        openSurface(SurfaceKind.OPTIONS, origin, fromStart = true, widthDp = 320) { body ->
+        openSurface(SurfaceKind.OPTIONS, origin, fromStart = false, widthDp = 320) { body ->
             body.setPadding(dp(18), dp(16), dp(18), dp(16))
 
             val sizeRow = LinearLayout(activity).apply {
@@ -1223,11 +1214,6 @@ internal class ReaderModeController(
                 }
             }
 
-            addDivider(body)
-            body.addView(menuRow(Icons.CLOSE, "Ẩn Reader", null) {
-                closeSurface()
-                exit()
-            }, LinearLayout.LayoutParams(-1, dp(46)))
         }
     }
 
@@ -1496,7 +1482,7 @@ internal class ReaderModeController(
         val state = surface ?: return
         if (exiting || state.closing || !LiquidMotionEngine.acceptsInput(state.card)) return
 
-        val menu = speechChoiceMenu ?: AnchoredChoiceMenu(layer, target, density, dockEdge = dockEdge).also { speechChoiceMenu = it }
+        val menu = speechChoiceMenu ?: AnchoredChoiceMenu(layer, target, density, dockEdge = ::readerDockEdge).also { speechChoiceMenu = it }
         val shown = menu.show(anchor, heading, labels, selected) { index ->
             closeSurface()
             onChoice(index)
@@ -1657,7 +1643,6 @@ internal class ReaderModeController(
         articleBody?.setTextColor(primaryColor())
         articleMeta?.setTextColor(secondaryColor())
         aaButton?.let { GlassSystem.setGlassTextPalette(it) }
-        pillHost?.let { GlassSystem.setGlassTextPalette(it) }
         recolorSurface()
     }
 

@@ -17,8 +17,9 @@ internal enum class GripReject {
     MIDDLE_ZONE, EDGE_ZONE, ROTATION_CHANGED, LAYOUT_CHANGED, NOT_LANDSCAPE, OUTSIDE
 }
 
-internal data class GripContext(val rotation: Int, val dock: GripSide) {
+internal data class GripContext(val rotation: Int, val dock: GripSide, val reader: Boolean = false) {
     val landscape: Boolean get() = (rotation == 90 || rotation == 270) && dock != GripSide.UNKNOWN
+    val reachEligible: Boolean get() = landscape || (reader && dock != GripSide.UNKNOWN)
 }
 
 internal data class GripCondition(val hand: GripLabel, val dock: GripSide)
@@ -131,7 +132,7 @@ internal class SmartReach(parameters: GripParameters = GripParameters()) : Reach
     private var context: GripContext? = null
 
     override fun vote(at: GripContext, side: GripSide) {
-        if (!at.landscape) return
+        if (!at.reachEligible) return
         if (context != at) reset()
         context = at
         decision = detector.record(side, at.dock).side

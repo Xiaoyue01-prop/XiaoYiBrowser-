@@ -275,8 +275,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var gripResumed = false
     private var gripBackActive = false
     private val smartGripDelegate = lazy(LazyThreadSafetyMode.NONE) {
-        SmartGripController(applicationContext, configuredGripDock(), ::gripWeb, ::gripContext, ::gripUiIdle,
-            ::gripUiBlock, { toolbar.dockMotionBusy }, ::moveGripDock, { toolbar.cancelReachMove() }, { toolbar.reachMoving })
+        SmartGripController(applicationContext, configuredGripDock(), ::gripSource, ::gripContext, ::gripUiIdle,
+            ::gripUiBlock, { if (readerModeController?.isActive == true) readerModeController?.gripMoving == true else toolbar.dockMotionBusy },
+            ::moveGripDock, { toolbar.cancelReachMove(); readerModeController?.cancelGripMove() },
+            { toolbar.reachMoving || readerModeController?.gripMoving == true })
     }
     private val smartGrip by smartGripDelegate
     private var exportingGripReport = false
@@ -287,6 +289,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun gripWeb(): SummitWebView? =
         if (::web.isInitialized && !tabManager.isPrivateMode) web as? SummitWebView else null
 
+    private fun gripSource(): View? = if (readerModeController?.isActive == true) {
+        if (isActiveTabPrivate()) null else readerModeController?.gripSource
+    } else gripWeb()
+
     private fun gripContext(): GripContext {
         val rotation = when (root.display?.rotation) {
             Surface.ROTATION_90 -> 90
@@ -294,6 +300,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             Surface.ROTATION_270 -> 270
             else -> 0
         }
+        readerModeController?.takeIf { it.isActive }?.let { return GripContext(rotation, it.gripSide, reader = true) }
         val dock = when (dockEdge) {
             DockEdge.LEFT -> GripSide.LEFT
             DockEdge.RIGHT -> GripSide.RIGHT
@@ -341,7 +348,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun syncAutomaticGrip() {
         if (!::menu.isInitialized || !::root.isInitialized) return
         val enabled = gripResumed && store.landscapeDockPreference == LandscapeDockPreference.AUTO &&
-            dockEdge.isSide && gripWeb() != null
+            (dockEdge.isSide || readerModeController?.isActive == true) && gripSource() != null
         if (enabled || smartGripDelegate.isInitialized()) smartGrip.setAutomatic(enabled)
         syncGripReadout()
     }
@@ -349,10 +356,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun gripUiIdle() = gripUiBlock() == null
 
     private fun gripUiBlock(): String? = when {
-        !gripResumed || !hasWindowFocus() || isLockUiActive() || gripWeb()?.isShown != true -> "WINDOW"
+        !gripResumed || !hasWindowFocus() || isLockUiActive() || gripSource()?.isShown != true -> "WINDOW"
         imeBottom > 0 || addressIme.currentBottom > 0 || urlBar.hasFocus() -> "IME"
         findBarController.ownsToolbar -> "FIND"
-        readerModeController?.isActive == true -> "READER"
+        readerModeController?.isActive == true -> if (gripBackActive ||
+            readerModeController?.gripUiReady != true || menu.isOpen || menu.hasClosingMenu ||
+            menu.isTranslationBannerShowing || (::glassDialog.isInitialized && glassDialog.isShowing)) "READER_UI" else null
         isFullscreenVideoShowing() || isInPictureInPictureMode -> "VIDEO"
         tabSwitcherController.isShowing -> "TABS"
         !overlaysIdle() || menu.hasClosingMenu || orbController?.isOpen == true ||
@@ -363,6 +372,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     private fun moveGripDock(side: GripSide) {
+        readerModeController?.takeIf { it.isActive }?.let { reader ->
+            if (store.landscapeDockPreference == LandscapeDockPreference.AUTO && smartGrip.canCommit(side)) {
+                reader.moveGrip(side, { gripUiIdle() && store.landscapeDockPreference == LandscapeDockPreference.AUTO }) {
+                    store.rememberGripSide(side)
+                    smartGrip.committed()
+                }
+            }
+            return
+        }
         val edge = if (side == GripSide.LEFT) DockEdge.LEFT else DockEdge.RIGHT
         val target = sidePosition(0, edge).x
         toolbar.moveReach(edge, target, allowed = {
@@ -819,7 +837,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun gripFixedDock(): GripSide = configuredGripDock()
         override fun setGripCondition(condition: GripCondition) = smartGrip.setCondition(condition)
         override fun startGripRecording(new: Boolean): Boolean =
-            !isLockUiActive() && gripWeb() != null && smartGrip.start(new).also { if (it) syncGripReadout() }
+            !isLockUiActive() && readerModeController?.isActive != true && gripWeb() != null && smartGrip.start(new).also { if (it) syncGripReadout() }
         override fun stopGripRecording() { smartGrip.stop(); syncGripReadout() }
 
         override fun exportGripReport() {
@@ -1064,6 +1082,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         if (!hasFocus) {
             toolbar.cancelReachMove()
+            readerModeController?.cancelGripMove()
             markGripUiOwned()
             readerModeController?.closeSelection()
             screenTranslate?.stop()
@@ -1577,7 +1596,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 readerModeController?.exit(immediate = true)
                 openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value))
             },
-            onExited = ::onReaderExited
+            onExited = ::onReaderExited,
+            initialGripSide = ::configuredGripDock,
+            onGripTouch = { view, event -> if (smartGripDelegate.isInitialized()) smartGrip.observe(view, event) },
+            onGripScroll = { view -> if (smartGripDelegate.isInitialized()) smartGrip.observeScroll(view) },
+            onGripLayout = { view -> if (smartGripDelegate.isInitialized()) smartGrip.layoutChanged(view) }
         )
         menu = MenuController(
             activity = this,
@@ -2469,6 +2492,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (isLockUiActive()) return super.dispatchTouchEvent(ev)
         // Reader owns its native surface; do not feed taps into hidden browser chrome gestures.
         if (readerModeController?.isActive == true) {
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) readerModeController?.cancelGripMove()
             readerModeController?.observeSelectionTouch(ev)
             return super.dispatchTouchEvent(ev)
         }
@@ -2813,6 +2837,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     private fun onReaderVisibilityChanged(active: Boolean) {
+        if (smartGripDelegate.isInitialized()) {
+            smartGrip.contextChanged(rotation = false)
+            if (active) smartGrip.stop() // Landscape Lab remains a browser-only recording.
+        }
+        syncAutomaticGrip()
         if (dockEdge.isSide) ViewCompat.requestApplyInsets(blurTarget)
         if (active) {
             if (::web.isInitialized) selectionPill.close()
@@ -2865,6 +2894,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 AnimationSystem.fade(urlPillFrame, 1f, AnimationSystem.QUICK)
             }
         }
+        if (!active && updateDockEdge()) applyInsets()
         readerModeController?.updateInsets()
     }
 

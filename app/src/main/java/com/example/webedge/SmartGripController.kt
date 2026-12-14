@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.View
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
@@ -16,7 +17,7 @@ import kotlin.math.abs
 internal class SmartGripController(
     private val context: Context,
     initialDock: GripSide,
-    private val currentWeb: () -> SummitWebView?,
+    private val currentWeb: () -> View?,
     private val gripContext: () -> GripContext,
     private val uiIdle: () -> Boolean,
     private val uiBlock: () -> String?,
@@ -38,7 +39,7 @@ internal class SmartGripController(
     )
 
     private data class Gesture(
-        val web: SummitWebView,
+        val web: View,
         val width: Int,
         val height: Int,
         val x: Float,
@@ -108,7 +109,7 @@ internal class SmartGripController(
     private fun block(now: Long, inFlight: Boolean = false) =
         SmartReach.blocked(windowDown, now - lastTouchAt, now - lastScrollAt, uiBlock(), inFlight)
 
-    fun canCommit(side: GripSide): Boolean = auto && currentWeb() != null && gripContext().landscape &&
+    fun canCommit(side: GripSide): Boolean = auto && currentWeb() != null && gripContext().reachEligible &&
         reach.proposal(gripContext()) == side && block(SystemClock.elapsedRealtime(), inFlight = moving()) == null
 
     // Do not change WebView reserves/layout while a finger is still down.
@@ -125,7 +126,7 @@ internal class SmartGripController(
     }
 
     private fun tryReach() {
-        if (!auto || currentWeb() == null || !gripContext().landscape) return
+        if (!auto || currentWeb() == null || !gripContext().reachEligible) return
         val target = reach.proposal(gripContext()) ?: return
         val now = SystemClock.elapsedRealtime()
         if (!windowDown && now - lastTouchAt >= SESSION_IDLE_MS) { resetReach(); return }
@@ -302,13 +303,13 @@ internal class SmartGripController(
         active?.takeIf { it.web === view && it.rejection == null }?.rejection = GripReject.LONG_PRESS
     }
 
-    fun observeScroll(view: SummitWebView) {
+    fun observeScroll(view: View) {
         if ((auto || isRecording && idlePending) && view === currentWeb()) lastScrollAt = SystemClock.elapsedRealtime()
     }
 
     fun cancelPageGesture() = abort(GripReject.UI_OWNED)
 
-    fun layoutChanged(view: SummitWebView) {
+    fun layoutChanged(view: View) {
         if (active?.web === view) {
             val current = gripContext()
             val reason = if (active?.context?.rotation != current.rotation) GripReject.ROTATION_CHANGED
@@ -323,18 +324,18 @@ internal class SmartGripController(
         boundary(if (rotation) GripBoundary.ROTATION else GripBoundary.DOCK)
     }
 
-    fun observe(view: SummitWebView, event: MotionEvent) {
+    fun observe(view: View, event: MotionEvent) {
         if ((!isRecording && !auto) || view !== currentWeb()) return
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             abort(GripReject.CANCEL)
-            if ((!isRecording && (!auto || !gripContext().landscape)) || view.width <= 0 || view.height <= 0) return
+            if ((!isRecording && (!auto || !gripContext().reachEligible)) || view.width <= 0 || view.height <= 0) return
             val density = view.resources.displayMetrics.density
             val slop = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat()
             val context = gripContext()
             val reject = when {
                 event.pointerCount != 1 -> GripReject.MULTI
                 event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER -> GripReject.NON_FINGER
-                !context.landscape -> GripReject.NOT_LANDSCAPE
+                !context.reachEligible -> GripReject.NOT_LANDSCAPE
                 event.x !in 0f..view.width.toFloat() || event.y !in 0f..view.height.toFloat() -> GripReject.OUTSIDE
                 else -> null
             }
@@ -393,10 +394,10 @@ internal class SmartGripController(
 
     private fun record(gesture: Gesture, dy: Float?, rejection: GripReject?) {
         val x = (gesture.x / gesture.width).coerceIn(0f, 1f)
-        if (auto && !moving() && gesture.context.landscape && rejection == null && GripGestureFilter.zone(x, gesture.edge) == null) {
+        if (auto && !moving() && gesture.context.reachEligible && rejection == null && GripGestureFilter.zone(x, gesture.edge) == null) {
             reach.vote(gesture.context, GripGestureFilter.sideAt(x))
         }
-        if (!isRecording) return
+        if (!isRecording || gesture.context.reader) return
         val sample = GripEvent.Sample(elapsed(), samples + 1, gesture.context, gesture.condition,
             x, dy, gesture.edge, rejection)
         if (!append(sample)) return
