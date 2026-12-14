@@ -33,7 +33,7 @@ internal class AddressGlassView(
     }
 
     // Only the child calls setupWith. The enclosing view owns the pill outline, rim and AGSL.
-    override fun setupWith(rootView: BlurTarget): BlurViewFacade = sampler.setupWith(rootView)
+    override fun setupWith(rootView: BlurTarget): BlurViewFacade = sampler.setupWith(rootView, 4f, false)
     override fun setBlurRadius(radius: Float): BlurViewFacade = sampler.setBlurRadius(radius)
     override fun setOverlayColor(color: Int): BlurViewFacade = sampler.setOverlayColor(color)
     override fun setBlurEnabled(enabled: Boolean): BlurViewFacade = sampler.setBlurEnabled(enabled)

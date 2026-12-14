@@ -6,7 +6,9 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.util.Log
 import kotlin.math.roundToInt
+import eightbitlab.com.blurview.BlurTarget
 import eightbitlab.com.blurview.BlurView
+import eightbitlab.com.blurview.BlurViewFacade
 
 /**
  * V2.1: let BlurView own backdrop recording and composition. The optional optical
@@ -19,6 +21,9 @@ internal open class LiquidGlassBlurView(
     private val presetRadius: Float,
     private val railFusion: Boolean = false
 ) : BlurView(context) {
+    // Keep virtual dispatch for views with a target-aligned child sampler.
+    override fun setupWith(rootView: BlurTarget): BlurViewFacade = setupWith(rootView, 4f, false)
+
     private var program: RuntimeShader? = null
     private var sourceColor: Int? = null
     private var sourceWeight = 0f
@@ -72,7 +77,10 @@ internal open class LiquidGlassBlurView(
         if (opticalActive) updateOpticalEffect(force = true)
     }
 
-    fun setMaterialTint(color: Int) {
+    private var opticalRgb = 0
+
+    fun setMaterialTint(color: Int, opticalRgb: Int = 0) {
+        this.opticalRgb = opticalRgb
         tint = color
         applyMaterialTint()
     }
@@ -109,10 +117,10 @@ internal open class LiquidGlassBlurView(
     }
 
     private fun applyMaterialTint() {
-        // Retain the adaptive RGB palette on both paths.
+        // Keep the adaptive palette for transient cards and fallback blur.
         val alpha = when {
             transientBlurDp != null && opticalActive -> (Color.alpha(tint) * .78f).roundToInt()
-            opticalActive -> (Color.alpha(tint) * (1.15f / 3f)).roundToInt()
+            opticalActive -> (Color.alpha(tint) * OPTICAL_TINT_SCALE).roundToInt()
             else -> Color.alpha(tint)
         }
         // A layered backdrop must not silently become a high-alpha solid-looking
@@ -124,7 +132,8 @@ internal open class LiquidGlassBlurView(
             localBackdropBlurDp != null -> (Color.alpha(tint) * .35f * localBackdropTintScale).roundToInt()
             else -> alpha
         }
-        val material = (tint and 0x00ffffff) or (materialAlpha shl 24)
+        val rgb = if (opticalActive && transientBlurDp == null) opticalRgb else tint and 0x00ffffff
+        val material = rgb or (materialAlpha shl 24)
         setOverlayColor(sourceColor?.let { GlassTonePalette.blend(material, it, sourceWeight) } ?: material)
     }
 
@@ -208,7 +217,8 @@ internal open class LiquidGlassBlurView(
     }
 
     internal companion object {
-        const val OPTICAL_BLUR_RADIUS_DP = 2.4f
+        const val OPTICAL_BLUR_RADIUS_DP = 0.60f
+        private const val OPTICAL_TINT_SCALE = 0.20f
         const val TRANSIENT_FALLBACK_BLUR_DP = 8f
         const val UNWARP_AGSL = """
 // Inverse of x -> x + k*(1-x*x); stable also at k=0.
@@ -223,7 +233,6 @@ float2 unwarp(float2 x, float2 k) {
 half4 shadeGlass(float2 p, float2 n, float depth, float band, float contentPass, float2 contentScale) {
     if (depth >= band) return backdrop.eval(p);
     float t = 1.0 - smoothstep(0.0, band, depth);
-    float3 normal = normalize(float3(n * (1.45 * t), 1.0));
     // Physical displacement, in local pixels. The surface transform scales this
     // band with the visible pill, preserving the same flat-core fraction.
     float u = depth / band;
@@ -236,17 +245,16 @@ half4 shadeGlass(float2 p, float2 n, float depth, float band, float contentPass,
     float tail = max(vfall - (1.0 - shoulder), 0.0);
     float fall = (lead * lead / (2.0 * shoulder) + max(vfall - shoulder, 0.0)
                  - tail * tail / (2.0 * shoulder)) / (1.0 - shoulder);
-    float peakSlope = 1.45 / sqrt(1.0 + 1.45 * 1.45);
-    float bend = min(16.0 * density, band * 0.78) * peakSlope * rise * (1.0 - fall);
-    float curvature = 1.0 + 0.18 * abs(2.0 * n.x * n.y);
-    bend *= opticalGain;
+    // Keep displacement below the inner shoulder length (0.80 * 0.87)
+    // even during fusion. A uniform radial offset keeps circular edges smooth.
+    const float bendRatio = 0.52;
+    float bend = band * min(bendRatio * opticalGain, 0.66) * rise * (1.0 - fall);
     if (contentPass > 0.0) return backdrop.eval(p - n * bend * contentPass / contentScale);
-    half4 c = backdrop.eval(p - n * bend * curvature);
-    float light = dot(n, float2(-0.48,-0.877));
-    float rim = exp(-depth / max(1.35 * density, 0.01));
-    // Rim highlight: wider and brighter, strongest on the lit top-left / bottom-right edges.
-    float glint = rim * (0.20 + 0.30 * abs(light));
-    float shade = 0.10 * t * (1.0-rim) * max(-light,0.0);
+    half4 c = backdrop.eval(p - n * bend);
+    float light = dot(n, float2(-0.707107, -0.707107));
+    float rim = exp(-depth / max(0.65 * density, 0.01));
+    float glint = rim * (0.025 + 0.105 * light * light);
+    float shade = 0.055 * t * (1.0-rim) * max(-light,0.0);
     c.rgb = mix(c.rgb * half(1.0-shade), half3(c.a), half(glint));
     return c;
 }

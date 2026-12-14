@@ -47,6 +47,7 @@ import android.webkit.WebView
 import java.lang.ref.WeakReference
 import eightbitlab.com.blurview.BlurTarget
 import eightbitlab.com.blurview.BlurView
+import kotlin.math.roundToInt
 
 /**
  * Summit's real-glass renderer.
@@ -439,7 +440,9 @@ object GlassSystem {
     }
 
     private fun applyBlurTint(view: BlurView) {
-        if (view is LiquidGlassBlurView) view.setMaterialTint(currentOverlayColor)
+        if (view is LiquidGlassBlurView) view.setMaterialTint(
+            currentOverlayColor, GlassTonePalette.blend(0x00606060, 0x00DCDCDC, materialProgress)
+        )
         else view.setOverlayColor(currentOverlayColor)
     }
 
@@ -452,7 +455,7 @@ object GlassSystem {
     private fun registerRimSurface(drawable: GlassRimDrawable): GlassRimDrawable =
         drawable.also { rimSurfaces[it] = Unit }
 
-    private const val RIM_STROKE_DP = 1.25f
+    private const val RIM_STROKE_DP = 0.65f
 
     /**
      * Bán kính từng bề mặt kính. Nút và thanh (địa chỉ, tìm kiếm, nút tròn, nút chữ) dùng [PILL_RADIUS_DP]:
@@ -564,11 +567,9 @@ object GlassSystem {
     }
 
     /** Viền kính trung tính đi theo góc bo của bề mặt trong lúc chuyển động. */
-    internal fun glassRimColor(): Int = GlassTonePalette.blend(0x1D000000, 0x22FFFFFF, materialProgress)
+    internal fun glassRimColor(): Int = GlassTonePalette.blend(0x21000000, 0x16FFFFFF, materialProgress)
 
-    /** Specular end colours of the rim gradient (lit corner, opposite corner, dim middle). */
-    private fun rimHighlight(): Int = GlassTonePalette.blend(0xCCFFFFFF.toInt(), 0xA6FFFFFF.toInt(), materialProgress)
-    private fun rimHighlightSoft(): Int = GlassTonePalette.blend(0x80FFFFFF.toInt(), 0x66FFFFFF.toInt(), materialProgress)
+    private const val RIM_HIGHLIGHT_ALPHA = 108
 
     private class GlassRimDrawable(private val radiusPx: Float, density: Float) : Drawable(), MorphBoundsTarget {
         private var morphRadius: Float? = null
@@ -581,25 +582,24 @@ object GlassSystem {
             style = Paint.Style.STROKE
             strokeWidth = RIM_STROKE_DP * density
         }
-        private var shaderKey = FloatArray(4) { Float.NaN }
-        private var shaderStart = 0
-        private var shaderEnd = 0
+        // Reuse the same white gradient through tone and bounds animations.
+        private val highlight = LinearGradient(
+            -1f, -1f, 1f, 1f,
+            intArrayOf(Color.WHITE, 0x00FFFFFF, 0x00FFFFFF, 0xCCFFFFFF.toInt()),
+            floatArrayOf(0f, 0.34f, 0.66f, 1f), Shader.TileMode.CLAMP
+        ).also { highlightPaint.shader = it }
+        private val highlightMatrix = Matrix()
+        private val highlightBounds = RectF()
+
         private fun updateHighlightShader(r: RectF) {
-            val hi = rimHighlight()
-            val soft = rimHighlightSoft()
-            if (shaderKey[0] == r.left && shaderKey[1] == r.top && shaderKey[2] == r.right &&
-                shaderKey[3] == r.bottom && shaderStart == hi && shaderEnd == soft) return
-            shaderKey[0] = r.left; shaderKey[1] = r.top; shaderKey[2] = r.right; shaderKey[3] = r.bottom
-            shaderStart = hi; shaderEnd = soft
+            if (highlightBounds == r) return
+            highlightBounds.set(r)
             val k = (r.width() + r.height()) / 4f
-            val cx = r.centerX()
-            val cy = r.centerY()
-            highlightPaint.shader = LinearGradient(
-                cx - k, cy - k, cx + k, cy + k,
-                intArrayOf(hi, Color.TRANSPARENT, Color.TRANSPARENT, soft),
-                floatArrayOf(0f, 0.34f, 0.66f, 1f), Shader.TileMode.CLAMP
-            )
+            highlightMatrix.setScale(k, k)
+            highlightMatrix.postTranslate(r.centerX(), r.centerY())
+            highlight.setLocalMatrix(highlightMatrix)
         }
+
         private val rect = RectF()
         private val movingBounds = RectF()
         private var moving = false
@@ -627,9 +627,8 @@ object GlassSystem {
             if (b.width() <= 0 || b.height() <= 0) return
             val rim = glassRimColor()
             paint.color = rim
-            // Base ring is a little stronger than before; the gradient adds the lit edges on top.
-            paint.alpha = (drawableAlpha * minOf(255, Color.alpha(rim) * 3 / 2) + 127) / 255
-            highlightPaint.alpha = drawableAlpha
+            paint.alpha = (drawableAlpha * Color.alpha(rim) + 127) / 255
+            highlightPaint.alpha = (drawableAlpha * RIM_HIGHLIGHT_ALPHA * (1f - .55f * materialProgress) / 255f).roundToInt()
             val inset = paint.strokeWidth / 2f
             val c = contour
             if (moving && c != null && c.isWarped) {
@@ -1016,11 +1015,8 @@ half4 main(float2 coord) {
             clipToOutline = true
             // BlurView 3.2.0 multiplies the hardware radius by scaleFactor (default 4).
             // A layered menu needs a physical-pixel radius and no second blue-noise pass.
-            if (layeredBackdrop) {
-                setupWith(target, 1f, false).setBlurRadius(GLASS_BLUR_RADIUS_DP * density)
-            } else {
-                setupWith(target).setBlurRadius(GLASS_BLUR_RADIUS_DP * density)
-            }
+            val sampler = if (layeredBackdrop) setupWith(target, 1f, false) else setupWith(target)
+            sampler.setBlurRadius(GLASS_BLUR_RADIUS_DP * density)
         }
         return registerBlurSurface(view, ownsForeground = preset != Preset.SUGGESTIONS)
     }
@@ -1528,7 +1524,7 @@ half4 main(float2 coord) {
             val shape = LiquidGeometry.Contour(cx - halfW, cy - halfH, cx + halfW, cy + halfH,
                 minOf(halfW, halfH), warpX = deformation * .40f)
             LiquidContourPath.build(contour, shape)
-            edge.strokeWidth = density.toInt().coerceAtLeast(1) * (1f - lift) + RIM_STROKE_DP * density * lift
+            edge.strokeWidth = RIM_STROKE_DP * density
             LiquidContourPath.build(stroke, shape, edge.strokeWidth * .5f)
             invalidate()
             val spills = shape.top < 0 || shape.bottom > height || shape.left < 0 || shape.right > width
@@ -1540,8 +1536,9 @@ half4 main(float2 coord) {
 
         private fun material(canvas: Canvas) {
             val t = lift.coerceIn(0f, 1f)
-            fill.color = GlassTonePalette.blend(if (dark) Color.rgb(76, 76, 81) else Color.WHITE, currentOverlayColor, t)
-            edge.color = GlassTonePalette.blend(if (dark) Color.rgb(92, 92, 98) else Color.rgb(220, 220, 226), glassRimColor(), t)
+            val selected = if (dark) 0x20FFFFFF else 0x98FFFFFF.toInt()
+            fill.color = GlassTonePalette.blend(selected, 0x18FFFFFF, t)
+            edge.color = GlassTonePalette.blend(if (dark) 0x16FFFFFF else 0x20000000, glassRimColor(), t)
             canvas.drawPath(contour, fill)
             canvas.drawPath(stroke, edge)
         }
