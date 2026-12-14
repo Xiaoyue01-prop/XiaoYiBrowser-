@@ -752,6 +752,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private val selectionPill by lazy(LazyThreadSafetyMode.NONE) {
         SelectionPillController(
             activity = this, root = { root }, blurTarget = { blurTarget }, density = d,
+            liveAffine = true,
             allowed = { candidate ->
                 ::root.isInitialized && ::blurTarget.isInitialized && ::web.isInitialized &&
                     candidate === web && candidate.isShown && !isActivityDestroyed && !isLockUiActive() &&

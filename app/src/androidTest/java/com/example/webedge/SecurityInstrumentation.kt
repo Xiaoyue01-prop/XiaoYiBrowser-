@@ -12,6 +12,7 @@ import java.util.UUID
 class SecurityInstrumentation : Instrumentation() {
     private var opticalProbe: String? = null
     private var menuBackdropProbe = false
+    private var affineControlsProbe: String? = null
     private var liveCapsuleProbe = false
     private var downloadArguments: Bundle? = null
     private var echoHistoryProbe = false
@@ -20,6 +21,7 @@ class SecurityInstrumentation : Instrumentation() {
         super.onCreate(arguments)
         opticalProbe = arguments?.getString("optical_glass")
         menuBackdropProbe = arguments?.getString("menu_backdrop") == "1"
+        affineControlsProbe = arguments?.getString("live_affine_controls")
         liveCapsuleProbe = arguments?.getString("live_capsule") == "1"
         downloadArguments = arguments?.takeIf { it.containsKey("download_probe") }
         echoHistoryProbe = arguments?.getString("echo_history") == "1"
@@ -27,8 +29,8 @@ class SecurityInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
-        if (menuBackdropProbe) {
-            MenuBackdropProbe(this).run()
+        if (menuBackdropProbe || affineControlsProbe in listOf("1", "layered")) {
+            MenuBackdropProbe(this).run(controls = !menuBackdropProbe, layered = affineControlsProbe == "layered" && !menuBackdropProbe)
             return
         }
         if (echoHistoryProbe) {

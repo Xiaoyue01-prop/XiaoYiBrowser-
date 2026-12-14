@@ -811,14 +811,15 @@ half4 main(float2 coord) {
         textColor: Int,
         density: Float,
         isNight: Boolean,
-        preset: Preset = Preset.TABS_BUTTON
+        preset: Preset = Preset.TABS_BUTTON,
+        liveAffine: Boolean = false
     ): FrameLayout {
         val button = FrameLayout(context).apply {
             background = create(preset, density, isNight)
             outlineProvider = ViewOutlineProvider.BACKGROUND
             clipToOutline = true
         }
-        val glass = createBlurView(context, target, preset, density, false).apply {
+        val glass = createBlurView(context, target, preset, density, false, liveAffine = liveAffine).apply {
             isClickable = false
             isFocusable = false
         }
@@ -917,7 +918,8 @@ half4 main(float2 coord) {
         icon: Drawable,
         density: Float,
         isNight: Boolean,
-        description: String? = null
+        description: String? = null,
+        liveAffine: Boolean = false
     ): FrameLayout {
         val preset = Preset.TOOLBAR_BUTTON
         val button = FrameLayout(context).apply {
@@ -929,7 +931,7 @@ half4 main(float2 coord) {
             contentDescription = description
         }
         button.addView(
-            createBlurView(context, target, preset, density, isNight).apply {
+            createBlurView(context, target, preset, density, isNight, liveAffine = liveAffine).apply {
                 isClickable = false
                 isFocusable = false
             },
@@ -960,7 +962,8 @@ half4 main(float2 coord) {
         isNight: Boolean,
         // true: viền kính vẽ ở chính vỏ viên (foreground, nằm trên cả chữ) thay vì ở lớp BlurView bên trong. Dùng cho viên
         // phải đứng yên dưới thẻ morph (viên "Nhóm thẻ") để viền luôn hiện rõ cả khi viên bị phóng to/mờ dần.
-        rimOnShell: Boolean = false
+        rimOnShell: Boolean = false,
+        liveAffine: Boolean = false
     ): FrameLayout {
         val preset = Preset.TOOLBAR_BUTTON
         val pill = FrameLayout(context).apply {
@@ -972,7 +975,7 @@ half4 main(float2 coord) {
             if (rimOnShell) foreground = createBorder(preset.radiusDp, density, isNight)
         }
         pill.addView(
-            createBlurView(context, target, preset, density, isNight, rim = !rimOnShell).apply {
+            createBlurView(context, target, preset, density, isNight, rim = !rimOnShell, liveAffine = liveAffine).apply {
                 isClickable = false
                 isFocusable = false
             },
@@ -992,8 +995,9 @@ half4 main(float2 coord) {
         density: Float,
         isNight: Boolean,
         rim: Boolean = true,
-        layeredBackdrop: Boolean = false
-    ): BlurView = createBlurSurface(context, target, preset, density, rim, layeredBackdrop)
+        layeredBackdrop: Boolean = false,
+        liveAffine: Boolean = false
+    ): BlurView = createBlurSurface(context, target, preset, density, rim, layeredBackdrop, liveAffine = liveAffine)
 
     /** One lens behind the menu contents. Keep the rim on the shell during the morph. */
     internal fun attachSubmenuGlass(panel: FrameLayout, target: BlurTarget, density: Float): BlurView {
@@ -1017,13 +1021,15 @@ half4 main(float2 coord) {
     private fun createBlurSurface(
         context: Context, target: BlurTarget, preset: Preset, density: Float, rim: Boolean, layeredBackdrop: Boolean,
         menuBackdrop: MenuBackdropMode = MenuBackdropMode.LEGACY,
-        staticMenuSource: (() -> android.webkit.WebView?)? = null
+        staticMenuSource: (() -> android.webkit.WebView?)? = null,
+        liveAffine: Boolean = false
     ): BlurView {
         val shape = roundedDrawable(preset.radiusDp * density, Color.TRANSPARENT)
 
         val radius = preset.radiusDp * density
         val backdrop = when {
-            preset == Preset.ADDRESS_BAR -> AddressGlassView(context, density, radius, target)
+            preset == Preset.ADDRESS_BAR || liveAffine ->
+                AddressGlassView(context, density, radius, target, if (layeredBackdrop) 1f else 4f)
             menuBackdrop != MenuBackdropMode.LEGACY ->
                 MenuGlassBackdropView(context, density, radius, target, menuBackdrop, checkNotNull(staticMenuSource))
             else -> LiquidGlassBlurView(context, density, radius)
@@ -1037,7 +1043,7 @@ half4 main(float2 coord) {
             clipToOutline = true
             // BlurView 3.2.0 multiplies the hardware radius by scaleFactor (default 4).
             // A layered menu needs a physical-pixel radius and no second blue-noise pass.
-            val sampler = if (layeredBackdrop) setupWith(target, 1f, false) else setupWith(target)
+            val sampler = if (layeredBackdrop && this !is AddressGlassView) setupWith(target, 1f, false) else setupWith(target)
             sampler.setBlurRadius(GLASS_BLUR_RADIUS_DP * density)
         }
         return registerBlurSurface(view, ownsForeground = preset != Preset.SUGGESTIONS)

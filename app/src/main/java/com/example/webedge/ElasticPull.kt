@@ -153,6 +153,7 @@ internal object ElasticPull {
             offsetX = x
             offsetY = y
             if (x == 0f && y == 0f) {
+                LiveAffineCoordinates.publish(view, null)
                 view.setAnimationMatrix(null)
                 return
             }
@@ -161,6 +162,7 @@ internal object ElasticPull {
             matrix.setSkew(x * edgeY / h, y * edgeX / w, w / 2f, h / 2f)
             matrix.postScale(1f + abs(x) * 0.35f / w, 1f + abs(y) * 0.35f / h, w / 2f, h / 2f)
             matrix.postTranslate(x * 0.75f, y * 0.75f)
+            LiveAffineCoordinates.publish(view, matrix)
             view.setAnimationMatrix(matrix)
         }
 

@@ -1579,7 +1579,8 @@ internal class MenuController(
         head.setPadding(if (onBack != null) dp(14) else dp(22), dp(12), dp(22), dp(2))
         if (onBack != null) {
             val back = GlassSystem.createGlassIconButton(
-                activity, blurTarget, PathIcon(backIcon, GlassSystem.pagePrimaryText(Color.WHITE)), d, isNight(), backDescription
+                activity, blurTarget, PathIcon(backIcon, GlassSystem.pagePrimaryText(Color.WHITE)), d, isNight(), backDescription,
+                liveAffine = true
             )
             back.setOnClickListener { onBack() }
             AnimationSystem.press(back, Constants.PRESS_SCALE_PILL)
@@ -1634,7 +1635,7 @@ internal class MenuController(
 
     // Mỗi nút là một viên kính mờ riêng (bo tròn, có viền), không còn là chữ trần trên nền menu.
     private fun panelButton(text: String, color: Int, onClick: () -> Unit): View {
-        val b = GlassSystem.createGlassButton(activity, blurTarget, text, color, d, isNight())
+        val b = GlassSystem.createGlassButton(activity, blurTarget, text, color, d, isNight(), liveAffine = true)
         b.setOnClickListener { onClick() }
         AnimationSystem.press(b, Constants.PRESS_SCALE_PILL)
         return b
@@ -1808,7 +1809,7 @@ internal class MenuController(
             val icon = SelectGridIcon(iconColor)
             selectIcon = icon
             val selectAll = GlassSystem.createGlassIconButton(
-                activity, blurTarget, icon, d, isNight(), "Chọn tất cả"
+                activity, blurTarget, icon, d, isNight(), "Chọn tất cả", liveAffine = true
             )
             selectAll.setOnClickListener {
                 val urls = allItems.map { it.url }
@@ -1870,7 +1871,8 @@ internal class MenuController(
                     state.searchOpen = searchOpen
                     scrim.visibility = if (pillOpen) View.VISIBLE else View.GONE
                 },
-                syncBlur = { ms -> syncBlurFor(ms) }
+                syncBlur = { ms -> syncBlurFor(ms) },
+                liveAffine = true
             )
             state.searchOpen = pill.isSearching
             headWrap.addView(

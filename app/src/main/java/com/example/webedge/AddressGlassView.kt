@@ -9,7 +9,8 @@ import eightbitlab.com.blurview.BlurViewFacade
 
 /** The pill clips a single managed sampler whose axes and origin coincide with the target. */
 internal class AddressGlassView(
-    context: Context, density: Float, radius: Float, private val target: BlurTarget
+    context: Context, density: Float, radius: Float, private val target: BlurTarget,
+    private val samplerScale: Float = 4f
 ) : LiquidGlassBlurView(context, density, radius) {
     private val sampler = object : BlurView(context) {
         // The draw-time animation matrix pins this child's visual origin to the target.
@@ -22,6 +23,7 @@ internal class AddressGlassView(
     private val inverse = Matrix()
     private val targetToGlass = Matrix()
     private val applied = Matrix()
+    private var observer: ViewTreeObserver? = null
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         alignSampler()
         true
@@ -33,7 +35,7 @@ internal class AddressGlassView(
     }
 
     // Only the child calls setupWith. The enclosing view owns the pill outline, rim and AGSL.
-    override fun setupWith(rootView: BlurTarget): BlurViewFacade = sampler.setupWith(rootView, 4f, false)
+    override fun setupWith(rootView: BlurTarget): BlurViewFacade = sampler.setupWith(rootView, samplerScale, false)
     override fun setBlurRadius(radius: Float): BlurViewFacade = sampler.setBlurRadius(radius)
     override fun setOverlayColor(color: Int): BlurViewFacade = sampler.setOverlayColor(color)
     override fun setBlurEnabled(enabled: Boolean): BlurViewFacade = sampler.setBlurEnabled(enabled)
@@ -41,11 +43,12 @@ internal class AddressGlassView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        viewTreeObserver.addOnPreDrawListener(preDraw)
+        observer = viewTreeObserver.also { it.addOnPreDrawListener(preDraw) }
     }
 
     override fun onDetachedFromWindow() {
-        viewTreeObserver.removeOnPreDrawListener(preDraw)
+        observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(preDraw)
+        observer = null
         super.onDetachedFromWindow()
     }
 
@@ -54,11 +57,10 @@ internal class AddressGlassView(
     }
 
     private fun alignSampler() {
-        if (target.width <= 0 || target.height <= 0) return
-        glassGlobal.reset()
-        targetGlobal.reset()
-        transformMatrixToGlobal(glassGlobal)
-        target.transformMatrixToGlobal(targetGlobal)
+        if (!target.isAttachedToWindow || target.width <= 0 || target.height <= 0 ||
+            windowToken != target.windowToken) return
+        LiveAffineCoordinates.toGlobal(this, glassGlobal)
+        LiveAffineCoordinates.toGlobal(target, targetGlobal)
         if (!glassGlobal.invert(inverse)) return
         targetToGlass.setConcat(inverse, targetGlobal)
         if (sampler.width != target.width || sampler.height != target.height) {
@@ -67,6 +69,7 @@ internal class AddressGlassView(
         if (targetToGlass != applied) {
             sampler.animationMatrix = targetToGlass
             applied.set(targetToGlass)
+            invalidate()
         }
     }
 }

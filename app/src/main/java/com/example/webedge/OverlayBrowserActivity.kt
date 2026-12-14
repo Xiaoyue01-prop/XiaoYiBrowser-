@@ -322,7 +322,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         // Floating back control: sibling of the BlurTarget, never part of its own sampled backdrop.
         // Keep it below the modal menu layer (which is added to root later), and out of WebView layout.
         val backSize = dp(46)
-        val backBtn = GlassSystem.createGlassPill(this, target, resources.displayMetrics.density, night).apply {
+        val backBtn = GlassSystem.createGlassPill(this, target, resources.displayMetrics.density, night, liveAffine = true).apply {
             contentDescription = "Quay lại trang trước"
             visibility = View.INVISIBLE
         }
@@ -561,10 +561,11 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
             isClickable = true
             foreground = GlassSystem.createBorder(GlassSystem.Preset.MENU_CARD.radiusDp, d, night)
         }
-        val glass = GlassSystem.createBlurView(this, target, GlassSystem.Preset.MENU_CARD, d, false, rim = false).apply {
+        val glass = GlassSystem.createMenuBackdrop(this, target, d) { null }.apply {
             isClickable = false
             isFocusable = false
         }
+        card.anchoredBackdrop = glass as? MenuGlassBackdropView
         card.addView(glass, FrameLayout.LayoutParams(-1, -1))
 
         val list = LinearLayout(this).apply {

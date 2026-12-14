@@ -25,9 +25,9 @@ import kotlin.math.sin
 internal class MenuBackdropProbe(private val test: Instrumentation) {
     private lateinit var activity: Activity
     private lateinit var root: FrameLayout
-    private lateinit var card: MenuCardLayout
+    private lateinit var card: FrameLayout
 
-    fun run() {
+    fun run(controls: Boolean = false, layered: Boolean = false) {
         val report = Bundle()
         val result = try {
             activity = test.startActivitySync(Intent().setClassName(test.targetContext, "android.app.Activity")
@@ -47,14 +47,26 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
                 val layer = FrameLayout(activity)
                 root.addView(layer, FrameLayout.LayoutParams(-1, -1))
                 val density = activity.resources.displayMetrics.density
-                card = MenuCardLayout(activity).apply {
+                card = (if (controls) FrameLayout(activity) else MenuCardLayout(activity)).apply {
                     background = GlassSystem.create(GlassSystem.Preset.MENU_CARD, density, false)
                     clipToOutline = true
                 }
-                val glass = GlassSystem.createMenuBackdrop(activity, target, density) { null }
-                card.anchoredBackdrop = glass as? MenuGlassBackdropView
-                check(card.anchoredBackdrop != null) { "Select Live Affine before running this probe" }
-                card.addView(glass, FrameLayout.LayoutParams(-1, -1))
+                if (controls) {
+                    val host = FrameLayout(activity)
+                    val glass = GlassSystem.createBlurView(activity, target, GlassSystem.Preset.MENU_CARD,
+                        density, false, rim = false, layeredBackdrop = layered, liveAffine = true)
+                    check(glass is AddressGlassView)
+                    if (layered) glass.configureLocalBackdropBlur(8f, .85f, 1f)
+                    host.addView(glass, FrameLayout.LayoutParams(-1, -1))
+                    // Exercise a transformed ancestor, not just the glass's direct parent.
+                    card.addView(host, FrameLayout.LayoutParams(-1, -1))
+                } else {
+                    val glass = GlassSystem.createMenuBackdrop(activity, target, density) { null }
+                    val menu = card as MenuCardLayout
+                    menu.anchoredBackdrop = glass as? MenuGlassBackdropView
+                    check(menu.anchoredBackdrop != null) { "Select Live Affine before running this probe" }
+                    menu.addView(glass, FrameLayout.LayoutParams(-1, -1))
+                }
                 card.addView(View(activity), FrameLayout.LayoutParams(WIDTH, HEIGHT))
                 layer.addView(card, FrameLayout.LayoutParams(WIDTH, HEIGHT).apply {
                     leftMargin = 34
@@ -86,6 +98,7 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
                                     WIDTH / 2f, HEIGHT / 2f)
                                 postTranslate(.75f * x, .75f * y)
                             }
+                            if (controls) LiveAffineCoordinates.publish(card, matrix)
                             card.animationMatrix = matrix
                         }
                         try {
@@ -97,7 +110,7 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
                         }
                     }
                 }
-                report.putString("stream", "PASS Menu affine registration, $states rendered states")
+                report.putString("stream", "PASS ${if (controls) "Control" else "Menu"} affine registration, $states rendered states")
             } finally {
                 raw.recycle()
                 base.recycle()
@@ -107,7 +120,10 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
             report.putString("stream", "FAIL Menu affine registration: ${error.message}")
             Activity.RESULT_CANCELED
         } finally {
-            if (::activity.isInitialized) test.runOnMainSync { activity.finish() }
+            if (::activity.isInitialized) test.runOnMainSync {
+                if (controls && ::card.isInitialized) LiveAffineCoordinates.publish(card, null)
+                activity.finish()
+            }
         }
         test.finish(result, report)
     }

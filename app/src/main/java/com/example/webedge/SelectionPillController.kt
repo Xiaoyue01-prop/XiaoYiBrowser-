@@ -56,7 +56,8 @@ internal class SelectionPillController(
     private val openCalculation: (String) -> Unit = {},
     private val openCalendar: (String) -> Unit = {},
     private val openMaps: (String) -> Unit = {},
-    private val openNotes: (String) -> Unit = {}
+    private val openNotes: (String) -> Unit = {},
+    private val liveAffine: Boolean = false
 ) {
     private fun dp(v: Int) = (v * density + .5f).toInt()
     private fun traceSmart(event: String) {
@@ -707,7 +708,8 @@ internal class SelectionPillController(
         }
 
         private fun build(actions: List<Action>, host: FrameLayout) {
-            val surface = GlassSystem.createGlassPill(activity, blurTarget(), density, GlassSystem.isDarkPage()).apply {
+            val surface = GlassSystem.createGlassPill(activity, blurTarget(), density, GlassSystem.isDarkPage(),
+                liveAffine = liveAffine).apply {
                 visibility = View.INVISIBLE
                 isFocusable = false; elevation = dp(16).toFloat()
                 contentDescription = "Menu văn bản"

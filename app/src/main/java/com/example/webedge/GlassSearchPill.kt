@@ -58,7 +58,8 @@ class GlassSearchPill(
      * Viên đặt sát mép PHẢI (vd. tiêu đề sheet Lịch sử / Dấu trang): viên nở sang trái, nên kính lúp ở lại đúng chỗ ba chấm
      * (mép phải), nút chọn / dấu X nằm ở mép trái đang di chuyển. Mặc định (false) là bản đặt ở mép trái của bảng tab.
      */
-    private val mirrored: Boolean = false
+    private val mirrored: Boolean = false,
+    liveAffine: Boolean = false
 ) {
     // All callers supply a neutral foreground; keep its light-page base even if born on dark.
     private var baseIconColor = if (iconColor == Color.WHITE) GlassSystem.pagePrimaryText(Color.WHITE) else iconColor
@@ -75,7 +76,7 @@ class GlassSearchPill(
 
     /** Vỏ kính; bên ngoài đặt vào khung chồng ở góc trái, rộng [restWidthPx], cao 40dp. */
     val view: FrameLayout = GlassSystem.createGlassPill(
-        activity, blurTarget, activity.resources.displayMetrics.density, isNight
+        activity, blurTarget, activity.resources.displayMetrics.density, isNight, liveAffine = liveAffine
     ).apply { contentDescription = "Tùy chọn" }
 
     private val dots = glyph(PathIcon(Icons.MORE_HORIZ, baseIconColor), null, false)

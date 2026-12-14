@@ -493,7 +493,7 @@ internal class ToolbarController(
             clipToOutline = true
             visibility = View.GONE
         }
-        addGlassLayer(rail, GlassSystem.Preset.TOOLBAR_BUTTON)
+        addGlassLayer(rail, GlassSystem.Preset.TOOLBAR_BUTTON, liveAffine = false)
         railGlass = rail.getChildAt(0) as LiquidGlassBlurView
         railFusion = RailFusionRenderer(fusionGlass, sideSearchButton, sideSearchButton.getChildAt(0) as LiquidGlassBlurView,
             rail, railGlass, padding = dp(14))
@@ -1026,9 +1026,10 @@ internal class ToolbarController(
     fun addSearchGlassLayers() = addGlassLayer(cancelSearchBtn, GlassSystem.Preset.TOOLBAR_BUTTON)
 
     /** Đặt lớp kính mờ (BlurView) xuống dưới cùng của một nút; chỉ gọi được sau khi blurTarget đã tạo. */
-    fun addGlassLayer(button: FrameLayout, preset: GlassSystem.Preset) {
+    fun addGlassLayer(button: FrameLayout, preset: GlassSystem.Preset, liveAffine: Boolean = true) {
         button.addView(
-            GlassSystem.createBlurView(activity, host.blurTarget, preset, host.density, host.isNight).apply {
+            GlassSystem.createBlurView(activity, host.blurTarget, preset, host.density, host.isNight,
+                liveAffine = liveAffine).apply {
                 isClickable = false
                 isFocusable = false
             },

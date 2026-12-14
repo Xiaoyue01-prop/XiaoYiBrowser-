@@ -354,7 +354,7 @@ class ContextMenuController(
         }
         val layeredBackdrop = menuBackdrop !== blurTarget
         val blur = GlassSystem.createBlurView(activity, menuBackdrop, GlassSystem.Preset.MENU_CARD,
-            density, isNight(), rim = false, layeredBackdrop = layeredBackdrop)
+            density, isNight(), rim = false, layeredBackdrop = layeredBackdrop, liveAffine = true)
         if (layeredBackdrop) {
             // Physical blur radius: the dedicated sampler uses scaleFactor=1, not 4.
             // Retain the live composite of WebView + Suggestions, including its color detail.
