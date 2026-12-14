@@ -1142,10 +1142,10 @@ internal class ReaderModeController(
                     else -> "Tiếp tục đọc"
                 }
                 val primaryIcon = when {
-                    !sameArticle -> Icons.MEDIA_PLAY
+                    !sameArticle -> Icons.HEADPHONES
                     speech?.preparing == true -> Icons.CLOSE
-                    speech?.playing == true -> Icons.MEDIA_PAUSE
-                    else -> Icons.MEDIA_PLAY
+                    speech?.playing == true -> Icons.PAUSE_OUTLINE
+                    else -> Icons.PLAY_OUTLINE
                 }
                 val listeningValue = if (sameArticle && speech != null && !speech.preparing)
                     panelText(ReaderSpeechService.speedLabel(speech.speed), 13f, false, secondary = true)
@@ -1178,7 +1178,7 @@ internal class ReaderModeController(
 
                 if (sameArticle && speech != null && !speech.preparing) {
                     val row1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-                    row1.addView(menuCompactAction(Icons.TUNE, "Tốc độ", ReaderSpeechService.speedLabel(speech.speed)) {
+                    row1.addView(menuCompactAction(Icons.SPEED, "Tốc độ", ReaderSpeechService.speedLabel(speech.speed)) {
                         showReaderSpeechSpeedPicker(this, speech.sessionKey, ::showSpeechChoices)
                     }, LinearLayout.LayoutParams(0, dp(62), 1f))
                     val minutesLeft = readerSpeechTimerMinutesLeft(speech.timerDeadline)
@@ -1203,7 +1203,7 @@ internal class ReaderModeController(
                         } else speechFeedback("Không lưu được bài nghe")
                         closeSurface()
                     }, LinearLayout.LayoutParams(0, dp(56), 1f))
-                    row2.addView(menuCompactAction(Icons.MEDIA_STOP, "Dừng đọc", null) {
+                    row2.addView(menuCompactAction(Icons.STOP_OUTLINE, "Dừng đọc", null) {
                         if (ReaderSpeechService.status?.sessionKey == speech.sessionKey) ReaderSpeechService.stop(activity)
                         closeSurface()
                     }, LinearLayout.LayoutParams(0, dp(56), 1f))
