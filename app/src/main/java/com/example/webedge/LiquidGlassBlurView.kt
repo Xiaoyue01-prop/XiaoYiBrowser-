@@ -40,7 +40,7 @@ internal open class LiquidGlassBlurView(
     private var opticalFailed = false
     private var effectWidth = 0
     private var effectHeight = 0
-    private var transientBlurDp: Float? = null
+    private var fallbackBlurDp = GlassSystem.GLASS_BLUR_RADIUS_DP
     private var localBackdropBlurDp: Float? = null
     private var localBackdropTintScale = 1f
     private var localBackdropOpticalGain = 1f
@@ -63,11 +63,10 @@ internal open class LiquidGlassBlurView(
     protected val hasMovingContour get() = movingContour != null
     protected val hasOpticalEffect get() = opticalActive
 
-    /** Readable local material for transient cards, never changes toolbar or menu glass. */
-    fun configureTransientMaterial(blurDp: Float) {
-        transientBlurDp = blurDp
-        setBlurRadius((localBackdropBlurDp ?: if (opticalActive) blurDp else TRANSIENT_FALLBACK_BLUR_DP) * density)
-        applyMaterialTint()
+    // Match menu optics. Only the non-optical fallback needs extra text contrast.
+    fun useTransientFallback() {
+        fallbackBlurDp = TRANSIENT_FALLBACK_BLUR_DP
+        if (!opticalActive) setBlurRadius((localBackdropBlurDp ?: fallbackBlurDp) * density)
     }
 
     open fun setMovingContour(contour: LiquidGeometry.Contour?, gain: Float = 1f) {
@@ -117,22 +116,17 @@ internal open class LiquidGlassBlurView(
     }
 
     private fun applyMaterialTint() {
-        // Keep the adaptive palette for transient cards and fallback blur.
-        val alpha = when {
-            transientBlurDp != null && opticalActive -> (Color.alpha(tint) * .78f).roundToInt()
-            opticalActive -> (Color.alpha(tint) * OPTICAL_TINT_SCALE).roundToInt()
-            else -> Color.alpha(tint)
-        }
+        val alpha = Color.alpha(tint)
         // A layered backdrop must not silently become a high-alpha solid-looking
         // panel when the optional AGSL pass is unavailable. The managed blur still
         // samples the composite; keep its tint translucent on this path as well.
         // Other glass surfaces and the source tint during morph remain unchanged.
         val materialAlpha = when {
-            opticalActive -> (alpha * localBackdropTintScale).roundToInt()
-            localBackdropBlurDp != null -> (Color.alpha(tint) * .35f * localBackdropTintScale).roundToInt()
+            opticalActive -> ((alpha * OPTICAL_TINT_SCALE).roundToInt() * localBackdropTintScale).roundToInt()
+            localBackdropBlurDp != null -> (alpha * .35f * localBackdropTintScale).roundToInt()
             else -> alpha
         }
-        val rgb = if (opticalActive && transientBlurDp == null) opticalRgb else tint and 0x00ffffff
+        val rgb = if (opticalActive) opticalRgb else tint and 0x00ffffff
         val material = rgb or (materialAlpha shl 24)
         setOverlayColor(sourceColor?.let { GlassTonePalette.blend(material, it, sourceWeight) } ?: material)
     }
@@ -157,7 +151,7 @@ internal open class LiquidGlassBlurView(
     private fun clearOpticalEffect() {
         if (opticalActive) {
             setRenderEffect(null)
-            setBlurRadius((localBackdropBlurDp ?: if (transientBlurDp != null) TRANSIENT_FALLBACK_BLUR_DP else GlassSystem.GLASS_BLUR_RADIUS_DP) * density)
+            setBlurRadius((localBackdropBlurDp ?: fallbackBlurDp) * density)
             opticalActive = false
             applyMaterialTint()
         }
@@ -206,7 +200,7 @@ internal open class LiquidGlassBlurView(
         setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "backdrop"))
         if (!opticalActive) {
             opticalActive = true
-            setBlurRadius((localBackdropBlurDp ?: transientBlurDp ?: OPTICAL_BLUR_RADIUS_DP) * density)
+            setBlurRadius((localBackdropBlurDp ?: OPTICAL_BLUR_RADIUS_DP) * density)
             applyMaterialTint()
             if (localBackdropBlurDp != null) {
                 Log.d("SummitLayeredGlass", "optical=active radiusDp=$localBackdropBlurDp")

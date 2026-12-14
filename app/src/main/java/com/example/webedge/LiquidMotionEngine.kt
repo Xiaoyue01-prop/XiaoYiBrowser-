@@ -17,39 +17,36 @@ internal object LiquidMotionEngine {
         val open: AnimationSystem.SpringSpec,
         val close: AnimationSystem.SpringSpec,
         val pop: AnimationSystem.SpringSpec,
-        val blurDp: Float?,
     ) {
         MENU(
             AnimationSystem.MENU_MORPH,
             AnimationSystem.MENU_MORPH_CLOSE,
             AnimationSystem.MENU_POP,
-            null,
         ),
         CAPSULE(
             AnimationSystem.SETTLE,
             AnimationSystem.MENU_MORPH_CLOSE,
             AnimationSystem.MENU_POP,
-            null,
         ),
         BANNER(
             AnimationSystem.SpringSpec(.60f, .85f),
             AnimationSystem.SpringSpec(.46f, 1f),
             AnimationSystem.SpringSpec(.34f, .67f),
-            5f,
         ),
         TOAST(
             AnimationSystem.SpringSpec(.40f, .85f),
             AnimationSystem.SpringSpec(.30f, 1f),
             AnimationSystem.SpringSpec(.25f, .80f),
-            3.5f,
         ),
         DIALOG(
             AnimationSystem.SpringSpec(.54f, .85f),
             AnimationSystem.DISMISS,
             AnimationSystem.SpringSpec(.30f, .78f),
-            5f,
         ),
     }
+
+    private val Preset.isTransient: Boolean
+        get() = this == Preset.BANNER || this == Preset.TOAST || this == Preset.DIALOG
 
     private val sessions = mutableMapOf<View, Session>()
     private val pending = mutableMapOf<View, OneShotPreDrawListener>()
@@ -374,10 +371,7 @@ internal object LiquidMotionEngine {
         }
         // Transients, Search Pill suggestions and touch-anchored selection hide their virtual seed.
         // Use the morph progress, not a separate animator, so reversal retraces the fade.
-        val virtualTransient = s.source == null && (s.hideVirtualSeed || s.upperEdgeAnchor != null || when (s.preset) {
-            Preset.BANNER, Preset.TOAST, Preset.DIALOG -> true
-            Preset.MENU, Preset.CAPSULE -> false
-        })
+        val virtualTransient = s.source == null && (s.hideVirtualSeed || s.upperEdgeAnchor != null || s.preset.isTransient)
         v.alpha = when {
             earlyClose -> 1f - iconAlpha
             atSource -> 0f
@@ -555,7 +549,7 @@ internal object LiquidMotionEngine {
         cancel(view)
         val d = view.resources.displayMetrics.density
         val glass = view.getChildAt(0) as? LiquidGlassBlurView
-        preset.blurDp?.let { glass?.configureTransientMaterial(it) }
+        if (preset.isTransient) glass?.useTransientFallback()
         view.alpha = 0f
         val listener =
             OneShotPreDrawListener.add(view) {
