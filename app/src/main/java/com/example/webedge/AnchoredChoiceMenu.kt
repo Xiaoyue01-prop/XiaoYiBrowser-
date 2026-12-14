@@ -122,19 +122,12 @@ internal class AnchoredChoiceMenu(
             setOnClickListener { close() }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        val dark = GlassSystem.isDarkPage()
         val panel = FrameLayout(context).apply {
-            background = GlassSystem.create(GlassSystem.Preset.MENU_CARD, density, dark)
-            foreground = GlassSystem.createBorder(26, density, dark)
-            clipToOutline = true
             isClickable = true
             isFocusable = true
             contentDescription = heading
         }
-        val blur = GlassSystem.createBlurView(context, target, GlassSystem.Preset.MENU_CARD,
-            density, dark, rim = false, layeredBackdrop = true)
-        (blur as? LiquidGlassBlurView)?.configureLocalBackdropBlur(8f, .85f, 1f)
-        panel.addView(blur, FrameLayout.LayoutParams(-1, -1))
+        val blur = GlassSystem.attachSubmenuGlass(panel, target, density)
         val rows = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(6), dp(6), dp(6))
@@ -189,7 +182,7 @@ internal class AnchoredChoiceMenu(
             val r = dp(14).toFloat()
             panel.alpha = 1f
             LiquidMotionEngine.open(panel, origin = null, originRect = RectF(sx - r, sy - r, sx + r, sy + r),
-                endCornerRadiusPx = 26 * density, springSpec = AnimationSystem.MENU_MORPH,
+                endCornerRadiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * density, springSpec = AnimationSystem.MENU_MORPH,
                 glass = blur, contentViews = { listOf<View>(scroll) }, contentStart = 0f, contentSpan = .25f)
             if (selected in labels.indices) scroll.post {
                 if (this.panel === panel) {

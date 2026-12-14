@@ -987,6 +987,20 @@ half4 main(float2 coord) {
         layeredBackdrop: Boolean = false
     ): BlurView = createBlurSurface(context, target, preset, density, rim, layeredBackdrop)
 
+    /** One lens behind the menu contents. Keep the rim on the shell during the morph. */
+    internal fun attachSubmenuGlass(panel: FrameLayout, target: BlurTarget, density: Float): BlurView {
+        val preset = Preset.MENU_CARD
+        val dark = isDarkPage()
+        panel.background = create(preset, density, dark)
+        panel.foreground = createBorder(preset.radiusDp, density, dark)
+        panel.clipToOutline = true
+        val glass = createBlurView(panel.context, target, preset, density, dark,
+            rim = false, layeredBackdrop = true)
+        (glass as? LiquidGlassBlurView)?.configureLocalBackdropBlur(8f, .85f, 1f)
+        panel.addView(glass, 0, FrameLayout.LayoutParams(-1, -1))
+        return glass
+    }
+
     internal fun createMenuBackdrop(
         context: Context, target: BlurTarget, density: Float, staticSource: () -> android.webkit.WebView?
     ): BlurView = createBlurSurface(context, target, Preset.MENU_CARD, density, rim = false,

@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -30,7 +29,7 @@ import androidx.dynamicanimation.animation.DynamicAnimation
 import kotlin.math.abs
 
 /**
- * Lịch sử / Dấu trang dạng bottom sheet (nền đặc, cùng khung với Tải xuống / Privacy Dashboard).
+ * Lịch sử / Dấu trang dạng bottom sheet (cùng khung với Tải xuống / Privacy Dashboard).
  *
  *  - Tiêu đề: nút X bên trái, viên kính ba chấm bên phải ([GlassSearchPill] bản đảo, nở sang trái):
  *    ba chấm -> [chọn][kính lúp]; chạm kính lúp thì viên spring ra che luôn tiêu đề thành thanh tìm kiếm.
@@ -40,7 +39,7 @@ import kotlin.math.abs
  *  - Chọn: chọn nhiều mục; nút thùng rác nền đặc nổi ở góc dưới bên phải để xóa các mục đã chọn.
  *    Nút X (hoặc Back) lúc đang chọn / đang tìm kiếm chỉ thoát chế độ đó, không đóng sheet.
  *
- * Menu con là PopupWindow nền đặc nên không còn cảnh hai lớp kính mờ chồng lên nhau.
+ * Menu con chỉ lấy mẫu danh sách trong cùng sheet khi mở.
  */
 class EntryListSheet(
     private val activity: Activity,
@@ -69,7 +68,7 @@ class EntryListSheet(
     private var menuLayer: FrameLayout? = null
     private var menuCard: FrameLayout? = null
     private var menuRow: SwipeRow? = null
-    private var chromeSheet: FrameLayout? = null
+    private var sheetChrome: BrowserBottomSheet.Chrome? = null
     private var moreButton: TextView? = null
     private val checks = HashMap<String, FrameLayout>()
 
@@ -83,8 +82,6 @@ class EntryListSheet(
     private val muted: Int get() = if (isNight()) Color.rgb(190, 192, 200) else Color.rgb(105, 105, 112)
     // Cùng bảng màu với Privacy Dashboard / Tải xuống (BrowserToolsController.card() và actionButton()).
     private val cardColor: Int get() = GlassSystem.pageCardColor(if (isNight()) Color.BLACK else Color.WHITE)
-    private val pillFill: Int get() = GlassSystem.pageSheetButtonColor(if (isNight()) Color.BLACK else Color.WHITE)
-    private val pillStroke: Int get() = if (isNight()) Color.rgb(82, 82, 84) else Color.rgb(218, 218, 221)
 
     fun dismiss() {
         closeRowMenu(animated = false)
@@ -142,7 +139,7 @@ class EntryListSheet(
             page,
             onDismiss = {
                 closeRowMenu(animated = false)
-                chromeSheet = null
+                sheetChrome = null
                 openRow = null
                 expandedRow = null
                 shown = false
@@ -170,7 +167,7 @@ class EntryListSheet(
 
     private fun buildChrome(chrome: BrowserBottomSheet.Chrome) {
         titleView = chrome.titleView
-        chromeSheet = chrome.sheet
+        sheetChrome = chrome
         val sync = GlassSystem.BlurSync(chrome.blurTarget)
         blurSync = sync
         val night = GlassSystem.isDarkPage()
@@ -497,18 +494,6 @@ class EntryListSheet(
             AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
         }
 
-    /** Nền đặc trung tính cho các nút và thẻ phụ trong sheet; không lấy mẫu BlurView. */
-    private fun solidSheetBackground(
-        radiusDp: Int,
-        fillColor: Int = pillFill,
-        oval: Boolean = false
-    ): Drawable = GradientDrawable().apply {
-        shape = if (oval) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
-        cornerRadius = if (oval) 0f else dp(radiusDp).toFloat()
-        setColor(fillColor)
-        setStroke(dp(1), pillStroke)
-    }
-
     /** Nút thao tác vuốt dùng vật liệu kính nhẹ, không tạo BlurView cho từng dòng. */
     private fun applySheetGlass(button: View) {
         button.background = GlassSystem.sheetControlBackground(density)
@@ -573,12 +558,11 @@ class EntryListSheet(
 
     // ---------------- Menu ba chấm của từng dòng ----------------
 
-    /**
-     * Thẻ nền đặc bung ra từ nút ba chấm; giữ nguyên chuyển động morph nhưng không còn lớp BlurView.
-     */
     private fun showRowMenu(entry: Entry, anchor: View, row: SwipeRow) {
         closeRowMenu(animated = false)
-        val host = chromeSheet ?: return
+        val chrome = sheetChrome ?: return
+        val host = chrome.sheet
+        val anchorBounds = LiquidMotionEngine.boundsOnScreen(anchor) ?: return
         val d = activity.resources.displayMetrics.density
         val textColor = GlassSystem.pagePrimaryText()
         val preset = GlassSystem.Preset.MENU_CARD
@@ -586,11 +570,10 @@ class EntryListSheet(
         val layer = FrameLayout(activity)
         layer.setOnClickListener { closeRowMenu() }
         val card = FrameLayout(activity).apply {
-            background = solidSheetBackground(preset.radiusDp, cardColor)
-            clipToOutline = true
-            clipChildren = true
             isClickable = true
         }
+        // The menu layer is a sibling of the list target, never part of its own backdrop.
+        val glass = GlassSystem.attachSubmenuGlass(card, chrome.blurTarget, d)
         val col = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(6), 0, dp(6))
@@ -637,11 +620,10 @@ class EntryListSheet(
         }
 
         // Đặt thẻ sát nút: mép phải thẳng hàng với nút, nằm dưới nút; hết chỗ phía dưới thì lật lên trên.
-        val anchorBounds = LiquidMotionEngine.boundsOnScreen(anchor) ?: return
         val loc = IntArray(2)
         host.getLocationOnScreen(loc)
         val cardW = dp(240)
-        val cardH = dp(48 * count + 12)
+        val cardH = dp(48) * count + col.paddingTop + col.paddingBottom
         // Thẻ ôm nút ba chấm rồi nở ra từ đó, thay vì xuất hiện tách rời bên dưới nút.
         val hug = dp(6)
         val left = (anchorBounds.right - loc[0] + hug - cardW).toInt().coerceIn(dp(12), (host.width - cardW - dp(12)).coerceAtLeast(dp(12)))
@@ -649,7 +631,7 @@ class EntryListSheet(
         if (top + cardH > host.height - dp(24)) top = (anchorBounds.bottom - loc[1]).toInt() + hug - cardH
         layer.addView(
             card,
-            FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+            FrameLayout.LayoutParams(cardW, cardH, Gravity.TOP or Gravity.START).apply {
                 leftMargin = left
                 topMargin = top.coerceAtLeast(dp(8))
             }
@@ -676,8 +658,8 @@ class EntryListSheet(
                 anchor,
                 endCornerRadiusPx = preset.radiusDp * d,
                 springSpec = AnimationSystem.MENU_MORPH,
-
-                contentViews = { (0 until card.childCount).map { card.getChildAt(it) } },
+                glass = glass,
+                contentViews = { listOf(col) },
                 contentStart = 0f,
                 contentSpan = 0.25f,
                 popScale = Constants.MENU_POP_SCALE,
