@@ -112,7 +112,7 @@ internal class MenuGlassBackdropView(
         addView(sampler)
     }
 
-    // Noise and tint belong to the local lens, shared by live and cached frames.
+    // Both live and cached frames must stay noise-free before refraction.
     override fun setupWith(rootView: BlurTarget): BlurViewFacade =
         sampler.setupWith(rootView, 4f, false)
 
@@ -233,7 +233,6 @@ internal class MenuGlassBackdropView(
             super.dispatchDraw(canvas)
             canvas.restore()
         }
-        SummitBackdrop.drawNoise(canvas, context, width, height)
         if (overlay != Color.TRANSPARENT) canvas.drawColor(overlay)
     }
 
