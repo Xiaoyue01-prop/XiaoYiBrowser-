@@ -132,15 +132,8 @@ internal class NotifyMeSheetController(
                         if (dark) Color.rgb(63, 65, 73) else Color.rgb(224, 225, 230),
                         if (dark) Color.WHITE else Color.rgb(25, 26, 30)
                     ))
-                    // Initialize the complete stateful fill before attaching the drawable.
-                    // Avoid DrawableContainer children initialized as transparent, and let
-                    // GradientDrawable resolve enabled/disabled changes directly.
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(28).toFloat()
-                        setColor(fill)
-                    }
-                    foreground = GlassSystem.createBorder(PILL_RADIUS_DP, density, dark)
+                    background = GlassSystem.localControlBackground(density, PILL_RADIUS_DP, fill)
+                    foreground = null
                     backgroundTintList = null
                     setTextColor(ColorStateList(states, intArrayOf(
                         if (dark) Color.rgb(202, 204, 212) else Color.rgb(82, 82, 88),

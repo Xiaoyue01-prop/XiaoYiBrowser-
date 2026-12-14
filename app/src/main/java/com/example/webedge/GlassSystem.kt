@@ -76,7 +76,7 @@ object GlassSystem {
     private val explicitGlassText = java.util.WeakHashMap<TextView, Boolean>()
     private val fallbackSurfaces = java.util.WeakHashMap<GradientDrawable, Unit>()
     private val rimSurfaces = java.util.WeakHashMap<GlassRimDrawable, Unit>()
-    private val sheetControlSurfaces = java.util.WeakHashMap<GradientDrawable, Int?>()
+    private val sheetControlSurfaces = java.util.WeakHashMap<LocalOpticalDrawable, Int?>()
 
     // Keep each native view's original palette so switching back to a light page restores it exactly.
     private data class ForegroundColorState(
@@ -480,16 +480,23 @@ object GlassSystem {
     fun create(radiusDp: Int, density: Float, isNight: Boolean): GradientDrawable =
         roundedDrawable(radiusDp.coerceAtLeast(0) * density, Color.TRANSPARENT)
 
-    /** Lightweight glass for controls on opaque sheet cards. No recursive backdrop capture.
-     * Floating header controls can still use the real BlurView glass on a sibling target.
-     * The optical rim and tone animation are shared with the rest of GlassSystem.
-     */
+    /** Local controls use the same AGSL lens without capturing their own sheet content. */
     fun sheetControlBackground(density: Float, radiusDp: Int = PILL_RADIUS_DP, accentFill: Int? = null): Drawable {
-        val surface = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, sheetControlColors(accentFill)).apply {
-            cornerRadius = radiusDp * density
-        }
+        val surface = LocalOpticalDrawable(density, radiusDp * density, sheetControlColors(accentFill))
         sheetControlSurfaces[surface] = accentFill
         return LayerDrawable(arrayOf(surface, createBorder(radiusDp, density, isDarkPage())))
+    }
+
+    /** Explicit palette for Reader paper themes and stateful primary actions. */
+    fun localControlBackground(density: Float, radiusDp: Int, color: Int): Drawable =
+        localControlBackground(density, radiusDp, ColorStateList.valueOf(color))
+
+    fun localControlBackground(density: Float, radiusDp: Int, colors: ColorStateList): Drawable {
+        val color = colors.defaultColor
+        return LayerDrawable(arrayOf(
+            LocalOpticalDrawable(density, radiusDp * density, intArrayOf(color, color, color), colors),
+            createBorder(radiusDp, density, isDarkPage())
+        ))
     }
 
     private fun sheetControlColors(accentFill: Int?): IntArray {
@@ -497,9 +504,10 @@ object GlassSystem {
             GlassTonePalette.blend(accentFill, Color.WHITE, .16f), accentFill,
             GlassTonePalette.blend(accentFill, Color.BLACK, .12f)
         )
-        // Neutral controls on an opaque sheet need only solid material and the shared rim.
+        // Translucent neutral material keeps the underlying sheet visible.
         val fill = sheetControlFill()
-        return intArrayOf(fill, fill, fill)
+        val translucent = (fill and 0x00ffffff) or 0xB8000000.toInt()
+        return intArrayOf(translucent, translucent, translucent)
     }
 
     internal fun sheetControlFill(): Int = GlassTonePalette.blend(
@@ -1068,6 +1076,7 @@ half4 main(float2 coord) {
         backdrop: View? = null,
         radiusDp: Int = PILL_RADIUS_DP,
         textSizeSp: Float = 12f,
+        opticalTarget: BlurTarget? = null,
         private val onSelect: (Int) -> Unit
     ) {
         val view: FrameLayout = object : FrameLayout(context) {
@@ -1090,7 +1099,10 @@ half4 main(float2 coord) {
             private set
 
         private val count = labels.size
-        private val track = SegmentedGlassThumb(context, density, isNight, count, selectedIndex)
+        private val liveThumb = opticalTarget?.let { target ->
+            SegmentedBackdropLens(context, density, target)
+        }
+        private val track = SegmentedGlassThumb(context, density, isNight, count, selectedIndex, liveThumb)
 
         init {
             val pad = (4 * density).toInt()
@@ -1104,6 +1116,7 @@ half4 main(float2 coord) {
             )
 
             // Track có padding để viên kính luôn cách mép, spring không bị cắt; nền và viền nằm ngoài padding.
+            liveThumb?.let { view.addView(it, FrameLayout.LayoutParams(-1, -1)) }
             track.setPadding(pad, pad, pad, pad)
             track.clipChildren = false
             track.clipToPadding = false
@@ -1199,7 +1212,8 @@ half4 main(float2 coord) {
         private val trackFill = GradientDrawable()
         private val thumb = FrameLayout(context)
         private val solid = View(context)
-        private val glass = View(context)
+        private val trackTarget = BlurTarget(context)
+        private val glass = LiquidGlassBlurView(context, density, PILL_RADIUS_DP * density)
         private val travelPx = TRAVEL_DP * density
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
@@ -1225,19 +1239,23 @@ half4 main(float2 coord) {
             val radius = PILL_RADIUS_DP * density
             trackFill.cornerRadius = radius
             val track = View(context).apply { background = trackFill }
-            addView(
+            trackTarget.addView(
                 track,
                 FrameLayout.LayoutParams((TRACK_W_DP * density).toInt(), (TRACK_H_DP * density).toInt(), Gravity.CENTER)
             )
+            addView(trackTarget, FrameLayout.LayoutParams(-1, -1))
 
             solid.background = GradientDrawable().apply {
                 cornerRadius = radius
                 setColor(Color.WHITE)
             }
-            glass.background = GradientDrawable().apply {
-                cornerRadius = radius
-                setColor(Color.argb(64, 255, 255, 255))
-            }
+            glass.background = roundedDrawable(radius, Color.TRANSPARENT)
+            glass.setupWith(trackTarget, 1f, false)
+            glass.configureLocalBackdropBlur(LiquidGlassBlurView.OPTICAL_BLUR_RADIUS_DP)
+            glass.setMaterialTint(Color.argb(64, 255, 255, 255), 0x00FFFFFF)
+            glass.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            glass.isClickable = false
+            glass.isFocusable = false
             glass.foreground = registerRimSurface(GlassRimDrawable(radius, density))
             glass.alpha = 0f
             thumb.addView(solid, FrameLayout.LayoutParams(-1, -1))
@@ -1472,11 +1490,49 @@ half4 main(float2 coord) {
         }
     }
 
+    /** A real live sample for the MenuTabs thumb, separate from its text and input. */
+    private class SegmentedBackdropLens(context: Context, density: Float, target: BlurTarget) :
+        LiquidGlassBlurView(context, density, PILL_RADIUS_DP * density) {
+        private val clip = Path()
+        private var hasContour = false
+        init {
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setupWith(target, 1f, false)
+            configureLocalBackdropBlur(LiquidGlassBlurView.OPTICAL_BLUR_RADIUS_DP)
+        }
+        fun updateContour(shape: LiquidGeometry.Contour, dark: Boolean, lift: Float) {
+            hasContour = true
+            LiquidContourPath.build(clip, shape)
+            setMovingContour(shape)
+            val selected = if (dark) 0x40FFFFFF else 0xB0FFFFFF.toInt()
+            setMaterialTint(GlassTonePalette.blend(selected, 0x28FFFFFF, lift.coerceIn(0f, 1f)), 0x00FFFFFF)
+            invalidate()
+        }
+        override fun draw(canvas: Canvas) {
+            if (!hasContour) return
+            val save = canvas.save()
+            canvas.clipPath(clip)
+            super.draw(canvas)
+            canvas.restoreToCount(save)
+        }
+    }
+
     /** One physical path, in track coordinates, drives the material, rim and glyph masks. */
     private class SegmentedGlassThumb(
-        context: Context, private val density: Float, var dark: Boolean,
-        private val count: Int, private var committed: Int
+        context: Context, private val density: Float, dark: Boolean,
+        private val count: Int, private var committed: Int,
+        private val liveLens: SegmentedBackdropLens?
     ) : FrameLayout(context), ViewTreeObserver.OnPreDrawListener {
+        var dark = dark
+            set(value) { if (field != value) { field = value; reshape() } }
+        private val localLens = LocalGlassLens(density)
+        private var currentShape: LiquidGeometry.Contour? = null
+        private var localSource: Shader? = null
+        private var localSourceColor = 0
+        private var localSourceTop = Float.NaN
+        private var localSourceBottom = Float.NaN
         lateinit var onHover: (Int) -> Unit
         lateinit var onCommit: (Int) -> Unit
         private val contour = Path()
@@ -1512,6 +1568,11 @@ half4 main(float2 coord) {
             invalidate()
         }
 
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            reshape()
+        }
+
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             reshape()
@@ -1537,7 +1598,9 @@ half4 main(float2 coord) {
             val cy = paddingTop + h * .5f
             val shape = LiquidGeometry.Contour(cx - halfW, cy - halfH, cx + halfW, cy + halfH,
                 minOf(halfW, halfH), warpX = deformation * .40f)
+            currentShape = shape
             LiquidContourPath.build(contour, shape)
+            liveLens?.updateContour(shape, dark, lift)
             edge.strokeWidth = RIM_STROKE_DP * density
             LiquidContourPath.build(stroke, shape, edge.strokeWidth * .5f)
             invalidate()
@@ -1548,12 +1611,35 @@ half4 main(float2 coord) {
             } else hideOverflow()
         }
 
-        private fun material(canvas: Canvas) {
+        private fun material(canvas: Canvas, overflowOnly: Boolean = false) {
             val t = lift.coerceIn(0f, 1f)
             val selected = if (dark) 0x20FFFFFF else 0x98FFFFFF.toInt()
-            fill.color = GlassTonePalette.blend(selected, 0x18FFFFFF, t)
+            val color = GlassTonePalette.blend(selected, 0x18FFFFFF, t)
             edge.color = GlassTonePalette.blend(if (dark) 0x16FFFFFF else 0x20000000, glassRimColor(), t)
-            canvas.drawPath(contour, fill)
+            val shape = currentShape
+            // MenuTabs has a safe, separate live target; sheet selectors use their local
+            // material. The root overflow is also local (never a recursive root capture).
+            if (liveLens == null || overflowOnly || !canvas.isHardwareAccelerated) {
+                fill.color = color
+                if (shape != null) {
+                    if (localSource == null || localSourceColor != color ||
+                        localSourceTop != 0f || localSourceBottom != height.toFloat()) {
+                        localSourceColor = color
+                        localSourceTop = 0f
+                        localSourceBottom = height.toFloat()
+                        // The source stays in track coordinates while the contour moves.
+                        val upper = GlassTonePalette.blend(color, (color and 0xFF000000.toInt()) or 0x00FFFFFF, .10f)
+                        val lower = GlassTonePalette.blend(color, (color and 0xFF000000.toInt()) or 0x00A0A0A0, .12f)
+                        localSource = LinearGradient(0f, 0f, 0f, height.coerceAtLeast(1).toFloat(),
+                            intArrayOf(upper, color, lower), null, Shader.TileMode.CLAMP)
+                    }
+                    fill.color = Color.WHITE
+                    if (!localLens.draw(canvas, contour, shape, checkNotNull(localSource), fill)) {
+                        fill.color = color
+                        canvas.drawPath(contour, fill)
+                    }
+                } else canvas.drawPath(contour, fill)
+            }
             canvas.drawPath(stroke, edge)
         }
 
@@ -1597,7 +1683,7 @@ half4 main(float2 coord) {
                 }
                 if (ancestorAlpha < 1f) canvas.saveLayerAlpha(-width.toFloat(), -height.toFloat(),
                     width * 2f, height * 2f, (ancestorAlpha * 255).toInt())
-                material(canvas)
+                material(canvas, overflowOnly = true)
                 canvas.restoreToCount(checkpoint)
             }
             override fun setAlpha(alpha: Int) = Unit

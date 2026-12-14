@@ -275,7 +275,8 @@ class TabSwitcherController(
             normalColor = if (dark) Color.argb(190, 236, 237, 242) else Color.argb(150, 60, 60, 67),
             trackFill = roundedDrawable(dp(24).toFloat(), if (dark) Color.argb(94, 36, 38, 44) else Color.argb(118, 255, 255, 255)),
             backdrop = backdrop,
-            textSizeSp = 15f
+            textSizeSp = 15f,
+            opticalTarget = target
         ) { index ->
             val requestedPrivate = index == 1
             if (!onModeChange(requestedPrivate)) {

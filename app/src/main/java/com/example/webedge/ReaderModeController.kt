@@ -1732,8 +1732,8 @@ internal class ReaderModeController(
     }
 
     private fun optionBackground(selected: Boolean): android.graphics.drawable.Drawable =
-        if (selected) roundedDrawable(
-            pillRadiusPx(),
+        if (selected) GlassSystem.localControlBackground(
+            density, PILL_RADIUS_DP,
             if (theme == ReaderTheme.DARK) Color.argb(70, 255, 255, 255) else Color.argb(220, 255, 255, 255)
         ) else ColorDrawableCompat.transparent()
 

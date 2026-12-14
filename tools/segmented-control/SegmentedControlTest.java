@@ -52,7 +52,7 @@ public class SegmentedControlTest {
         lp.leftMargin=32; lp.topMargin=70;
         root.addView(clip,lp);
         control=new GlassSystem.SegmentedControl(a,1f,false,Arrays.asList("Cho phép","Hỏi lại","Chặn"),
-            2,Color.BLUE,Color.RED,new ColorDrawable(Color.BLACK),null,28,12f,
+            2,Color.BLUE,Color.RED,new ColorDrawable(Color.BLACK),null,28,12f,null,
             i->{commits.add(i);return Unit.INSTANCE;});
         clip.addView(control.getView());
         advance(35);
@@ -125,7 +125,7 @@ public class SegmentedControlTest {
     }
     @Test public void compactWidthHonorsLabelsAndParentCap() {
         GlassSystem.SegmentedControl two=new GlassSystem.SegmentedControl(a,1f,false,
-            Arrays.asList("A","B"),0,Color.BLUE,Color.RED,new ColorDrawable(Color.BLACK),null,28,12f,
+            Arrays.asList("A","B"),0,Color.BLUE,Color.RED,new ColorDrawable(Color.BLACK),null,28,12f,null,
             i->Unit.INSTANCE);
         assertEquals(154,two.preferredWidthPx(48));
         assertEquals(240,control.preferredWidthPx(48));
@@ -226,7 +226,7 @@ public class SegmentedControlTest {
     public void landscapeDashboardKeepsFullWidthAtEdge() throws Exception {
         clip.getLayoutParams().width=776;
         control=new GlassSystem.SegmentedControl(a,1f,false,Arrays.asList("Bảo mật","Quyền website"),
-            1,Color.BLUE,Color.RED,new ColorDrawable(Color.BLACK),null,28,12f,
+            1,Color.BLUE,Color.RED,new ColorDrawable(Color.BLACK),null,28,12f,null,
             i->{commits.add(i);return Unit.INSTANCE;});
         clip.removeAllViews();
         clip.addView(control.getView());
