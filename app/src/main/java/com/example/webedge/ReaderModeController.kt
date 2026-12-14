@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Space
 import android.widget.TextView
 import android.widget.Toast
 import android.util.Log
@@ -1109,32 +1110,47 @@ internal class ReaderModeController(
             quick.addView(menuAction(Icons.SHARE, "Chia sẻ") {
                 closeSurface()
                 shareArticle()
-            }, LinearLayout.LayoutParams(0, dp(66), 1f))
+            }, LinearLayout.LayoutParams(0, dp(60), 1f))
             quick.addView(menuAction(Icons.COPY, "Sao chép") {
                 closeSurface()
                 copyLink()
-            }, LinearLayout.LayoutParams(0, dp(66), 1f))
+            }, LinearLayout.LayoutParams(0, dp(60), 1f))
             quick.addView(menuAction(Icons.ARROW_UP, "Đầu bài") {
                 closeSurface()
                 scrollView?.smoothScrollTo(0, 0)
-            }, LinearLayout.LayoutParams(0, dp(66), 1f))
+            }, LinearLayout.LayoutParams(0, dp(60), 1f))
             body.addView(quick, LinearLayout.LayoutParams(-1, -2))
 
-            addDivider(body)
-            body.addView(menuRow(Icons.TRANSLATE, translateLabel(), null) {
-                closeSurface()
-                onTranslateClicked()
-            }, LinearLayout.LayoutParams(-1, dp(48)))
             val speech = ReaderSpeechService.status
             val sameArticle = speech != null && speech.url == article?.url
-            if (speechAllowed()) {
+            val showTranslate = shouldShowTranslateAction()
+            val canUseSpeech = speechAllowed()
+            if (showTranslate || canUseSpeech) addDivider(body)
+
+            if (showTranslate) {
+                body.addView(menuRow(Icons.TRANSLATE, translateLabel(), null) {
+                    closeSurface()
+                    onTranslateClicked()
+                }, LinearLayout.LayoutParams(-1, dp(46)))
+            }
+
+            if (canUseSpeech) {
                 val label = when {
                     !sameArticle -> "Nghe bài viết"
                     speech?.preparing == true -> "Hủy chuẩn bị"
                     speech?.playing == true -> "Tạm dừng đọc"
                     else -> "Tiếp tục đọc"
                 }
-                body.addView(menuRow(Icons.HEADPHONES, label, null) {
+                val primaryIcon = when {
+                    !sameArticle -> Icons.MEDIA_PLAY
+                    speech?.preparing == true -> Icons.CLOSE
+                    speech?.playing == true -> Icons.MEDIA_PAUSE
+                    else -> Icons.MEDIA_PLAY
+                }
+                val listeningValue = if (sameArticle && speech != null && !speech.preparing)
+                    panelText(ReaderSpeechService.speedLabel(speech.speed), 13f, false, secondary = true)
+                else null
+                body.addView(menuRow(primaryIcon, label, listeningValue) {
                     ReaderSpeechService.trace("ROW_CLICK")
                     if (surface?.closing == true || exiting) {
                         ReaderSpeechService.trace("ROW_IGNORED_CLOSING")
@@ -1158,32 +1174,52 @@ internal class ReaderModeController(
                     } finally {
                         closeSurface()
                     }
-                }, LinearLayout.LayoutParams(-1, dp(48)))
-                body.addView(menuRow(Icons.BOOKMARK_OUTLINE, "Nghe sau", null) {
-                    closeSurface()
-                    val item = article
-                    if (item != null && speechAllowed() && ListeningSpaceStore.addLater(activity, item.url, item.title)) {
-                        speechFeedback("Đã có trong Listening Space")
-                    } else speechFeedback("Không lưu được bài nghe")
-                }, LinearLayout.LayoutParams(-1, dp(48)))
+                }, LinearLayout.LayoutParams(-1, dp(46)))
+
                 if (sameArticle && speech != null && !speech.preparing) {
-                    body.addView(menuRow(Icons.TUNE, "Tốc độ đọc", panelText(ReaderSpeechService.speedLabel(speech.speed), 13f, false, secondary = true)) {
+                    val row1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                    row1.addView(menuCompactAction(Icons.TUNE, "Tốc độ", ReaderSpeechService.speedLabel(speech.speed)) {
                         showReaderSpeechSpeedPicker(this, speech.sessionKey, ::showSpeechChoices)
-                    }, LinearLayout.LayoutParams(-1, dp(48)))
+                    }, LinearLayout.LayoutParams(0, dp(62), 1f))
                     val minutesLeft = readerSpeechTimerMinutesLeft(speech.timerDeadline)
-                    val timerValue = if (minutesLeft > 0) panelText("Còn $minutesLeft phút", 13f, false, secondary = true) else null
-                    body.addView(menuRow(Icons.TUNE, "Hẹn giờ dừng đọc", timerValue) {
+                    val timerLabel = if (minutesLeft > 0) "Còn $minutesLeft phút" else "Tắt"
+                    row1.addView(menuCompactAction(Icons.TIMER, "Hẹn giờ", timerLabel) {
                         showReaderSpeechTimerPicker(this, speech.sessionKey, ::showSpeechChoices)
-                    }, LinearLayout.LayoutParams(-1, dp(48)))
-                    body.addView(menuRow(Icons.TUNE, if (followSpeech) "Tắt tự cuộn" else "Bật tự cuộn", null) {
+                    }, LinearLayout.LayoutParams(0, dp(62), 1f))
+                    row1.addView(menuCompactAction(Icons.AUTO_SCROLL, "Tự cuộn", if (followSpeech) "Bật" else "Tắt") {
                         followSpeech = !followSpeech
                         manualScrollUntil = 0L
                         closeSurface()
-                    }, LinearLayout.LayoutParams(-1, dp(48)))
-                    body.addView(menuRow(Icons.MEDIA_STOP, "Dừng đọc", null) {
+                    }, LinearLayout.LayoutParams(0, dp(62), 1f))
+                    val row1Lp = LinearLayout.LayoutParams(-1, -2)
+                    row1Lp.topMargin = dp(2)
+                    body.addView(row1, row1Lp)
+
+                    val row2 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                    row2.addView(menuCompactAction(Icons.BOOKMARK_OUTLINE, "Nghe sau", null) {
+                        val item = article
+                        if (item != null && speechAllowed() && ListeningSpaceStore.addLater(activity, item.url, item.title)) {
+                            speechFeedback("Đã có trong Listening Space")
+                        } else speechFeedback("Không lưu được bài nghe")
                         closeSurface()
+                    }, LinearLayout.LayoutParams(0, dp(56), 1f))
+                    row2.addView(menuCompactAction(Icons.MEDIA_STOP, "Dừng đọc", null) {
                         if (ReaderSpeechService.status?.sessionKey == speech.sessionKey) ReaderSpeechService.stop(activity)
-                    }, LinearLayout.LayoutParams(-1, dp(48)))
+                        closeSurface()
+                    }, LinearLayout.LayoutParams(0, dp(56), 1f))
+                    val spacer = Space(activity)
+                    row2.addView(spacer, LinearLayout.LayoutParams(0, dp(56), 1f))
+                    val row2Lp = LinearLayout.LayoutParams(-1, -2)
+                    row2Lp.topMargin = dp(2)
+                    body.addView(row2, row2Lp)
+                } else {
+                    body.addView(menuRow(Icons.BOOKMARK_OUTLINE, "Nghe sau", null) {
+                        closeSurface()
+                        val item = article
+                        if (item != null && speechAllowed() && ListeningSpaceStore.addLater(activity, item.url, item.title)) {
+                            speechFeedback("Đã có trong Listening Space")
+                        } else speechFeedback("Không lưu được bài nghe")
+                    }, LinearLayout.LayoutParams(-1, dp(46)))
                 }
             }
 
@@ -1191,9 +1227,45 @@ internal class ReaderModeController(
             body.addView(menuRow(Icons.CLOSE, "Ẩn Reader", null) {
                 closeSurface()
                 exit()
-            }, LinearLayout.LayoutParams(-1, dp(48)))
+            }, LinearLayout.LayoutParams(-1, dp(46)))
         }
     }
+
+    private fun shouldShowTranslateAction(): Boolean {
+        if (translated != null || isTranslating) return true
+        val current = article ?: return false
+        return !TranslateApi.looksVietnamese(current.paragraphs.take(6).joinToString(" "))
+    }
+
+    private fun menuCompactAction(iconPath: String, label: String, value: String?, onClick: View.() -> Unit): LinearLayout =
+        LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = activity.roundedPressBackground(GlassSystem.isDarkPage(), PILL_RADIUS_DP.toFloat(), 3f, 2f)
+            addView(
+                ImageView(activity).apply {
+                    setImageDrawable(PathIcon(iconPath, ICON_BASE))
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                LinearLayout.LayoutParams(dp(20), dp(20))
+            )
+            val text = panelText(label, 12f, false)
+            text.gravity = Gravity.CENTER
+            val textLp = LinearLayout.LayoutParams(-2, -2)
+            textLp.topMargin = dp(4)
+            addView(text, textLp)
+            if (!value.isNullOrBlank()) {
+                val sub = panelText(value, 11f, false, secondary = true)
+                sub.gravity = Gravity.CENTER
+                addView(sub, LinearLayout.LayoutParams(-2, -2))
+            }
+            setOnClickListener { _ -> onClick() }
+            AnimationSystem.press(this, Constants.PRESS_SCALE_CELL)
+        }
 
     private fun menuAction(iconPath: String, label: String, onClick: () -> Unit): LinearLayout =
         LinearLayout(activity).apply {
