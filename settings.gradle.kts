@@ -31,7 +31,12 @@ dependencyResolutionManagement {
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
-        maven { url = uri("https://jitpack.io") }
+        exclusiveContent {
+            forRepository {
+                maven { url = uri("https://jitpack.io") }
+            }
+            filter { includeModule("com.github.Dimezis", "BlurView") }
+        }
     }
 }
 rootProject.name = "Summit"
