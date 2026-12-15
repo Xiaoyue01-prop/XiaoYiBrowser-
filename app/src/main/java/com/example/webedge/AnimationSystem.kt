@@ -1,5 +1,7 @@
 package com.example.webedge
 
+import com.example.webedge.RenderingCounters.Event
+
 import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
@@ -55,6 +57,9 @@ object AnimationSystem {
     fun glassToneAnimator(from: Float, to: Float): ValueAnimator =
         floatTimeline(from, to, GLASS_TONE_DURATION_MS, android.view.animation.PathInterpolator(0.35f, 0f, 0.65f, 1f))
 
+    fun languageTransitionAnimator(): ValueAnimator =
+        floatTimeline(0f, 1f, 450L, android.view.animation.PathInterpolator(.25f, .65f, .25f, 1f))
+
     /** Returns the native animator unstarted. The caller still owns listeners, start and handoff. */
     fun floatTimeline(from: Float, to: Float, durationMs: Long, easing: TimeInterpolator): ValueAnimator =
         ValueAnimator.ofFloat(from, to).apply {
@@ -100,7 +105,10 @@ object AnimationSystem {
     internal var backdropUpdates = 0
         private set
 
-    internal fun recordBackdropUpdate() { backdropUpdates++ }
+    internal fun recordBackdropUpdate() {
+        backdropUpdates++
+        RenderingCounters.add(Event.TAB_BACKDROP_PUBLISHED)
+    }
 
     /** Opt in on a debug build with adb shell setprop log.tag.SummitMotion DEBUG. */
     fun probeFrames(view: View, durationMs: Long = 900) {

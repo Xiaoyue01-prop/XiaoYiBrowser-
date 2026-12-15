@@ -34,6 +34,14 @@ public class UnifiedMotionTest {
     }
 
     @Test
+    public void sheetForwardAndReverseKeepTheOriginalCurveAndDuration() {
+        for (float from : new float[]{0, 1}) {
+            assertTrajectory(oldTimeline(from, 1 - from, 300, new PathInterpolator(.22f, .82f, .25f, 1f)),
+                    motion.floatTimeline(from, 1 - from, 300, new PathInterpolator(.22f, .82f, .25f, 1f)));
+        }
+    }
+
+    @Test
     public void defaultCancelUsesPlatformCallbackOrderAndDisposalIsSilent() {
         ValueAnimator old = oldTimeline(0, 1, 90, new LinearInterpolator());
         ValueAnimator candidate = motion.floatTimeline(0, 1, 90, new LinearInterpolator());

@@ -1,5 +1,7 @@
 package com.example.webedge
 
+import com.example.webedge.RenderingCounters.Event
+
 import android.content.Context
 import android.graphics.Color
 import android.graphics.RenderEffect
@@ -86,6 +88,7 @@ internal open class LiquidGlassBlurView(
 
     fun setFusionFrame(frame: RailFusionRenderer.Frame, rim: Int): Boolean {
         if (!railFusion || opticalFailed || !isHardwareAccelerated || width <= 0 || height <= 0) return false
+        if (program == null) RenderingCounters.add(Event.OPTICAL_SHADER_ATTEMPT)
         return try {
             val shader = program ?: RuntimeShader(RAIL_FUSION_AGSL).also {
                 program = it
@@ -112,7 +115,10 @@ internal open class LiquidGlassBlurView(
     }
 
     fun clearFusionFrame() {
-        if (railFusion && opticalActive) setRenderEffect(null)
+        if (railFusion && opticalActive) {
+            setRenderEffect(null)
+            RenderingCounters.add(Event.OPTICAL_EFFECT_CLEAR)
+        }
     }
 
     private fun applyMaterialTint() {
@@ -151,6 +157,7 @@ internal open class LiquidGlassBlurView(
     private fun clearOpticalEffect() {
         if (opticalActive) {
             setRenderEffect(null)
+            RenderingCounters.add(Event.OPTICAL_EFFECT_CLEAR)
             setBlurRadius((localBackdropBlurDp ?: fallbackBlurDp) * density)
             opticalActive = false
             applyMaterialTint()
@@ -167,11 +174,14 @@ internal open class LiquidGlassBlurView(
             return
         }
         if (!force && opticalActive && effectWidth == width && effectHeight == height) return
+        if (program == null) RenderingCounters.add(Event.OPTICAL_SHADER_ATTEMPT)
         try {
-            val program = program ?: RuntimeShader(REFRACTION_AGSL).also { this.program = it }
-            program.setFloatUniform("density", density)
-            program.setFloatUniform("contentPass", 0f)
-            program.setFloatUniform("contentScale", 1f, 1f)
+            val program = program ?: RuntimeShader(REFRACTION_AGSL).also { shader ->
+                this.program = shader
+                shader.setFloatUniform("density", density)
+                shader.setFloatUniform("contentPass", 0f)
+                shader.setFloatUniform("contentScale", 1f, 1f)
+            }
             program.setFloatUniform("clipContour", if (movingContour != null) 1f else 0f)
             val contour = movingContour
             program.setFloatUniform("contourWarp", contour?.warpX ?: 0f, contour?.warpY ?: 0f)
@@ -198,6 +208,7 @@ internal open class LiquidGlassBlurView(
 
     private fun installOpticalEffect(shader: RuntimeShader) {
         setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "backdrop"))
+        RenderingCounters.add(Event.OPTICAL_EFFECT_INSTALL)
         if (!opticalActive) {
             opticalActive = true
             setBlurRadius((localBackdropBlurDp ?: OPTICAL_BLUR_RADIUS_DP) * density)

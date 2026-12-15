@@ -1,5 +1,7 @@
 package com.example.webedge
 
+import com.example.webedge.RenderingCounters.Event
+
 import android.graphics.Outline
 import android.graphics.Path
 import android.graphics.RenderEffect
@@ -152,6 +154,7 @@ internal class GlassMorphRenderer(
     }
 
     fun draw(frame: LiquidGeometry.Frame, contentAlpha: Float, progress: Float, velocity: Float) {
+        RenderingCounters.add(Event.MORPH_DRAW)
         // Outline, rim and shader use the same bounded warp of a rounded rectangle.
         val f = frame.contour
         val l = f.left.roundToInt(); val t = f.top.roundToInt()

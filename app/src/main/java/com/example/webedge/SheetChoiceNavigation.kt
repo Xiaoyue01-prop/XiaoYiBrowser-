@@ -137,9 +137,9 @@ internal class SheetChoiceNavigation(
     private fun animatePage(child: View, forward: Boolean, heading: String = "", end: () -> Unit) {
         val w = sheet.width.toFloat()
         var titleSwapped = false
-        val animator = ValueAnimator.ofFloat(if (forward) 0f else 1f, if (forward) 1f else 0f).apply {
-            duration = 300L
-            interpolator = PathInterpolator(.22f, .82f, .25f, 1f)
+        val animator = AnimationSystem.floatTimeline(
+            if (forward) 0f else 1f, if (forward) 1f else 0f, 300L, PathInterpolator(.22f, .82f, .25f, 1f)
+        ).apply {
             addUpdateListener {
                 val p = it.animatedValue as Float
                 child.translationX = (1f - p) * w

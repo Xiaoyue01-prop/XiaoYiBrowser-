@@ -249,9 +249,7 @@ internal class SelectionPillController(
             // Freeze the set of children; the normal invalidation/rebuild path cancels this animator.
             val distance = (slot.width + divider.width).toFloat()
             val following = (2 until row.childCount).map { row.getChildAt(it) }
-            val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 200L
-                interpolator = DecelerateInterpolator()
+            val animator = AnimationSystem.floatTimeline(0f, 1f, 200L, DecelerateInterpolator()).apply {
                 addUpdateListener {
                     val f = it.animatedValue as Float
                     slot.alpha = (1f - f * 2f).coerceAtLeast(0f)
@@ -999,9 +997,7 @@ internal class SelectionPillController(
                     image.translationX = 0f; image.alpha = 1f
                     label.translationX = distance
                     label.alpha = 0f; label.visibility = View.VISIBLE
-                    val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                        duration = 450L
-                        interpolator = PathInterpolator(.25f, .65f, .25f, 1f)
+                    val animator = AnimationSystem.languageTransitionAnimator().apply {
                         addUpdateListener {
                             val f = it.animatedValue as Float
                             image.translationX = -distance * f

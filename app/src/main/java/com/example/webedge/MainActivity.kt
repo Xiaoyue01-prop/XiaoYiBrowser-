@@ -1564,7 +1564,14 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         addressMenuBackdrop.addView(suggestionSurface, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         GlassSystem.bindGlassForegroundHost(suggestBox)
-        root.addView(bar, FrameLayout.LayoutParams(-1, dp(BOTTOM_BAR_HEIGHT_DP), Gravity.BOTTOM))
+        // ElasticPull can move the pill beyond the bar's layout bounds. Give only
+        // the toolbar room to draw, keeping root clipping for other overlays.
+        val toolbarHost = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            addView(bar, FrameLayout.LayoutParams(-1, dp(BOTTOM_BAR_HEIGHT_DP), Gravity.BOTTOM))
+        }
+        root.addView(toolbarHost, FrameLayout.LayoutParams(-1, -1))
         toolbar.attachSideDock(root)
         fullscreenContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)

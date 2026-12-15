@@ -425,9 +425,7 @@ internal class LinguaSenseSheetController(
                 var cancelled = false
                 result.minimumHeight = maxOf(result.minimumHeight, result.height)
                 sourceValue.minimumHeight = maxOf(sourceValue.minimumHeight, sourceValue.height)
-                swapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 450L
-                    interpolator = PathInterpolator(.25f, .65f, .25f, 1f)
+                swapAnimator = AnimationSystem.languageTransitionAnimator().apply {
                     addUpdateListener { animator ->
                         val f = animator.animatedValue as Float
                         val arc = kotlin.math.sin(Math.PI * f).toFloat()

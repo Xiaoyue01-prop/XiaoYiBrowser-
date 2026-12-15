@@ -1,5 +1,7 @@
 package com.example.webedge
 
+import com.example.webedge.RenderingCounters.Event
+
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -840,8 +842,12 @@ half4 main(float2 coord) {
         return button
     }
 
+    // Window and View lifetime remain separate. Values hold only plain owner tokens and rates.
+    private val blurRefreshVotes = java.util.WeakHashMap<android.view.Window, BlurRefreshVotes>()
+
     // Framework class metadata is process-scoped. Cache both success and absence.
     private val blurSyncMinRateField by lazy {
+        RenderingCounters.add(Event.BLUR_FIELD_LOOKUP)
         runCatching {
             android.view.WindowManager.LayoutParams::class.java.getField("preferredMinDisplayRefreshRate")
         }.getOrNull()
@@ -855,21 +861,27 @@ half4 main(float2 coord) {
     class BlurSync(private val target: View, private val also: View? = null) {
         private var until = 0L
         private var running = false
+        private val refreshOwner = Any()
+        private var refreshWindow: java.lang.ref.WeakReference<android.view.Window>? = null
         private val frame = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
+                RenderingCounters.add(Event.BLUR_CALLBACK)
                 if (SystemClock.uptimeMillis() >= until) {
                     running = false
                     boost(false)
                     return
                 }
                 target.invalidate()
+                RenderingCounters.add(Event.BLUR_INVALIDATE)
                 // Ép chính lớp BlurView được vẽ lại cùng nhịp với target.
                 also?.invalidate()
+                if (also != null) RenderingCounters.add(Event.BLUR_INVALIDATE)
                 Choreographer.getInstance().postFrameCallback(this)
             }
         }
 
         fun hold(durationMs: Long) {
+            RenderingCounters.add(Event.BLUR_HOLD)
             until = maxOf(until, SystemClock.uptimeMillis() + durationMs)
             if (!running) {
                 running = true
@@ -893,13 +905,25 @@ half4 main(float2 coord) {
         }
 
         private fun boost(on: Boolean) {
+            RenderingCounters.add(if (on) Event.BLUR_BOOST_START else Event.BLUR_BOOST_END)
             val category = if (on) View.REQUESTED_FRAME_RATE_CATEGORY_HIGH else View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
             target.setRequestedFrameRate(category)
             also?.setRequestedFrameRate(category)
             val field = blurSyncMinRateField ?: return
-            val window = hostWindow() ?: return
+            val window = if (on) hostWindow() else refreshWindow?.get()
+            if (!on) refreshWindow = null
+            if (window == null) return
             runCatching {
-                val rate = if (on) (target.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 120f) else 0f
+                val rate = if (on) {
+                    val supported = target.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 120f
+                    refreshWindow = java.lang.ref.WeakReference(window)
+                    blurRefreshVotes.getOrPut(window, ::BlurRefreshVotes).acquire(refreshOwner, supported)
+                } else {
+                    val votes = blurRefreshVotes[window] ?: return
+                    val remaining = votes.release(refreshOwner) ?: return
+                    if (votes.isEmpty) blurRefreshVotes.remove(window)
+                    remaining
+                }
                 val lp = window.attributes
                 if (field.getFloat(lp) != rate) {
                     field.setFloat(lp, rate)

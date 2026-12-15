@@ -1,5 +1,7 @@
 package com.example.webedge
 
+import com.example.webedge.RenderingCounters.Event
+
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
@@ -196,16 +198,13 @@ internal class MenuGlassBackdropView(
         if (card != null && layer != null && target.isAttachedToWindow && target.width > 0 && target.height > 0) {
             glassToWindow.reset()
             layer.transformMatrixToGlobal(glassToWindow)
-            glassToWindow.preTranslate((card.left - layer.scrollX).toFloat(), (card.top - layer.scrollY).toFloat())
-            // HWUI composes the draw-time animation matrix before the View properties.
-            glassToWindow.preConcat(pull)
-            glassToWindow.preConcat(card.matrix)
-            glassToWindow.preTranslate((left - card.scrollX).toFloat(), (top - card.scrollY).toFloat())
-            glassToWindow.preConcat(matrix)
+            // Keep the menu's explicit draw-time pull and the platform mapping of its layer.
+            LiveAffineCoordinates.appendChild(glassToWindow, card, layer, pull)
+            LiveAffineCoordinates.appendChild(glassToWindow, this, card, null)
             targetToWindow.reset()
             target.transformMatrixToGlobal(targetToWindow)
-            if (targetToWindow.invert(windowToTarget)) {
-                glassToTarget.setConcat(windowToTarget, glassToWindow)
+            // Preserve the existing two inversions, including singular failure and rounding.
+            if (LiveAffineCoordinates.mapBetweenGlobals(glassToWindow, targetToWindow, windowToTarget, glassToTarget)) {
                 alignmentValid = glassToTarget.invert(targetToGlass)
             }
         }
@@ -215,6 +214,7 @@ internal class MenuGlassBackdropView(
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        RenderingCounters.add(Event.MENU_DRAW)
         // A morph can update the card after our pre-draw listener ran.
         refreshAlignment(requestDraw = false)
         val texture = snapshot
@@ -319,6 +319,7 @@ internal class MenuGlassBackdropView(
     }
 
     private fun cancelCapture() {
+        if (pending) RenderingCounters.add(Event.MENU_CAPTURE_CANCELED)
         removeCallbacks(captureWhenSettled)
         removeCallbacks(captureTimeout)
         revision++
@@ -336,10 +337,12 @@ internal class MenuGlassBackdropView(
             pending = false
             return
         }
+        RenderingCounters.add(Event.MENU_CAPTURE_REQUEST)
         try {
             web.postVisualStateCallback(token, object : WebView.VisualStateCallback() {
                 override fun onComplete(requestId: Long) {
                     if (!canCapture(web, token)) return
+                    RenderingCounters.add(Event.MENU_VISUAL_READY)
                     viewTreeObserver.registerFrameCommitCallback {
                         post {
                             if (canCapture(web, token)) capture(token)
@@ -372,6 +375,7 @@ internal class MenuGlassBackdropView(
         if (!crop.intersect(0, 0, target.width, target.height) || crop.isEmpty ||
             crop.width().toLong() * crop.height() * 4 > MAX_TEXTURE_BYTES) return
         captures++
+        RenderingCounters.add(Event.MENU_CAPTURE_ATTEMPT)
         val start = android.os.SystemClock.uptimeMillis()
         android.os.Trace.beginSection("SummitMenuOverscanCapture")
         snapshot = try {
@@ -388,6 +392,8 @@ internal class MenuGlassBackdropView(
         }
         snapshot?.let {
             successfulCaptures++
+            RenderingCounters.add(Event.MENU_CAPTURE_COMPLETED)
+            RenderingCounters.add(Event.MENU_CAPTURE_BYTES, it.allocationByteCount.toLong())
             capturedBytes = it.allocationByteCount.toLong()
             invalidate()
         }

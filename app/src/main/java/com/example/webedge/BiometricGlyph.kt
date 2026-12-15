@@ -177,9 +177,7 @@ internal class BiometricGlyphDrawable(color: Int) : Drawable(), Animatable, Adap
     override fun start() {
         if (isRunning() || !ValueAnimator.areAnimatorsEnabled()) return
         var previous = 0f
-        val anim = ValueAnimator.ofFloat(0f, LOOP_MS).apply {
-            duration = LOOP_MS.toLong()
-            interpolator = LinearInterpolator()
+        val anim = AnimationSystem.floatTimeline(0f, LOOP_MS, LOOP_MS.toLong(), LinearInterpolator()).apply {
             repeatCount = ValueAnimator.INFINITE
             addUpdateListener {
                 val raw = it.animatedValue as Float

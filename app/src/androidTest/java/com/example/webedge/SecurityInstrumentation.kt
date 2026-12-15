@@ -10,6 +10,7 @@ import java.util.UUID
 
 /** Run on a disposable test install. */
 class SecurityInstrumentation : Instrumentation() {
+    private var renderCountersRequested = false
     private var opticalProbe: String? = null
     private var menuBackdropProbe = false
     private var morphSourceProbe = false
@@ -31,10 +32,27 @@ class SecurityInstrumentation : Instrumentation() {
         echoHistoryProbe = arguments?.getString("echo_history") == "1"
         previewDurabilityProbe = arguments?.getString("preview_durability") == "1"
         tabWebViewOwnershipProbe = arguments?.getString("tab_webview_ownership") == "1"
+        renderCountersRequested = arguments?.getString("v4_render_counters") == "1" &&
+            (opticalProbe != null || menuBackdropProbe || affineControlsProbe != null || morphSourceProbe)
         start()
     }
 
+    override fun finish(resultCode: Int, results: Bundle?) {
+        if (!renderCountersRequested) {
+            super.finish(resultCode, results)
+            return
+        }
+        val report = results ?: Bundle()
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            RenderingCounters.finish(report)
+        } else {
+            runOnMainSync { RenderingCounters.finish(report) }
+        }
+        super.finish(resultCode, report)
+    }
+
     override fun onStart() {
+        if (renderCountersRequested) runOnMainSync { RenderingCounters.start() }
         if (tabWebViewOwnershipProbe) {
             TabWebViewOwnershipProbe(this).run()
             return
