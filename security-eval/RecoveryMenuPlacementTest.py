@@ -25,7 +25,7 @@ class RecoveryMenuPlacementTest(unittest.TestCase):
     def test_guards_before_launch(self):
         entry = source('MenuController').split('private fun addRecoveryEntry',1)[1].split('private fun showGoogleAccount',1)[0]
         launch = entry.index('activity.startActivity')
-        for guard in ['tabManager.isPrivateMode', '!BrowserLockPolicy.allowBrowserWindow(activity)', 'googleSync.busy', 'store.flush()']:
+        for guard in ['host.isPrivateMode', 'host.activeWebViewPrivate == true', '!BrowserLockPolicy.allowBrowserWindow(activity)', 'googleSync.busy', 'store.flush()']:
             self.assertLess(entry.index(guard), launch)
         self.assertNotIn('EXTRA_RESTORE', entry)
 

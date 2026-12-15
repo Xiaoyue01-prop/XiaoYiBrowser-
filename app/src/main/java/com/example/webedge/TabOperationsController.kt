@@ -16,9 +16,12 @@ class TabOperationsController(
     /** Hiện toast kèm nút Hoàn tác; [Entry] là tab cần mở lại nếu người dùng bấm. */
     private val showUndoClosed: (Entry) -> Unit = {}
 ) {
-    internal fun activateExistingTab(tab: TabManager.Tab) {
+    internal fun activateExistingTab(tab: TabManager.Tab): Boolean {
+        if (!tabManager.owns(tab) || tab.isPrivate != tabManager.isPrivateMode) return false
         captureActiveTab()
+        if (!tabManager.owns(tab) || tab.isPrivate != tabManager.isPrivateMode) return false
         activateTab(tab)
+        return true
     }
 
     fun createNewTab(): TabManager.Tab {
@@ -63,8 +66,12 @@ class TabOperationsController(
     private class CloseResult(val entry: Entry?)
 
     private fun closeInternal(tab: TabManager.Tab, announce: Boolean): CloseResult? {
+        if (!tabManager.owns(tab)) return null
         val wasActive = tab.isActive
-        if (wasActive) captureActiveTab()
+        if (wasActive) {
+            captureActiveTab()
+            if (!tabManager.owns(tab)) return null
+        }
         val removed = tabManager.close(tab.id) ?: return null
         if (wasActive) tabManager.getActive()?.let(activateTab)
         var entry: Entry? = null

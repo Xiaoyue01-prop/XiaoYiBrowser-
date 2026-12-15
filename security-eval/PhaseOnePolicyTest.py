@@ -24,8 +24,8 @@ class PhaseOnePolicyTest(unittest.TestCase):
     def test_main_navigation(self):
         client = kotlin("BrowserWebViewClient").split("override fun shouldOverrideUrlLoading", 1)[1]
         self.assertRegex(client, r"handleSpecialUrl\([^\n]*request\.isForMainFrame && request\.hasGesture\(\)")
-        self.assertLess(client.index("host.handleSpecialUrl"), client.index("HttpsFirst.upgrade"))
-        self.assertIn("host.handleSpecialUrl(url, view, false)", client)
+        self.assertLess(client.index("navigation.handleSpecialUrl"), client.index("HttpsFirst.upgrade"))
+        self.assertIn("navigation.handleSpecialUrl(url, view, false)", client)
         self.assertIn("openExternalUrl(url, view, hasGesture, ::toast)", kotlin("MainActivity"))
 
     def test_popup_navigation(self):

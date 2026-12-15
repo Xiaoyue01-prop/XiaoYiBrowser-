@@ -67,7 +67,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun maybeOpenHomeAfterIdle() {
         if (!homeAfterIdlePending || !browserStarted || !::web.isInitialized || isLockUiActive()) return
         homeAfterIdlePending = false
-        if (explicitStartupRequest || pendingLockedLink != null || isFinishing || isDestroyed ||
+        if (explicitStartupRequest || deferredBrowserOpen.hasPending || isFinishing || isDestroyed ||
             tabManager.isPrivateMode || !overlaysIdle() || ReaderSpeechService.status != null ||
             WebMediaHub.player.isPlaying) return
         val active = tabManager.getActive() ?: return
@@ -619,9 +619,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
 
     private val webClientHost: BrowserWebViewHost = object : BrowserWebViewHost {
-        override val web: WebView get() = this@MainActivity.web
-        override val store: Store get() = this@MainActivity.store
-        override val tabManager: TabManager get() = this@MainActivity.tabManager
+        override fun isMounted(view: WebView): Boolean = this@MainActivity::web.isInitialized && web === view
+        override val requestPreferences: WebRequestPreferences get() = store.webRequestPreferences
+        override val visitHistory: BrowserVisitHistory get() = store.browserVisitHistory
+        override val tabs: WebViewTabState get() = requireNotNull(browserTabs)
         override val isDestroyed: Boolean get() = isActivityDestroyed
         override fun startActivePage(view: WebView, url: String) {
             // Compare against the committed item while the new URL is still pending.
@@ -645,12 +646,6 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             currentUrl = url
         }
         override val isUrlBarFocused: Boolean get() = urlBar.hasFocus()
-        override fun handleSpecialUrl(url: String, view: WebView, hasGesture: Boolean): Boolean =
-            this@MainActivity.handleSpecialUrl(url, view, hasGesture)
-        override fun preparePageNavigation(view: WebView, url: String, isRedirect: Boolean): String? =
-            tabConfigurator.prepareNavigation(view, url, isRedirect)
-        override fun applyDesktopViewportFallback(view: WebView, url: String) =
-            tabConfigurator.applyViewportFallback(view, url)
         override fun toast(msg: String) = this@MainActivity.toast(msg)
         override fun applyTextZoom(view: WebView, url: String) = textZoom.apply(view, url)
         override val webDarkMode: Boolean get() = store.webDarkMode
@@ -672,25 +667,6 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             GlassSystem.setPageBackground(initialPageTone(url), window.decorView, resetPillSample = true)
             if (this@MainActivity::ambientBottom.isInitialized) applyAdaptiveLayout()
         }
-        override fun confirmHttpFallback(view: WebView, httpUrl: String) {
-            val hostName = runCatching { Uri.parse(httpUrl).host }.getOrNull() ?: httpUrl
-            this@MainActivity.glassDialog.show(
-                title = "Trang không hỗ trợ HTTPS",
-                message = "$hostName không mở được bằng kết nối bảo mật. Nếu mở bằng HTTP, nội dung không được mã hóa: người khác trên cùng mạng có thể xem hoặc sửa trang này.",
-                positive = "Mở bằng HTTP",
-                negative = "Hủy"
-            ) { ok, _ ->
-                if (ok && !isActivityDestroyed) {
-                    HttpsFirst.allowHttp(httpUrl)
-                    runCatching { view.loadUrl(httpUrl) }
-                }
-            }
-        }
-        override fun requestHttpAuth(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?) =
-            PageErrors.promptHttpAuth(
-                this@MainActivity.glassDialog, handler, host, realm,
-                insecure = view.url?.startsWith("http://", ignoreCase = true) == true
-            )
         override fun showDomain() = this@MainActivity.showDomain()
         override fun setBarHidden(hide: Boolean) {
             if (dockEdge.isSide && !hide && readerModeController?.isActive != true) toolbar.revealDockAfterNavigation()
@@ -708,7 +684,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun adaptiveReady(view: WebView, url: String, reveal: () -> Unit) = adaptiveViewport.ready(view, url, reveal)
         override fun adaptiveForget(view: WebView) = adaptiveViewport.forget(view)
         override fun updateTabDescription() = this@MainActivity.updateTabDescription()
-        override fun activateTab(tab: TabManager.Tab) = this@MainActivity.activateTab(tab)
+        override fun recreateActiveTab(tabId: Long) {
+            tabManager.getActive()?.takeIf { it.id == tabId }?.let(::activateTab)
+        }
         override fun onListeningNavigation(view: WebView, url: String) {
             listeningOpen?.let { pending ->
                 if (pending.owner === view && ListeningSpaceStore.normalized(url) != ListeningSpaceStore.normalized(pending.item.url)) listeningOpen = null
@@ -736,6 +714,34 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     }
 
+    private val browserNavigation = object : BrowserNavigationHost {
+        override fun handleSpecialUrl(url: String, view: WebView, hasGesture: Boolean): Boolean =
+            this@MainActivity.handleSpecialUrl(url, view, hasGesture)
+        override fun preparePageNavigation(view: WebView, url: String, isRedirect: Boolean): String? =
+            tabConfigurator.prepareNavigation(view, url, isRedirect)
+        override fun applyDesktopViewportFallback(view: WebView, url: String) =
+            tabConfigurator.applyViewportFallback(view, url)
+        override fun confirmHttpFallback(view: WebView, httpUrl: String) {
+            val hostName = runCatching { Uri.parse(httpUrl).host }.getOrNull() ?: httpUrl
+            this@MainActivity.glassDialog.show(
+                title = "Trang không hỗ trợ HTTPS",
+                message = "$hostName không mở được bằng kết nối bảo mật. Nếu mở bằng HTTP, nội dung không được mã hóa: người khác trên cùng mạng có thể xem hoặc sửa trang này.",
+                positive = "Mở bằng HTTP",
+                negative = "Hủy"
+            ) { ok, _ ->
+                if (ok && !isActivityDestroyed) {
+                    HttpsFirst.allowHttp(httpUrl)
+                    runCatching { view.loadUrl(httpUrl) }
+                }
+            }
+        }
+        override fun requestHttpAuth(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?) =
+            PageErrors.promptHttpAuth(
+                this@MainActivity.glassDialog, handler, host, realm,
+                insecure = view.url?.startsWith("http://", ignoreCase = true) == true
+            )
+    }
+
     private val chromeHost: BrowserChromeHost = object : BrowserChromeHost {
         override val web: WebView get() = this@MainActivity.web
         override val popup: PopupWindowController get() = this@MainActivity.popup
@@ -761,7 +767,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     }
 
-    private val client = BrowserWebViewClient(webClientHost)
+    private val client = BrowserWebViewClient(webClientHost, browserNavigation)
 
     /** Tạo ChromeClient gắn với profile của WebView nguồn, kể cả popup đăng nhập. */
     private fun createChromeClient(owner: WebView?, isPrivateSource: () -> Boolean): WebChromeClient =
@@ -837,6 +843,39 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             return true
         }
 
+        override val isPrivateMode: Boolean get() = tabManager.isPrivateMode
+        override val activeWebViewPrivate: Boolean? get() = tabManager.getForWebView(web)?.isPrivate
+        override val regularActiveWebView: WebView?
+            get() = tabManager.getActive()?.takeUnless { it.isPrivate }?.webView
+
+        override fun clearAllWebsiteData() {
+            store.clearHistory()
+            tabManager.getAll().mapNotNull { it.webView }.distinct().forEach { tabWeb ->
+                runCatching { tabWeb.clearHistory() }
+                runCatching { tabWeb.clearCache(true) }
+            }
+            ReaderSpeechResume.clear(this@MainActivity)
+            // Normal data uses the default profile; private data is cleared through the
+            // temporary profile even if its WebViews have already been evicted.
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            WebStorage.getInstance().deleteAllData()
+            privateProfileManager.clearSessionData()
+        }
+
+        override fun toast(msg: String) = this@MainActivity.toast(msg)
+        override fun load(input: String) = this@MainActivity.load(input)
+        override fun openFind(origin: View?) = findBarController.open(origin)
+        override fun isDesktopMode() = this@MainActivity.isDesktopMode()
+        override fun toggleDesktopMode() = this@MainActivity.toggleDesktopMode()
+        override fun setWebDarkMode(enabled: Boolean) = this@MainActivity.rebuildWebViewsForDarkMode()
+        override fun openInNewTab(url: String) = this@MainActivity.openLinkInNewTab(url)
+        override fun textZoomPercent(): Int = textZoom.percentFor(web, currentUrl.ifBlank { web.url })
+        override fun stepTextZoom(delta: Int): Int = textZoom.step(web, currentUrl.ifBlank { web.url }, delta)
+        override fun resetTextZoom(): Int = textZoom.reset(web, currentUrl.ifBlank { web.url })
+    }
+
+    private val menuDiagnostics = object : MenuDiagnostics {
         override fun rotationRecording(): Boolean = rotationDiagnostics.isRecording
         override fun rotationSummary(): String = rotationDiagnostics.snapshot().summary()
         override fun rotationHasReport(): Boolean = rotationDiagnostics.snapshot().events.isNotEmpty()
@@ -897,38 +936,23 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 }
             }
         }
-
-        override fun cookieManagerFor(view: WebView): CookieManager {
-            val isPrivate = tabManager.getForWebView(view)?.isPrivate == true
-            return privateProfileManager.cookieManagerFor(view, isPrivate)
-        }
-
-        override fun webStorageFor(view: WebView): WebStorage =
-            privateProfileManager.webStorageFor(view, tabManager.getForWebView(view)?.isPrivate == true)
-
-        override fun clearAllWebsiteData() {
-            ReaderSpeechResume.clear(this@MainActivity)
-            // Normal data uses the default profile; private data is cleared through the
-            // temporary profile even if its WebViews have already been evicted.
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-            WebStorage.getInstance().deleteAllData()
-            privateProfileManager.clearSessionData()
-        }
-
-        override fun toast(msg: String) = this@MainActivity.toast(msg)
-        override fun load(input: String) = this@MainActivity.load(input)
-        override fun openFind(origin: View?) = findBarController.open(origin)
-        override fun isDesktopMode() = this@MainActivity.isDesktopMode()
-        override fun toggleDesktopMode() = this@MainActivity.toggleDesktopMode()
-        override fun applyInsets() = this@MainActivity.applyInsets()
-        override fun setBarHidden(hide: Boolean) = this@MainActivity.setBarHidden(hide)
-        override fun setWebDarkMode(enabled: Boolean) = this@MainActivity.rebuildWebViewsForDarkMode()
-        override fun openInNewTab(url: String) = this@MainActivity.openLinkInNewTab(url)
-        override fun textZoomPercent(): Int = textZoom.percentFor(web, currentUrl.ifBlank { web.url })
-        override fun stepTextZoom(delta: Int): Int = textZoom.step(web, currentUrl.ifBlank { web.url }, delta)
-        override fun resetTextZoom(): Int = textZoom.reset(web, currentUrl.ifBlank { web.url })
     }
+
+    private fun createMenuBrowserTools(density: Float, foreground: Int) = BrowserToolsController(
+        activity = this,
+        store = store,
+        webView = { web },
+        allWebViews = { tabManager.getAll().mapNotNull { it.webView } },
+        currentUrl = { currentUrl },
+        cookieManager = { privateProfileManager.cookieManagerFor(web, tabManager.getForWebView(web)?.isPrivate == true) },
+        webStorage = { privateProfileManager.webStorageFor(web, tabManager.getForWebView(web)?.isPrivate == true) },
+        isPrivateMode = { tabManager.isPrivateMode || tabManager.getForWebView(web)?.isPrivate != false },
+        density = density,
+        isNight = { GlassSystem.isDarkPage() },
+        foreground = foreground,
+        accent = accent,
+        toast = ::toast
+    )
 
     private val toaster: ToastController = ToastController(
         context = this,
@@ -1043,7 +1067,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private val toolbarBlurSync by lazy { GlassSystem.BlurSync(blurTarget, urlPillBlur) }
 
     private val toolbarHost: ToolbarHost = object : ToolbarHost {
-        override val web: WebView get() = this@MainActivity.web
+        override fun canNavigateBack(): Boolean = web.canGoBack()
         override val autoHideBar: Boolean get() = store.autoHideBar
         override val isNight: Boolean get() = this@MainActivity.isNight
         override val density: Float get() = d
@@ -1323,7 +1347,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             isPopupShowing = { popup.isShowing }
         )
         browserStartupTrace("Summit filter initialization") { AdBlocker.init(this) }
-        val session = BrowserTabSession(handler, store)
+        val session = BrowserTabSession(handler, store) { LiveEventHub.removeForTab(it) }
         browserTabs = session
         browserStartupTrace("Summit restore tab session") {
             session.restore {
@@ -1355,14 +1379,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                     view.onTopOverscroll = {
                         if (::web.isInitialized && view === web) pullRefresh?.onWebTopOverscroll()
                     }
-                    try {
-                        privateProfileManager.applyProfile(view, tab)
-                    } catch (error: Exception) {
-                        runCatching { view.destroy() }
-                        throw error
-                    }
                 }
             },
+            prepareWebView = privateProfileManager::applyProfile,
             configureWebView = tabConfigurator::configure,
             beforeDestroy = { view -> adaptiveViewport.forget(view); if (::pageTransition.isInitialized) pageTransition.forget(view) }
         )
@@ -1664,14 +1683,19 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onGripScroll = { view -> if (smartGripDelegate.isInitialized()) smartGrip.observeScroll(view) },
             onGripLayout = { view -> if (smartGripDelegate.isInitialized()) smartGrip.layoutChanged(view) }
         )
+        val menuDensity = d
+        val menuForeground = fg
         menu = MenuController(
             activity = this,
             root = root,
             blurTarget = blurTarget,
             store = store,
-            tabManager = tabManager,
             host = menuHost,
-            d = d,
+            diagnostics = menuDiagnostics,
+            createBrowserTools = { createMenuBrowserTools(menuDensity, menuForeground) },
+            createOrganizer = { SmartOrganizerController(this, tabManager, accent, ::toast) },
+            onOrganizerApplied = tabManager::syncGroupToActive,
+            d = menuDensity,
             isNight = { GlassSystem.isDarkPage() },
             fg = fg,
             accent = accent,
@@ -2150,7 +2174,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                         tabManager.getForWebView(web) === tabManager.getActive()
                 },
                 readPage = { web.url?.let { BrowserActionExecutor.Page(it, web.title) } },
-                store = { store },
+                searchEngine = { store.searchEngine },
+                ensureBookmark = { title, url -> store.ensureBookmark(title, url) },
                 navigate = ::loadNetworkUrl,
                 openReader = { openReader(null) },
                 followContent = { menu.showNotifyForActivePage() }
@@ -2217,6 +2242,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     private fun activateTab(tab: TabManager.Tab) {
+        if (!tabManager.owns(tab)) return
         if (smartGripDelegate.isInitialized()) {
             smartGrip.resetReach()
             if (tab.isPrivate) smartGrip.stop(GripBoundary.PRIVATE_TAB)
@@ -2390,8 +2416,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             request.getBooleanExtra(NotifyReleaseActions.EXTRA_OPEN_RELEASE, false)
 
     // A validated release may be waiting behind the lock even before the browser is initialized.
-    private var pendingLockedLink: String? = null
-    private var pendingLockedReleaseAccount: String? = null
+    private val deferredBrowserOpen = DeferredBrowserOpen()
 
     /** True only when a new tab was actually opened. Consume even rejected intents so a
      * duplicate delivery or Activity restore cannot replay them or clear a valid queued link. */
@@ -2411,12 +2436,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             NotifyReleaseActions.clearOpenIntent(request)
         } ?: return false
         if (!browserStarted || deferBrowserAction()) {
-            pendingLockedLink = link
-            pendingLockedReleaseAccount = account
+            deferredBrowserOpen.replace(link, account)
             return false
         }
-        pendingLockedLink = null
-        pendingLockedReleaseAccount = null
+        deferredBrowserOpen.take()
         openLinkInNewTab(link)
         return true
     }
@@ -2434,8 +2457,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (!browserStarted) return // initializeBrowser consumes the most recent ordinary Intent.
         val link = incomingLink(intent) ?: return
         if (deferBrowserAction()) {
-            pendingLockedLink = link
-            pendingLockedReleaseAccount = null
+            deferredBrowserOpen.replace(link)
             return
         }
         openLinkInNewTab(link)
@@ -2468,14 +2490,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::firstRunPermissions.isInitialized) root.post {
             if (!isLockUiActive() && !isFinishing && !isDestroyed) firstRunPermissions.requestIfFirstRun()
         }
-        val link = pendingLockedLink
-        val account = pendingLockedReleaseAccount
-        pendingLockedLink = null
-        pendingLockedReleaseAccount = null
-        if (link != null) homeAfterIdlePending = false
-        if (browserStarted && (account == null || AuthManager.account(this) == account)) {
-            link?.let(::openLinkInNewTab)
-        }
+        val request = deferredBrowserOpen.take()
+        if (request != null) homeAfterIdlePending = false
+        if (browserStarted) request?.urlForAccount { AuthManager.account(this) }?.let(::openLinkInNewTab)
         maybeOpenHomeAfterIdle()
     }
 
@@ -3088,6 +3105,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         rotationDiagnostics.stop("activity_destroy")
         if (smartGripDelegate.isInitialized()) smartGrip.stop(GripBoundary.ACTIVITY_PAUSE)
         if (summitActionsDelegate.isInitialized()) summitActions.close()
+        deferredBrowserOpen.take()
         if (!browserStarted) { super.onDestroy(); return }
         isActivityDestroyed = true
         listeningOpen = null
@@ -3118,12 +3136,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         downloadPromptController = null
         // Trả lời mọi hộp thoại còn treo (JsResult, quyền) trước khi hủy WebView.
         if (::glassDialog.isInitialized) glassDialog.cancelAll()
-        webPermissions.cancelAll()
+        if (::webPermissions.isInitialized) webPermissions.cancelAll()
         popup.close(immediate = true)
         fullscreenVideoController?.destroy()
         webMedia.release(mediaScriptRunner)
         // Gỡ listener và giải phóng toàn bộ WebView sau khi các controller phụ thuộc đã dừng.
-        if (::web.isInitialized) tabWebViewLifecycle.detachCallbacks(web)
+        if (::tabWebViewLifecycle.isInitialized && ::web.isInitialized) tabWebViewLifecycle.detachCallbacks(web)
 
         // Dừng nhận yêu cầu lưu tab mới; các tác vụ ghi đã xếp hàng vẫn được hoàn tất.
         browserTabs?.close()
@@ -3142,8 +3160,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
         // Destroy every tab WebView last, including views detached in the background.
         // The normal profile remains persistent; the ephemeral private profile is deleted afterward.
-        tabWebViewLifecycle.destroyAll(tabManager)
-        privateProfileManager.endSession()
+        if (::tabWebViewLifecycle.isInitialized) browserTabs?.let { tabWebViewLifecycle.destroyAll(it.tabs) }
+        if (::privateProfileManager.isInitialized) privateProfileManager.endSession()
 
         GlassSystem.unbindForegroundRoot(window.decorView)
         super.onDestroy()

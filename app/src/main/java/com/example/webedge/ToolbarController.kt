@@ -17,7 +17,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
-import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -32,7 +31,7 @@ import eightbitlab.com.blurview.BlurTarget
 
 /** Những gì [ToolbarController] cần từ Activity. */
 internal interface ToolbarHost {
-    val web: WebView
+    fun canNavigateBack(): Boolean
     val autoHideBar: Boolean
     val isNight: Boolean
     val density: Float
@@ -1233,5 +1232,5 @@ internal class ToolbarController(
         backBtn.alpha = if (barHidden) 0f else backAlpha()
     }
 
-    private fun backAlpha(): Float = if (host.web.canGoBack()) 1f else 0.3f
+    private fun backAlpha(): Float = if (host.canNavigateBack()) 1f else 0.3f
 }

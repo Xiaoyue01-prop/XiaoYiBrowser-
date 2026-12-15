@@ -61,8 +61,7 @@ internal class AddressGlassView(
             windowToken != target.windowToken) return
         LiveAffineCoordinates.toGlobal(this, glassGlobal)
         LiveAffineCoordinates.toGlobal(target, targetGlobal)
-        if (!glassGlobal.invert(inverse)) return
-        targetToGlass.setConcat(inverse, targetGlobal)
+        if (!LiveAffineCoordinates.mapBetweenGlobals(targetGlobal, glassGlobal, inverse, targetToGlass)) return
         if (sampler.width != target.width || sampler.height != target.height) {
             sampler.layout(0, 0, target.width, target.height)
         }

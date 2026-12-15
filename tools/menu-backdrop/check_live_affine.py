@@ -45,8 +45,14 @@ class AffineTest(unittest.TestCase):
         e=source('ElasticPull'); a=source('AddressGlassView'); f=source('GlassSystem'); c=source('LiveAffineCoordinates')
         self.assertIn('LiveAffineCoordinates.publish(view, null)\n                view.setAnimationMatrix(null)',e)
         self.assertIn('LiveAffineCoordinates.publish(view, matrix)\n            view.setAnimationMatrix(matrix)',e)
-        self.assertIn('active[view]?.let { out.preConcat(it) }\n        out.preConcat(view.matrix)',c)
-        self.assertIn('targetToGlass.setConcat(inverse, targetGlobal)',a)
+        self.assertIn('appendChild(out, view, parent, active[view])',c)
+        edge = c.split('fun appendChild(',1)[1].split('fun mapBetweenGlobals(',1)[0]
+        self.assertLess(edge.index('out.preTranslate('), edge.index('out.preConcat(drawTimePull)'))
+        self.assertLess(edge.index('out.preConcat(drawTimePull)'), edge.index('out.preConcat(child.matrix)'))
+        relative = c.split('fun mapBetweenGlobals(',1)[1]
+        self.assertLess(relative.index('destinationGlobal.invert(inverseDestination)'),
+                        relative.index('sourceToDestination.setConcat(inverseDestination, sourceGlobal)'))
+        self.assertIn('LiveAffineCoordinates.mapBetweenGlobals(targetGlobal, glassGlobal, inverse, targetToGlass)',a)
         self.assertIn('sampler.setupWith(rootView, samplerScale, false)',a)
         self.assertIn('if (layeredBackdrop) 1f else 4f',f)
         self.assertIn('layeredBackdrop = layeredBackdrop, liveAffine = true',source('ContextMenuController'))

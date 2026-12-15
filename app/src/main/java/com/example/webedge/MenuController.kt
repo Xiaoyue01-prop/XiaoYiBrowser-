@@ -15,8 +15,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.dynamicanimation.animation.DynamicAnimation
-import android.webkit.CookieManager
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -47,23 +45,9 @@ internal interface MenuHost {
     val sideMenuCutouts: List<DockLayout.Box>
     fun setSideRailMenuInputBlocked(blocked: Boolean)
     fun onLandscapeDockChanged(): Boolean
-    fun rotationRecording(): Boolean
-    fun rotationSummary(): String
-    fun rotationHasReport(): Boolean
-    fun startRotationRecording(): Boolean
-    fun stopRotationRecording()
-    fun copyRotationReport()
-    fun exportRotationReport()
-    fun gripLiveReading(): String?
-    fun gripStatus(): SmartGripController.Status
-    fun gripFixedDock(): GripSide
-    fun setGripCondition(condition: GripCondition)
-    fun startGripRecording(new: Boolean): Boolean
-    fun stopGripRecording()
-    fun exportGripReport()
-
-    fun cookieManagerFor(view: WebView): CookieManager
-    fun webStorageFor(view: WebView): WebStorage
+    val isPrivateMode: Boolean
+    val activeWebViewPrivate: Boolean?
+    val regularActiveWebView: WebView?
     fun clearAllWebsiteData()
 
     fun toast(msg: String)
@@ -71,8 +55,6 @@ internal interface MenuHost {
     fun openFind(origin: View?)
     fun isDesktopMode(): Boolean
     fun toggleDesktopMode()
-    fun applyInsets()
-    fun setBarHidden(hide: Boolean)
 
     /** Cỡ chữ (%) của website đang xem. */
     fun textZoomPercent(): Int
@@ -98,8 +80,11 @@ internal class MenuController(
     private val root: FrameLayout,
     private val blurTarget: BlurTarget,
     private val store: Store,
-    private val tabManager: TabManager,
     private val host: MenuHost,
+    private val diagnostics: MenuDiagnostics,
+    private val createBrowserTools: () -> BrowserToolsController,
+    private val createOrganizer: () -> SmartOrganizerController,
+    private val onOrganizerApplied: () -> Unit,
     private val d: Float,
     private val isNight: () -> Boolean,
     private val fg: Int,
@@ -122,14 +107,6 @@ internal class MenuController(
         val title: TextView
     )
 
-    /** Trạng thái màn danh sách (Lịch sử/Dấu trang) giữ qua các lần dựng lại: tìm kiếm và chế độ chọn. */
-    private class ListState {
-        var selecting = false
-        var searchOpen = false
-        var query = ""
-        val selected = LinkedHashSet<String>()
-    }
-
     private var menuLayer: FrameLayout? = null
     private var closingMenuLayer: FrameLayout? = null
     private var menuCard: FrameLayout? = null
@@ -146,25 +123,9 @@ internal class MenuController(
     private var menuWasOpenBeforeCompact = false
     private var compactFallback: CompactFallback? = null
     private val googleAccount = GoogleAccountController(activity, host::toast, dialogs)
-    private val googleSync = GoogleSyncController(activity, store, googleAccount, { tabManager.isPrivateMode }, host::toast)
+    private val googleSync = GoogleSyncController(activity, store, googleAccount, { host.isPrivateMode }, host::toast)
 
-    private val browserTools by lazy(LazyThreadSafetyMode.NONE) {
-        BrowserToolsController(
-            activity = activity,
-            store = store,
-            webView = { host.web },
-            allWebViews = { tabManager.getAll().mapNotNull { it.webView } },
-            currentUrl = { host.currentUrl },
-            cookieManager = { host.cookieManagerFor(host.web) },
-            webStorage = { host.webStorageFor(host.web) },
-            isPrivateMode = { tabManager.isPrivateMode || tabManager.getForWebView(host.web)?.isPrivate != false },
-            density = d,
-            isNight = isNight,
-            foreground = fg,
-            accent = accent,
-            toast = host::toast
-        )
-    }
+    private val browserTools by lazy(LazyThreadSafetyMode.NONE, createBrowserTools)
 
     /** Lịch sử / Dấu trang dạng bottom sheet nền đặc (vuốt dòng sang trái để xóa / xem tùy chọn). */
     private val entrySheet by lazy(LazyThreadSafetyMode.NONE) {
@@ -183,7 +144,7 @@ internal class MenuController(
 
     private val notifyMeSheet by lazy(LazyThreadSafetyMode.NONE) {
         NotifyMeSheetController(activity, d, isNight, fg, accent,
-            isPrivate = { tabManager.isPrivateMode || tabManager.getForWebView(host.web)?.isPrivate == true },
+            isPrivate = { host.isPrivateMode || host.activeWebViewPrivate == true },
             toast = host::toast, webView = { host.web }, openInNewTab = host::openInNewTab)
     }
 
@@ -193,15 +154,13 @@ internal class MenuController(
     private val echoSheet by echoSheetDelegate
 
     private fun canOpenEcho(): Boolean =
-        !tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate == false
+        !host.isPrivateMode && host.activeWebViewPrivate == false
 
     fun dismissEchoHistory() {
         if (echoSheetDelegate.isInitialized()) echoSheet.dismiss()
     }
 
-    private val organizerDelegate = lazy(LazyThreadSafetyMode.NONE) {
-        SmartOrganizerController(activity, tabManager, accent, host::toast)
-    }
+    private val organizerDelegate = lazy(LazyThreadSafetyMode.NONE, createOrganizer)
     private val organizer by organizerDelegate
 
     private val footballSheet by lazy(LazyThreadSafetyMode.NONE) {
@@ -217,7 +176,7 @@ internal class MenuController(
 
     private val linguaSheet by lazy(LazyThreadSafetyMode.NONE) {
         LinguaSenseSheetController(activity, d, isNight, fg, accent,
-            isPrivate = { tabManager.isPrivateMode || tabManager.getForWebView(host.web)?.isPrivate != false })
+            isPrivate = { host.isPrivateMode || host.activeWebViewPrivate != false })
     }
 
     private data class CompactFallback(
@@ -442,7 +401,7 @@ internal class MenuController(
         }
 
         val glass = GlassSystem.createMenuBackdrop(activity, blurTarget, d) {
-            tabManager.getActive()?.takeUnless { it.isPrivate }?.webView
+            host.regularActiveWebView
         }
         card.anchoredBackdrop = glass as? MenuGlassBackdropView
         glass.isClickable = false
@@ -952,7 +911,7 @@ internal class MenuController(
                 // Chờ thẻ menu thu về xong rồi mới mở hộp thoại in của hệ thống.
                 root.postDelayed({ printPage() }, 360L)
             }
-            if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
+            if (!host.isPrivateMode && host.activeWebViewPrivate != true) {
                 item("Notify Me", Icons.BELL, true) {
                     if (!showNotifyForActivePage()) notifyMeSheet.showDashboard(host.currentUrl, host.web.title)
                 }
@@ -964,7 +923,7 @@ internal class MenuController(
                 item("[Debug] Chụp cấu trúc đầu trang", null, true) { DebugDump.run(activity, host.web) }
             }
         } else {
-            if (!tabManager.isPrivateMode) {
+            if (!host.isPrivateMode) {
                 val account = googleAccount.profile
                 box.addView(buildGoogleAccountRow(account, signedOutLabel = "Tài khoản Google") {
                     showGoogleAccount(account)
@@ -984,7 +943,7 @@ internal class MenuController(
                 // Chờ thẻ menu thu về xong rồi mới đưa Reader Module lên trên Browser Module.
                 root.postDelayed({ onOpenReader() }, 360L)
             }
-            if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
+            if (!host.isPrivateMode && host.activeWebViewPrivate != true) {
                 item("Listening Space", Icons.HEADPHONES, true) {
                     root.postDelayed({ onOpenListeningSpace() }, 360L)
                 }
@@ -1246,7 +1205,7 @@ internal class MenuController(
 
     private fun addRecoveryEntry(panel: Panel) {
         val recoveryButton = panelButton(activity.getString(R.string.recovery_export_button), accent) {
-            if (tabManager.isPrivateMode || tabManager.getForWebView(host.web)?.isPrivate == true ||
+            if (host.isPrivateMode || host.activeWebViewPrivate == true ||
                 !BrowserLockPolicy.allowBrowserWindow(activity)) {
                 host.toast(activity.getString(R.string.recovery_export_blocked))
                 return@panelButton
@@ -1329,21 +1288,21 @@ internal class MenuController(
         if (canOpenEcho()) {
             entry("Dư âm", "Tìm trong lịch sử duyệt web trên máy", Icons.HISTORY) { echoSheet.show() }
         }
-        if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
+        if (!host.isPrivateMode && host.activeWebViewPrivate != true) {
             entry("Smart Organizer", "Đề xuất nhóm tab bằng AI", Icons.TABS, organizer.menuStatus()) {
-                organizer.show { tabManager.syncGroupToActive() }
+                organizer.show(onOrganizerApplied)
             }
         }
         showPanel(panel)
     }
 
     private fun showGoogleAccount(account: GoogleAccountProfile?, startSync: Boolean = false) {
-        if (tabManager.isPrivateMode) return
+        if (host.isPrivateMode) return
         val panel = makePanel("Tài khoản Google", null, 340) { showMainPage() }
         if (account == null) {
             panel.body.addView(buildGoogleAccountRow(null) {
                 googleAccount.signIn {
-                    if (isOpen && !tabManager.isPrivateMode &&
+                    if (isOpen && !host.isPrivateMode &&
                         menuCard?.let { it.getChildAt(it.childCount - 1) === panel.page } == true) {
                         showGoogleAccount(googleAccount.profile)
                     }
@@ -1391,7 +1350,7 @@ internal class MenuController(
         lateinit var syncNow: View
         fun refreshAccount() {
             val card = menuCard as? ViewGroup ?: return
-            if (!isOpen || tabManager.isPrivateMode || googleAccount.profile != account ||
+            if (!isOpen || host.isPrivateMode || googleAccount.profile != account ||
                 card.childCount == 0 || card.getChildAt(card.childCount - 1) !== panel.page) return
             val enabled = googleSync.enabled()
             if (syncSwitch.isChecked != enabled) syncSwitch.setCheckedSilently(enabled, true)
@@ -1441,7 +1400,7 @@ internal class MenuController(
         addButtons(p, panelButton("Hủy", accent) { back() },
             panelButton(if (enable) "Bật đồng bộ" else "Tắt đồng bộ", if (enable) accent else Theme.DANGER_RED) {
                 if (googleSync.busy) { host.toast("Đang đồng bộ"); return@panelButton }
-                if (googleAccount.profile != account || tabManager.isPrivateMode) { close(); return@panelButton }
+                if (googleAccount.profile != account || host.isPrivateMode) { close(); return@panelButton }
                 if (enable) showGoogleAccount(account, startSync = true)
                 else {
                     if (!store.disableSync()) {
@@ -1466,7 +1425,7 @@ internal class MenuController(
         p.body.addView(msg)
         addButtons(p, panelButton("Hủy", accent) { back() }, panelButton("Đăng xuất", Theme.DANGER_RED) {
             if (googleSync.busy) { host.toast("Đang đồng bộ"); return@panelButton }
-            if (googleAccount.profile != account || tabManager.isPrivateMode) { close(); return@panelButton }
+            if (googleAccount.profile != account || host.isPrivateMode) { close(); return@panelButton }
             if (!store.disableSync()) host.toast("Không đọc được nhật ký; giữ dữ liệu và liên kết đồng bộ cũ")
             googleAccount.signOut { showMainPage() }
         })
@@ -1523,7 +1482,7 @@ internal class MenuController(
     }
 
     internal fun showNotifyForActivePage(): Boolean {
-        if (tabManager.isPrivateMode || tabManager.getForWebView(host.web)?.isPrivate == true) return false
+        if (host.isPrivateMode || host.activeWebViewPrivate == true) return false
         val url = host.currentUrl
         if (NotifyMeDraft.fromPage(url, null) == null) return false
         notifyMeSheet.showForPage(url, host.web.title)
@@ -1531,7 +1490,7 @@ internal class MenuController(
     }
 
     private fun toggleBookmark() {
-        if (tabManager.isPrivateMode) { host.toast("Không lưu dấu trang từ tab riêng tư"); return }
+        if (host.isPrivateMode) { host.toast("Không lưu dấu trang từ tab riêng tư"); return }
         if (host.currentUrl.isBlank()) return
         val added = store.toggleBookmark(host.web.title ?: host.currentUrl, host.currentUrl)
         host.toast(if (added) "Đã thêm dấu trang" else "Đã bỏ dấu trang")
@@ -1653,12 +1612,11 @@ internal class MenuController(
         p.buttons.addView(right, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h))
     }
 
-    private fun showList(title: String, key: String, state: ListState = ListState()) {
+    private fun showList(title: String, key: String, state: MenuEntryListState = MenuEntryListState()) {
         val selecting = state.selecting
         fun reopen() = showList(title, key, state)
         fun exitSelect() {
-            state.selecting = false
-            state.selected.clear()
+            state.exitSelection()
             reopen()
         }
 
@@ -1671,12 +1629,7 @@ internal class MenuController(
         p.head.setPadding(p.head.paddingLeft, p.head.paddingTop, dp(14), p.head.paddingBottom)
         p.head.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
 
-        fun visibleItems(): List<Entry> {
-            val q = state.query.trim()
-            val all = store.list(key)
-            if (q.isEmpty()) return all
-            return all.filter { it.title.contains(q, ignoreCase = true) || it.url.contains(q, ignoreCase = true) }
-        }
+        fun visibleItems(): List<Entry> = state.visible { store.list(key) }
 
         var allItems = visibleItems()
         var displayedCount = 0
@@ -1696,10 +1649,10 @@ internal class MenuController(
         var selectAllButton: View? = null
 
         fun updateSelectionUi() {
-            val n = state.selected.size
+            val n = state.selectionCount
             p.title.text = if (n == 0) "Chưa chọn" else "Đã chọn $n"
-            checks.forEach { (url, frame) -> styleCheck(frame, url in state.selected) }
-            val everything = allItems.isNotEmpty() && allItems.all { it.url in state.selected }
+            checks.forEach { (url, frame) -> styleCheck(frame, state.isSelected(url)) }
+            val everything = state.allSelected(allItems)
             selectIcon?.setFilled(everything)
             selectAllButton?.contentDescription = if (everything) "Bỏ chọn tất cả" else "Chọn tất cả"
         }
@@ -1719,7 +1672,7 @@ internal class MenuController(
                     setImageDrawable(PathIcon(Icons.CHECK, Color.WHITE))
                     setPadding(dp(3), dp(3), dp(3), dp(3))
                 }, FrameLayout.LayoutParams(-1, -1))
-                styleCheck(frame, entry.url in state.selected)
+                styleCheck(frame, state.isSelected(entry.url))
                 checks[entry.url] = frame
                 row.addView(frame, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(14) })
             }
@@ -1742,7 +1695,7 @@ internal class MenuController(
             row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (selecting) {
                 row.setOnClickListener {
-                    if (!state.selected.add(entry.url)) state.selected.remove(entry.url)
+                    state.toggle(entry.url)
                     updateSelectionUi()
                 }
             } else {
@@ -1817,9 +1770,7 @@ internal class MenuController(
                 activity, blurTarget, icon, d, isNight(), "Chọn tất cả", liveAffine = true
             )
             selectAll.setOnClickListener {
-                val urls = allItems.map { it.url }
-                if (urls.isNotEmpty() && state.selected.containsAll(urls)) state.selected.removeAll(urls.toSet())
-                else state.selected.addAll(urls)
+                state.toggleAll(allItems)
                 updateSelectionUi()
             }
             AnimationSystem.press(selectAll, Constants.PRESS_SCALE_PILL)
@@ -1864,8 +1815,7 @@ internal class MenuController(
                         host.toast("Chưa có gì để chọn")
                     } else {
                         pill.enterSelectMode {
-                            state.selecting = true
-                            state.selected.clear()
+                            state.enterSelection()
                             reopen()
                         }
                     }
@@ -1929,7 +1879,7 @@ internal class MenuController(
         if (selecting) {
             updateSelectionUi()
             val delete = panelButton("Xóa", Theme.DANGER_RED) {
-                val urls = state.selected.toList()
+                val urls = state.selectedUrls()
                 if (urls.isEmpty()) {
                     host.toast("Chưa chọn mục nào")
                 } else {
@@ -2054,8 +2004,8 @@ internal class MenuController(
         // Keep diagnostics available in Debug only, not in the signed trial/release APK.
         if (DeveloperTools.ENABLED) {
             addRow("Test Live Update", "DEMO", fg) { showNotifyMeProbe() }
-            addRow("Rotation Lab", if (host.rotationRecording()) "ĐANG ĐO" else "DEBUG", fg) { showRotationLab() }
-            addRow("Smart Grip Lab", if (host.gripStatus().recording) "ĐANG ĐO" else "LAB", fg) { showSmartGripLab() }
+            addRow("Rotation Lab", if (diagnostics.rotationRecording()) "ĐANG ĐO" else "DEBUG", fg) { showRotationLab() }
+            addRow("Smart Grip Lab", if (diagnostics.gripStatus().recording) "ĐANG ĐO" else "LAB", fg) { showSmartGripLab() }
             // Selection Lab is declared and compiled only in the debug source set.
             addRow("Selection Lab", "DEBUG", fg) { openSelectionLab() }
         }
@@ -2083,8 +2033,8 @@ internal class MenuController(
 
 
     private fun showRotationLab() {
-        val recording = host.rotationRecording()
-        val hasReport = host.rotationHasReport()
+        val recording = diagnostics.rotationRecording()
+        val hasReport = diagnostics.rotationHasReport()
         val p = makePanel("Rotation Lab", null, 340) { showSettings() }
         fun paragraph(value: String, primary: Boolean = false) {
             val t = TextView(activity).apply {
@@ -2104,16 +2054,16 @@ internal class MenuController(
         paragraph(if (recording) "Đang đo · hãy dừng trước khi xuất" else if (hasReport) "Đã dừng · có báo cáo" else "Chưa bắt đầu đo", true)
         paragraph("Xoay dọc/ngang hai phía, nghỉ ít nhất 2 giây giữa mỗi lần. Thử cuộn để đóng/mở Rail. Máy đo tự dừng khi app xuống nền; kết quả tạm giữ trong RAM.")
         if (recording) {
-            action("Dừng đo") { host.stopRotationRecording(); showRotationLab() }
+            action("Dừng đo") { diagnostics.stopRotationRecording(); showRotationLab() }
             action("Tiếp tục thử nghiệm") { close() }
         } else {
             if (hasReport) {
-                action("Xuất TXT") { host.exportRotationReport() }
-                action("Sao chép báo cáo") { host.copyRotationReport() }
-                paragraph(host.rotationSummary(), true)
+                action("Xuất TXT") { diagnostics.exportRotationReport() }
+                action("Sao chép báo cáo") { diagnostics.copyRotationReport() }
+                paragraph(diagnostics.rotationSummary(), true)
             }
             action(if (hasReport) "Đo lại (xóa kết quả cũ)" else "Bắt đầu đo") {
-                if (host.startRotationRecording()) {
+                if (diagnostics.startRotationRecording()) {
                     close()
                     host.toast("Đang đo · quay lại Rotation Lab để dừng")
                 } else host.toast("Không thể bắt đầu đo")
@@ -2125,7 +2075,7 @@ internal class MenuController(
     }
 
     private fun showSmartGripLab() {
-        val status = host.gripStatus()
+        val status = diagnostics.gripStatus()
         val panel = makePanel("Smart Grip Lab", null, 340) { showSettings() }
         fun paragraph(message: String) {
             panel.body.addView(TextView(activity).apply {
@@ -2142,12 +2092,12 @@ internal class MenuController(
         }
         fun choose(label: String, selected: Boolean, value: GripCondition) {
             panel.body.addView(createChoiceRow(activity, d, label, selected) {
-                host.setGripCondition(value)
+                diagnostics.setGripCondition(value)
                 showSmartGripLab()
             }, LinearLayout.LayoutParams(-1, dp(48)))
         }
         fun start(new: Boolean) {
-            if (host.startGripRecording(new)) {
+            if (diagnostics.startGripRecording(new)) {
                 close()
                 host.toast("Đang đo · vuốt dọc trong trang khi xoay ngang")
             } else host.toast("Không thể bắt đầu đo · hãy dùng tab thường")
@@ -2156,7 +2106,7 @@ internal class MenuController(
         paragraph(if (status.recording) "Đang đo" else if (status.samples > 0) "Đã dừng" else "Chưa có mẫu")
         paragraph("${status.accepted}/${status.samples} phiếu hợp lệ · quyết định ${status.prediction.label}" +
             "\nDock mô phỏng ${status.simulatedDock.label} · ${status.applied} lần đổi")
-        host.gripLiveReading()?.let { initial ->
+        diagnostics.gripLiveReading()?.let { initial ->
             val live = TextView(activity).apply {
                 text = initial
                 textSize = 13f
@@ -2167,18 +2117,18 @@ internal class MenuController(
             live.post(object : Runnable {
                 override fun run() {
                     if (!live.isAttachedToWindow || !live.isShown) return
-                    val reading = host.gripLiveReading() ?: return
+                    val reading = diagnostics.gripLiveReading() ?: return
                     if (live.text != reading) live.text = reading
                     live.postDelayed(this, 250)
                 }
             })
         }
         if (status.recording) {
-            action("Dừng đo") { host.stopGripRecording(); showSmartGripLab() }
+            action("Dừng đo") { diagnostics.stopGripRecording(); showSmartGripLab() }
             action("Tiếp tục thử nghiệm") { close() }
         } else {
             if (status.samples > 0) {
-                action("Xuất TXT") { host.exportGripReport() }
+                action("Xuất TXT") { diagnostics.exportGripReport() }
                 if (!status.limited) action("Ghi tiếp vào báo cáo") { start(new = false) }
             }
             action(if (status.samples > 0) "Đo phiên mới (xóa mẫu cũ)" else "Bắt đầu đo") { start(new = true) }
@@ -2188,7 +2138,7 @@ internal class MenuController(
         GripLabel.entries.forEach { hand ->
             choose(hand.label, status.condition.hand == hand, status.condition.copy(hand = hand))
         }
-        val fixedDock = host.gripFixedDock()
+        val fixedDock = diagnostics.gripFixedDock()
         paragraph("Nhãn dock đang cố định · cài đặt hiện tại ${fixedDock.label}")
         listOf(GripSide.LEFT, GripSide.RIGHT).forEach { side ->
             choose(side.label, status.condition.dock == side, status.condition.copy(dock = side))
@@ -2274,11 +2224,6 @@ internal class MenuController(
             p,
             panelButton("Hủy", accent) { showSettings() },
             panelButton("Xóa", Theme.DANGER_RED) {
-                store.clearHistory()
-                tabManager.getAll().mapNotNull { it.webView }.distinct().forEach { tabWeb ->
-                    runCatching { tabWeb.clearHistory() }
-                    runCatching { tabWeb.clearCache(true) }
-                }
                 host.clearAllWebsiteData()
                 close()
                 host.toast("Đã xóa dữ liệu")

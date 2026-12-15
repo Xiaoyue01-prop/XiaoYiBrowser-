@@ -9,7 +9,8 @@ internal class BrowserActionExecutor(
     private val operations: () -> TabOperationsController,
     private val isAvailable: () -> Boolean,
     private val readPage: () -> Page?,
-    private val store: () -> Store,
+    private val searchEngine: () -> Int,
+    private val ensureBookmark: (title: String, url: String) -> Boolean,
     private val navigate: (String) -> Unit,
     private val openReader: () -> Unit,
     private val followContent: () -> Boolean
@@ -34,17 +35,16 @@ internal class BrowserActionExecutor(
             is SummitAction.SwitchTab -> {
                 val target = manager.getAll().firstOrNull { it.id == action.id && !it.isPrivate }
                     ?: return ActionResult.Rejected(ActionFailure.TAB_NOT_FOUND)
-                if (manager.getActive() !== target) operations().activateExistingTab(target)
+                if (manager.getActive() !== target && !operations().activateExistingTab(target)) {
+                    return ActionResult.Rejected(ActionFailure.TAB_NOT_FOUND)
+                }
             }
             is SummitAction.Navigate -> navigate(normalizeScheme(action.url))
-            is SummitAction.Search -> navigate(UrlUtils.searchBase(store().searchEngine) + Uri.encode(action.query.trim()))
+            is SummitAction.Search -> navigate(UrlUtils.searchBase(searchEngine()) + Uri.encode(action.query.trim()))
             SummitAction.AddBookmark -> {
                 val page = eligiblePage() ?: return ActionResult.Rejected(ActionFailure.UNAVAILABLE)
-                if (!store().isBookmarked(page.url)) {
-                    val added = store().toggleBookmark(page.title.orEmpty().ifBlank { page.url }, page.url)
-                    if (!added || ProtectedRecords.failed) {
-                        return ActionResult.Rejected(ActionFailure.EXECUTION_FAILED)
-                    }
+                if (!ensureBookmark(page.title.orEmpty().ifBlank { page.url }, page.url)) {
+                    return ActionResult.Rejected(ActionFailure.EXECUTION_FAILED)
                 }
             }
             SummitAction.OpenReader -> {

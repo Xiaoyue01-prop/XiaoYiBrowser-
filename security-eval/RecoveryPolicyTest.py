@@ -66,8 +66,11 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertNotIn('ProtectedRecords.enable(',source('MainActivity'))
         menu = source('MenuController')
         entry = menu.split('private fun addRecoveryEntry',1)[1].split('private fun showGoogleAccount',1)[0]
-        self.assertIn('tabManager.isPrivateMode',entry)
-        self.assertIn('tabManager.getForWebView(host.web)?.isPrivate == true',entry)
+        self.assertIn('host.isPrivateMode',entry)
+        self.assertIn('host.activeWebViewPrivate == true',entry)
+        main = source('MainActivity')
+        self.assertIn('override val isPrivateMode: Boolean get() = tabManager.isPrivateMode',main)
+        self.assertIn('override val activeWebViewPrivate: Boolean? get() = tabManager.getForWebView(web)?.isPrivate',main)
         self.assertIn('!BrowserLockPolicy.allowBrowserWindow(activity)',entry)
         self.assertLess(entry.index('store.flush()'),entry.index('activity.startActivity'))
         self.assertIn('normalTabs.map',source('TabManager'))

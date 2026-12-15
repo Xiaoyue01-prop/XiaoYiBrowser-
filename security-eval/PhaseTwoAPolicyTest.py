@@ -23,7 +23,7 @@ class PhaseTwoAPolicyTest(unittest.TestCase):
         self.assertIn("request.isForMainFrame && request.hasGesture()", body)
 
     def test_main_subframe(self):
-        self.assert_subframe_guard("BrowserWebViewClient", "host.handleSpecialUrl(")
+        self.assert_subframe_guard("BrowserWebViewClient", "navigation.handleSpecialUrl(")
 
     def test_popup_subframe(self):
         self.assert_subframe_guard("PopupWindowController", "openExternal(")

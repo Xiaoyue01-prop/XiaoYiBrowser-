@@ -31,9 +31,26 @@ internal object LiveAffineCoordinates {
             return
         }
         append(parent, out)
-        out.preTranslate((view.left - parent.scrollX).toFloat(), (view.top - parent.scrollY).toFloat())
-        active[view]?.let { out.preConcat(it) }
-        out.preConcat(view.matrix)
+        appendChild(out, view, parent, active[view])
+    }
+
+    /** Compose just one parent-to-child edge. An explicit pull is applied once. */
+    fun appendChild(out: Matrix, child: View, parent: View, drawTimePull: Matrix?) {
+        out.preTranslate((child.left - parent.scrollX).toFloat(), (child.top - parent.scrollY).toFloat())
+        if (drawTimePull != null) out.preConcat(drawTimePull)
+        out.preConcat(child.matrix)
+    }
+
+    /** Maps source coordinates into destination coordinates. Scratch and output must not alias inputs. */
+    fun mapBetweenGlobals(
+        sourceGlobal: Matrix,
+        destinationGlobal: Matrix,
+        inverseDestination: Matrix,
+        sourceToDestination: Matrix
+    ): Boolean {
+        if (!destinationGlobal.invert(inverseDestination)) return false
+        sourceToDestination.setConcat(inverseDestination, sourceGlobal)
+        return true
     }
 
     private fun hasPull(view: View): Boolean {

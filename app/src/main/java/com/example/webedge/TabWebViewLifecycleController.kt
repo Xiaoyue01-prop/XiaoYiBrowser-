@@ -11,13 +11,21 @@ import android.widget.FrameLayout
 class TabWebViewLifecycleController(
     private val createWebView: (TabManager.Tab) -> WebView,
     private val configureWebView: (WebView, TabManager.Tab) -> Unit,
-    private val beforeDestroy: (WebView) -> Unit = {}
+    private val beforeDestroy: (WebView) -> Unit = {},
+    private val prepareWebView: (WebView, TabManager.Tab) -> Unit = { _, _ -> }
 ) {
     /** Returns the live WebView, recreating an evicted tab on demand. */
     fun obtain(tab: TabManager.Tab): WebView {
         tab.webView?.let { return it }
         return browserStartupTrace("Summit create tab WebView") {
             createWebView(tab).also { view ->
+                try {
+                    // Profile selection must finish before the view is discoverable by clients.
+                    prepareWebView(view, tab)
+                } catch (error: Exception) {
+                    runCatching { view.destroy() }
+                    throw error
+                }
                 tab.webView = view
                 try {
                     configureWebView(view, tab)

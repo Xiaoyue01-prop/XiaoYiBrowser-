@@ -840,6 +840,13 @@ half4 main(float2 coord) {
         return button
     }
 
+    // Framework class metadata is process-scoped. Cache both success and absence.
+    private val blurSyncMinRateField by lazy {
+        runCatching {
+            android.view.WindowManager.LayoutParams::class.java.getField("preferredMinDisplayRefreshRate")
+        }.getOrNull()
+    }
+
     /**
      * Ép target và bề mặt BlurView tương ứng cập nhật MỖI khung hình trong lúc kính đang chuyển động.
      * [also] nên là chính BlurView cần đồng bộ (không phải container bao ngoài), để buộc lớp kính
@@ -876,12 +883,6 @@ half4 main(float2 coord) {
         // xin HIGH còn đặt sàn tần số quét cho cả cửa sổ (preferredMinDisplayRefreshRate): sàn này giới hạn khoảng tần số
         // mà hệ thống được chọn nên phiếu 60Hz của lớp video không kéo xuống được. Trả về 0 khi xong để không tốn pin.
         // Dùng reflection để không vỡ biên dịch nếu SDK không công khai trường này; thiếu trường thì bỏ qua, không lỗi.
-        private val minRateField by lazy {
-            runCatching {
-                android.view.WindowManager.LayoutParams::class.java.getField("preferredMinDisplayRefreshRate")
-            }.getOrNull()
-        }
-
         private fun hostWindow(): android.view.Window? {
             var c: android.content.Context? = target.context
             while (c is android.content.ContextWrapper) {
@@ -895,7 +896,7 @@ half4 main(float2 coord) {
             val category = if (on) View.REQUESTED_FRAME_RATE_CATEGORY_HIGH else View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
             target.setRequestedFrameRate(category)
             also?.setRequestedFrameRate(category)
-            val field = minRateField ?: return
+            val field = blurSyncMinRateField ?: return
             val window = hostWindow() ?: return
             runCatching {
                 val rate = if (on) (target.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 120f) else 0f

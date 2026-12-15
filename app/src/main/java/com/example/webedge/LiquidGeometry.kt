@@ -124,12 +124,12 @@ internal object LiquidGeometry {
     private val heightCurve = Curve(FloatArray(keys.size) { keys[it].h })
     private val roundingCurve = Curve(FloatArray(keys.size) { keys[it].rounding })
 
-    private fun profile(p: Float): Key {
+    private inline fun <T> withProfile(p: Float, use: (Float, Float, Float, Float) -> T): T {
         val i = keys.indexOfFirst { it.p >= p }.coerceAtLeast(1)
         val a = keys[i - 1]; val b = keys[i]
         val h = b.p - a.p
         val t = ((p - a.p) / h).coerceIn(0f, 1f)
-        return Key(p, travelCurve.at(i, t, h), widthCurve.at(i, t, h),
+        return use(travelCurve.at(i, t, h), widthCurve.at(i, t, h),
             heightCurve.at(i, t, h), roundingCurve.at(i, t, h))
     }
 
@@ -188,23 +188,24 @@ internal object LiquidGeometry {
             return Frame(Contour(0f, 0f, width, height, if (capsule) half else radius.coerceIn(0f, half)), 0f, 0f)
         }
         val q = pop.coerceIn(0f, 1.12f)
-        val k = profile(p)
-        val size = 1f + (growth - 1f) * q
-        val w = mix(sourceWidth * size, width, k.w).coerceIn(1f, width)
-        val h = mix(sourceHeight * size, height, k.h).coerceIn(1f, height)
-        val half = minOf(w, h) * .5f
-        val fraction = if (minOf(sourceWidth, sourceHeight) > 0f)
-            (2f * originRadius / minOf(sourceWidth, sourceHeight)).coerceIn(0f, 1f) else 1f
-        val round = half * mix(fraction, 1f, smooth(p / .32f))
-        val r = if (capsule) round else mix(round, radius.coerceIn(0f, half), k.rounding)
-        val left = (width - w) * .5f
-        val top = (height - h) * .5f
-        val d = if (softDeformation) deformation(offset, sourceWidth, sourceHeight, p) else Offset(0f, 0f)
-        val carry = 1f - smooth(p / .72f)
-        return Frame(
-            Contour(left, top, left + w, top + h, r, d.x, d.y),
-            sourceX * (1f - k.travel) + offset.x * q * carry,
-            sourceY * (1f - k.travel) + offset.y * q * carry,
-        )
+        return withProfile(p) { travel, profileWidth, profileHeight, profileRounding ->
+            val size = 1f + (growth - 1f) * q
+            val w = mix(sourceWidth * size, width, profileWidth).coerceIn(1f, width)
+            val h = mix(sourceHeight * size, height, profileHeight).coerceIn(1f, height)
+            val half = minOf(w, h) * .5f
+            val fraction = if (minOf(sourceWidth, sourceHeight) > 0f)
+                (2f * originRadius / minOf(sourceWidth, sourceHeight)).coerceIn(0f, 1f) else 1f
+            val round = half * mix(fraction, 1f, smooth(p / .32f))
+            val r = if (capsule) round else mix(round, radius.coerceIn(0f, half), profileRounding)
+            val left = (width - w) * .5f
+            val top = (height - h) * .5f
+            val d = if (softDeformation) deformation(offset, sourceWidth, sourceHeight, p) else Offset(0f, 0f)
+            val carry = 1f - smooth(p / .72f)
+            Frame(
+                Contour(left, top, left + w, top + h, r, d.x, d.y),
+                sourceX * (1f - travel) + offset.x * q * carry,
+                sourceY * (1f - travel) + offset.y * q * carry,
+            )
+        }
     }
 }

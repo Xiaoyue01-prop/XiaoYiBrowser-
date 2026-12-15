@@ -1,6 +1,5 @@
 package com.example.webedge
 import android.content.Context
-import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -12,18 +11,6 @@ import org.json.JSONObject
 import java.io.File
 
 enum class PermissionState { ASK, ALLOW, DENY }
-data class Entry(val title: String, val url: String, val time: Long, val desktop: Boolean = false)
-data class PersistedTab(
-    val id: Long,
-    val url: String,
-    val title: String,
-    val isActive: Boolean,
-    val thumbnail: Bitmap? = null,
-    val thumbnailUrl: String = "",
-    val thumbnailVersion: Long = 0L,
-    val desktop: Boolean = false,
-    val groupId: Long = TabManager.MAIN_GROUP_ID
-)
 class Store private constructor(context: Context) {
     private val appContext = context.applicationContext
     companion object {
@@ -51,6 +38,18 @@ class Store private constructor(context: Context) {
         private const val READER_HINT_MUTE_AFTER = 3
     }
     private val sp = context.getSharedPreferences("edge", Context.MODE_PRIVATE)
+    internal val webRequestPreferences: WebRequestPreferences = object : WebRequestPreferences {
+        override val adBlockEnabled: Boolean get() = this@Store.adBlockEnabled
+        override val youtubeAdBlockEnabled: Boolean get() = this@Store.youtubeAdBlockEnabled
+        override val linkProtectionEnabled: Boolean get() = this@Store.linkProtectionEnabled
+        override fun isAdBlockDisabledFor(site: String): Boolean = this@Store.isAdBlockDisabledFor(site)
+    }
+    internal val browserVisitHistory: BrowserVisitHistory = object : BrowserVisitHistory {
+        override val echoDeletionVersion: Long get() = this@Store.echoDeletionVersion
+        override fun addHistory(title: String, url: String): Entry? = this@Store.addHistory(title, url)
+        override fun hasEchoVisit(entry: Entry): Boolean = this@Store.hasEchoVisit(entry)
+        override fun indexHistoryArticle(entry: Entry, text: String) = this@Store.indexHistoryArticle(entry, text)
+    }
     private val thumbnails = ThumbnailRepository(File(context.filesDir, "tab_thumbnails"))
     private val tabIo = java.util.concurrent.Executors.newSingleThreadExecutor { work ->
         Thread(work, "tab-persist").apply { isDaemon = true }
@@ -472,6 +471,10 @@ class Store private constructor(context: Context) {
         save(CLOSED_TABS_KEY, emptyList())
     }
     fun isBookmarked(url: String): Boolean = list("bookmarks").any { it.url == url }
+    @androidx.annotation.MainThread
+    internal fun ensureBookmark(title: String, url: String): Boolean =
+        isBookmarked(url) || (toggleBookmark(title, url) && !ProtectedRecords.failed)
+
     // Trả về true nếu sau khi bấm thì trang đã được thêm vào dấu trang
     fun toggleBookmark(title: String, url: String): Boolean {
         val l = mutableEntries("bookmarks")

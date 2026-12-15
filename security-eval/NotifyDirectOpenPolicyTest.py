@@ -114,13 +114,16 @@ class NotifyDirectOpenPolicyTest(unittest.TestCase):
         self.assertIn('} ?: return false', handler)
         self.assertLess(handler.index('NotifyReleaseActions.run'), handler.index('NotifyReleaseActions.clearOpenIntent(request)'))
         self.assertLess(handler.index('if (!browserStarted || deferBrowserAction())'), handler.index('openLinkInNewTab(link)'))
-        self.assertIn('pendingLockedLink = link', handler)
+        self.assertIn('deferredBrowserOpen.replace(link, account)', handler)
         clear = body(self.actions, '    internal fun clearOpenIntent(', '    fun tag(')
         for field in ('request.action = null', 'request.data = null', 'request.removeExtra(EXTRA_OPEN_RELEASE)', 'request.removeExtra(EXTRA_OPEN_PROOF)'):
             self.assertIn(field, clear)
         unlock = body(self.main, '    override fun onBrowserUnlocked()', '    private var secureRecentsAppearanceApplied')
-        self.assertLess(unlock.index('pendingLockedLink = null'), unlock.index('link?.let(::openLinkInNewTab)'))
-        self.assertIn('AuthManager.account(this) == account', unlock)
+        self.assertLess(unlock.index('deferredBrowserOpen.take()'), unlock.index('?.let(::openLinkInNewTab)'))
+        self.assertIn('request?.urlForAccount { AuthManager.account(this) }', unlock)
+        pending = (ROOT / 'app/src/main/java/com/example/webedge/DeferredBrowserOpen.kt').read_text()
+        self.assertIn('account == null || currentAccount() == account', pending)
+        self.assertIn('pending.also { pending = null }', pending)
         self.assertIn('Outcome.ALREADY_HANDLED -> return null', self.actions)
 
     def test_demo_main_activity_and_consumption(self):

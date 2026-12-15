@@ -71,9 +71,8 @@ abstract class BiometricBrowserActivity : ComponentActivity() {
     internal val geoPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { geoPermissionResult?.invoke() }
     internal val syncConsentLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { syncConsentResult?.invoke(it) }
     private var lastPolicyEnabled = false
-    private var initialization: (() -> Unit)? = null
-    protected var browserStarted = false
-        private set
+    private val browserStartup = ProtectedBrowserStartup()
+    protected val browserStarted: Boolean get() = browserStartup.started
     internal var browserLocked = false
         private set
     private var resumed = false
@@ -131,17 +130,12 @@ abstract class BiometricBrowserActivity : ComponentActivity() {
 
     /** Called from the subclass onCreate, before any Store/WebView/tab restore. */
     protected fun startProtectedBrowser(start: () -> Unit) {
-        initialization = start
+        browserStartup.register(start)
         refreshWindowPolicy()
         if (BrowserLockPolicy.enabled(this)) lockBrowser() else startOnce()
     }
 
-    private fun startOnce() {
-        val start = initialization ?: return
-        initialization = null
-        browserStarted = true
-        start()
-    }
+    private fun startOnce() = browserStartup.startOnce()
 
     internal fun registerBrowserWindow(dialog: Dialog, close: () -> Unit) {
         browserWindows[dialog] = close
@@ -518,7 +512,8 @@ abstract class BiometricBrowserActivity : ComponentActivity() {
     override fun onDestroy() {
         // Ignore callbacks from a cancelled prompt or a previous Activity instance.
         val signal = authSignal
-        authSignal = null; pendingSuccess = null; initialization = null; resumed = false
+        authSignal = null; pendingSuccess = null; resumed = false
+        browserStartup.close()
         clearRelockGrace()
         signal?.cancel()
         awaitingUnlockConfirmation = false
@@ -572,7 +567,7 @@ abstract class BiometricBrowserActivity : ComponentActivity() {
      * (INVISIBLE + FLAG_SECURE + lớp khóa phủ trên cùng) và chặn chạm/phím, nên không lộ gì.
      */
     private fun prewarmBrowser() {
-        if (initialization == null || !browserLocked || !resumed || isFinishing || isDestroyed) return
+        if (!browserStartup.hasPendingStart || !browserLocked || !resumed || isFinishing || isDestroyed) return
         if (!awaitingUnlockConfirmation && !unlockPending) return
         startOnce()
         if (concealed) {

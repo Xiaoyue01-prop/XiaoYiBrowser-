@@ -56,3 +56,47 @@ Baseline `b8283a5b2cc91274204c84d3021189ee8d1c61c6`. Nhánh local `optimization/
 | 7 · Background | `8e67e0a`, `d19e8b1` | Cancel timeout Listening khi owner/state đổi, scope media command theo owner. Tần suất nền của các feature giữ như V1. Đo pin/wakeup BLOCKED. |
 | 8 · Verification | `63078b7`, `9893dac`, báo cáo bàn giao | Bảng JVM/mô hình trước-sau, bộ Android build và host, PSL parity. [Kết quả chi tiết](VERIFICATION.md). |
 | 9 · Delivery | Commit báo cáo bàn giao | ZIP và patch từ cây Git cuối, so lại tree sau replay patch. [Báo cáo runtime](RUNTIME_OPTIMIZATION_REPORT.md) · [Checklist Honor](HONOR_REGRESSION_CHECKLIST.md). |
+
+# Architecture Decoupling V3
+
+Baseline Git `962639c0430d73bb9aebfc7b65d5c31ef19c8c2b`. Runtime V2.1 được xác nhận bằng diff cây nguồn với Runtime V2, báo cáo hardening, và lượt build/test riêng. Các lát V3 được chuẩn bị trong worktree độc lập để preflight V2.1 tiếp tục đọc đúng source.
+
+| Phase | Commit local | Bằng chứng |
+| --- | --- | --- |
+| 0 · Audit | `b768d01` | Baseline, sơ đồ host và ownership, kế hoạch và bộ đo dependency. |
+| 1 · Contracts | `053b037`, `07da5ef`, `a0f86a7`, `a397436` | JUnit startup/intent/tab và probe WebView ownership trên Android. Chạy probe vật lý BLOCKED. |
+| 2 · Composition | `053b037`, `07da5ef`, `522f517`, `d3162a9` | One-shot bootstrap gate, intent owner, đi dây diagnostics/organizer/browser tools. Guard partial startup. |
+| 3 · Session | `a0f86a7`, `a397436`, `b653a81` | Kiểm tra tab identity, explicit prepare/publish WebView, recovery check sau renderer mất. |
+| 4 · Host capabilities | `8ed5789`, `b653a81`, `522f517`, `d3162a9`, `2ec3c5b`, `fddf3d4` | Back read, navigation/transport, UI/diagnostics, tab ownership và privacy. Source policy kiểm tra guard qua binding mới. |
+| 5 · Storage | `b653a81`, `a0dbab5`, `29d7729` | Preferences, visit history, kiểu dữ liệu và bookmark idempotent. Kiểm tra fault fixtures V2.1. Android durability BLOCKED. |
+| 6 · Coordination | `07da5ef`, `29d7729` | Hủy intent theo owner, thu hẹp capability Action. Timing UX và toàn bộ worker/service giữ theo hợp đồng hiện có. |
+| 7 · Menu state | `7a478d8`, `8a4064b` | Logic thuần cho list selection/filter. Đối chiếu morph và pixel trên Honor BLOCKED. |
+| 8 · Verification | `ca7036b` và báo cáo bàn giao | Đối chiếu byte của tệp bảo vệ. [Build, test và device gates](VERIFICATION.md). |
+| 9 · Delivery | Commit báo cáo cuối | Source ZIP và patch replay từ `962639c`. [Báo cáo](ARCHITECTURE_DECOUPLING_V3_REPORT.md) · [Checklist](HONOR_REGRESSION_CHECKLIST.md). |
+
+# V4 Unified Glass & Motion / Rendering · Lịch sử ZIP đầu vào
+
+Baseline local import `5535c17678d81191d077b2c00e7642d330008e51`, source archive V3 comment `7b730b5ba8938c324e035044956d763d1c7651e2`. Local branch optimization/rendering-v4.
+
+| Commit | Scope | State |
+|---|---|---|
+| `4287cafa90d6d2c7b26c2b28b40ef8673adede02` | Morph profile inline, exact differential host test | DONE host, Android build/device open |
+| `b1ba2181df58d518d897c0bb6b96349f22c911a5` | Pixel-exact rolling box blur | DONE host, Android build/device open |
+| delivery commit | audit, verification, parity, trace guide | PARTIAL overall; candidate patches external |
+
+See RENDERING_OPTIMIZATION_V4_REPORT.md for phase states; device-gated migrations not enabled. Rollback independently with git revert (latest-first if combining). No push.
+
+## V4 continuation trên ZIP V4 được giao
+
+Nhánh local `optimization/rendering-v4`, import `a2c0bbb1a392957b1444b5fd94f2a8bb18185f50`. Mỗi lát có thể revert theo commit. Khi gỡ nhiều lát, revert các test phụ thuộc trước lớp production tương ứng.
+
+| Commit | Lát đã thực hiện |
+|---|---|
+| `355d673` | Dùng chung affine edge và relative transform ở registry/Address, cùng regression source guard |
+| `21fd025` | Factory native timeline và silent disposal cho glass tone/Orb |
+| `fde860d` | Cache framework metadata của BlurSync theo process |
+| `38b4430` | Native-host characterization cho Matrix và ValueAnimator |
+| `fb42e32` | SQL FrameTimeline và fixture smoke |
+| Commit báo cáo | Before/After, parity, verification, quy trình đo và rollback |
+
+Các lát cần HWUI, GPU và Honor đứng riêng. [Phase 0–9](RENDERING_OPTIMIZATION_V4_REPORT.md) · [Patch thử nghiệm](docs/rendering/v4/EXPERIMENTS.md) · [Verification](VERIFICATION.md)

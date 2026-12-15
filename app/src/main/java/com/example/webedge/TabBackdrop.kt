@@ -81,23 +81,8 @@ internal class TabBackdrop(private val tabs: TabManager, private val image: Imag
                         live?.height ?: image.resources.displayMetrics.heightPixels)))
                     .roundToInt()
                     .coerceIn(1, 6)
-            fun pass(input: IntArray, output: IntArray, width: Int, height: Int) {
-                val count = radius * 2 + 1
-                for (y in 0 until height) for (x in 0 until width) {
-                    var r = 0
-                    var g = 0
-                    var b = 0
-                    for (i in -radius..radius) {
-                        val c = input[y * width + (x + i).coerceIn(0, width - 1)]
-                        r += Color.red(c)
-                        g += Color.green(c)
-                        b += Color.blue(c)
-                    }
-                    output[x * height + y] = Color.rgb(r / count, g / count, b / count)
-                }
-            }
-            pass(pixels, scratch, w, h)
-            pass(scratch, pixels, h, w)
+            TabBackdropBoxBlur.pass(pixels, scratch, w, h, radius)
+            TabBackdropBoxBlur.pass(scratch, pixels, h, w, radius)
             bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
             image.setImageBitmap(bitmap)
             AnimationSystem.recordBackdropUpdate()

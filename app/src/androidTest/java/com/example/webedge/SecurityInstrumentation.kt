@@ -18,6 +18,7 @@ class SecurityInstrumentation : Instrumentation() {
     private var downloadArguments: Bundle? = null
     private var echoHistoryProbe = false
     private var previewDurabilityProbe = false
+    private var tabWebViewOwnershipProbe = false
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -29,10 +30,15 @@ class SecurityInstrumentation : Instrumentation() {
         downloadArguments = arguments?.takeIf { it.containsKey("download_probe") }
         echoHistoryProbe = arguments?.getString("echo_history") == "1"
         previewDurabilityProbe = arguments?.getString("preview_durability") == "1"
+        tabWebViewOwnershipProbe = arguments?.getString("tab_webview_ownership") == "1"
         start()
     }
 
     override fun onStart() {
+        if (tabWebViewOwnershipProbe) {
+            TabWebViewOwnershipProbe(this).run()
+            return
+        }
         if (previewDurabilityProbe) {
             PreviewDurabilityProbe(this).run()
             return

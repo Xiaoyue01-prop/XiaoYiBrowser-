@@ -132,11 +132,7 @@ internal class OrbGlyphDrawable(color: Int) : Drawable(), AdaptiveForegroundDraw
     }
 
     private fun morphTo(target: Float, outMs: Long = SPIN_OUT_MS, then: (() -> Unit)? = null) {
-        morphAnimator?.let {
-            it.removeAllListeners()
-            it.removeAllUpdateListeners()
-            it.cancel()
-        }
+        AnimationSystem.discardTimeline(morphAnimator)
         val from = morph
         if (from == target) {
             morphAnimator = null
@@ -144,9 +140,9 @@ internal class OrbGlyphDrawable(color: Int) : Drawable(), AdaptiveForegroundDraw
             return
         }
         val full = if (target > from) SPIN_IN_MS else outMs
-        val anim = ValueAnimator.ofFloat(from, target).apply {
-            duration = (full * abs(target - from)).toLong().coerceAtLeast(MIN_MORPH_MS)
-            interpolator = LinearInterpolator() // nhịp được tạo trong draw() theo từng đoạn
+        val duration = (full * abs(target - from)).toLong().coerceAtLeast(MIN_MORPH_MS)
+        // The draw function still supplies the easing for each section of the morph.
+        val anim = AnimationSystem.floatTimeline(from, target, duration, LinearInterpolator()).apply {
             addUpdateListener {
                 morph = it.animatedValue as Float
                 invalidateSelf()
@@ -189,11 +185,7 @@ internal class OrbGlyphDrawable(color: Int) : Drawable(), AdaptiveForegroundDraw
 
     /** Dừng mọi animation (gọi khi orb bị huỷ). */
     fun release() {
-        morphAnimator?.let {
-            it.removeAllListeners()
-            it.removeAllUpdateListeners()
-            it.cancel()
-        }
+        AnimationSystem.discardTimeline(morphAnimator)
         morphAnimator = null
         progressHandle?.cancel()
         progressHandle = null

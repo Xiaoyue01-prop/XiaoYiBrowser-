@@ -9,7 +9,7 @@ import java.lang.ref.WeakReference
 import java.util.UUID
 
 /** Quản lý hai vùng tab độc lập: thông thường và riêng tư. */
-class TabManager {
+class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
     companion object {
         private const val TAG = "TabManager"
         fun newId(): Long = UUID.randomUUID().mostSignificantBits and Long.MAX_VALUE
@@ -104,6 +104,7 @@ class TabManager {
 
     private fun findTab(id: Long): Tab? =
         normalTabs.firstOrNull { it.id == id } ?: privateTabs.firstOrNull { it.id == id }
+    internal fun owns(tab: Tab): Boolean = listFor(tab).any { it === tab }
     fun count(): Int = getCurrentTabs().size
     fun privateCount(): Int = privateTabs.size
 
@@ -350,7 +351,7 @@ class TabManager {
         val idx = tabs.indexOf(owner)
         if (idx < 0) return null
         val removed = tabs.removeAt(idx)
-        LiveEventHub.removeForTab(removed.id)
+        onTabRemoved(removed.id)
 
         if (removed.isActive && tabs.isNotEmpty()) {
             // Ưu tiên tab liền kề CÙNG NHÓM (sau, rồi trước); hết thì lấy tab bất kỳ gần nhất.

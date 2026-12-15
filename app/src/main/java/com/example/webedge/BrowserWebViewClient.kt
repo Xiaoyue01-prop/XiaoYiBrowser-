@@ -16,9 +16,10 @@ import java.util.WeakHashMap
 
 /** Những gì [BrowserWebViewClient] cần từ Activity. */
 internal interface BrowserWebViewHost {
-    val web: WebView
-    val store: Store
-    val tabManager: TabManager
+    fun isMounted(view: WebView): Boolean
+    val requestPreferences: WebRequestPreferences
+    val visitHistory: BrowserVisitHistory
+    val tabs: WebViewTabState
     val isDestroyed: Boolean
     fun startActivePage(view: WebView, url: String)
     fun updateActivePageHistory(url: String)
@@ -26,17 +27,10 @@ internal interface BrowserWebViewHost {
     fun finishActivePage(url: String)
     val isUrlBarFocused: Boolean
     val webDarkMode: Boolean
-    fun handleSpecialUrl(url: String, view: WebView, hasGesture: Boolean): Boolean
-    fun preparePageNavigation(view: WebView, url: String, isRedirect: Boolean): String?
-    fun applyDesktopViewportFallback(view: WebView, url: String)
     fun toast(msg: String)
     /** Áp cỡ chữ đã lưu của website sắp tải cho [view] (cỡ chữ theo tên miền). */
     fun applyTextZoom(view: WebView, url: String)
     fun forgetPageBackground(view: WebView)
-    /** Bản https của một trang http không mở được: hỏi người dùng có muốn mở bằng http không. */
-    fun confirmHttpFallback(view: WebView, httpUrl: String)
-    /** Máy chủ yêu cầu HTTP Auth: hỏi tên người dùng và mật khẩu, rồi trả lời [handler] đúng một lần. */
-    fun requestHttpAuth(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?)
     /** Bỏ nền trang đang áp lên cửa sổ (khi điều hướng hoặc renderer chết). */
     /** [url] là trang sắp tải: trang chủ ở chế độ tối giữ tông tối thay vì rơi về tông sáng. */
     fun clearWindowPageBackground(url: String?)
@@ -48,7 +42,7 @@ internal interface BrowserWebViewHost {
     fun adaptiveReady(view: WebView, url: String, reveal: () -> Unit)
     fun adaptiveForget(view: WebView)
     fun updateTabDescription()
-    fun activateTab(tab: TabManager.Tab)
+    fun recreateActiveTab(tabId: Long)
     /** Trang chính vừa tải xong: xem có nên gợi ý Chế độ đọc không. */
     fun checkReaderHint(view: WebView, url: String)
     fun canCaptureEchoHistory(): Boolean
@@ -58,8 +52,22 @@ internal interface BrowserWebViewHost {
     fun dismissReaderHint()
 }
 
+/** Dispatches navigation and transport prompts through the protected Activity. */
+internal interface BrowserNavigationHost {
+    fun handleSpecialUrl(url: String, view: WebView, hasGesture: Boolean): Boolean
+    fun preparePageNavigation(view: WebView, url: String, isRedirect: Boolean): String?
+    fun applyDesktopViewportFallback(view: WebView, url: String)
+    /** Bản https của một trang http không mở được: hỏi người dùng có muốn mở bằng http không. */
+    fun confirmHttpFallback(view: WebView, httpUrl: String)
+    /** Máy chủ yêu cầu HTTP Auth: hỏi tên người dùng và mật khẩu, rồi trả lời [handler] đúng một lần. */
+    fun requestHttpAuth(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?)
+}
+
 /** WebViewClient dùng chung cho mọi tab của trình duyệt. */
-internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebViewClient() {
+internal class BrowserWebViewClient(
+    private val host: BrowserWebViewHost,
+    private val navigation: BrowserNavigationHost
+) : WebViewClient() {
 
     /** Lần tải lỗi gần nhất của mỗi WebView: để các onPageFinished sau lỗi không ghi lịch sử. */
     private class FailedLoad(val url: String, val at: Long)
@@ -75,20 +83,20 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
 
     /** Chặn quảng cáo bật toàn cục và chưa bị tắt cho site của [url]. */
     private fun adBlockActiveFor(url: String?): Boolean {
-        if (!host.store.adBlockEnabled) return false
+        if (!host.requestPreferences.adBlockEnabled) return false
         val site = AdBlocker.siteKey(url) ?: return true
-        return !host.store.isAdBlockDisabledFor(site)
+        return !host.requestPreferences.isAdBlockDisabledFor(site)
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (!request.isForMainFrame && isExternalUrlScheme(request.url.scheme)) return true
         var target = request.url.toString()
-        if (host.handleSpecialUrl(target, view, request.isForMainFrame && request.hasGesture())) return true
+        if (navigation.handleSpecialUrl(target, view, request.isForMainFrame && request.hasGesture())) return true
         if (!request.isForMainFrame) return false
         var rewritten = false
         // Chỉ GET: POST/form không được tải lại bằng loadUrl mà không mất dữ liệu.
         if (request.method.equals("GET", ignoreCase = true)) {
-            if (host.store.linkProtectionEnabled) {
+            if (host.requestPreferences.linkProtectionEnabled) {
                 LinkTrackingProtection.strip(target, view.url)?.let { cleaned ->
                     target = cleaned
                     rewritten = true
@@ -98,7 +106,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
                 target = secure
                 rewritten = true
             }
-            host.preparePageNavigation(view, target, request.isRedirect)?.let {
+            navigation.preparePageNavigation(view, target, request.isRedirect)?.let {
                 target = it
                 rewritten = true
             }
@@ -112,7 +120,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
 
     @Deprecated("Deprecated in Java")
     override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
-        host.handleSpecialUrl(url, view, false)
+        navigation.handleSpecialUrl(url, view, false)
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
         if (!request.isForMainFrame || host.isDestroyed) return
@@ -122,13 +130,13 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         echoLoads[view]?.takeIf { it.url == failedUrl }?.failed = true
         if (error.errorCode == ERROR_UNSUPPORTED_SCHEME) {
             // Liên kết kiểu lạ (không có app mở): giữ nguyên trang đang xem.
-            if (view === host.web) host.toast("Không mở được liên kết này")
+            if (host.isMounted(view)) host.toast("Không mở được liên kết này")
             return
         }
-        if (view === host.web && error.errorCode != ERROR_HOST_LOOKUP &&
+        if (host.isMounted(view) && error.errorCode != ERROR_HOST_LOOKUP &&
             error.errorCode != ERROR_FAILED_SSL_HANDSHAKE) {
             HttpsFirst.fallbackFor(view, failedUrl)?.let { httpUrl ->
-                host.confirmHttpFallback(view, httpUrl)
+                navigation.confirmHttpFallback(view, httpUrl)
                 return
             }
         }
@@ -140,7 +148,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         view.post {
             if (!host.isDestroyed) view.loadDataWithBaseURL(base, html, "text/html", "utf-8", base)
         }
-        if (view === host.web) AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
+        if (host.isMounted(view)) AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
     }
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
@@ -150,11 +158,11 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
 
     override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, authHost: String?, realm: String?) {
         echoLoads[view]?.failed = true
-        if (host.isDestroyed || view !== host.web) {
+        if (host.isDestroyed || !host.isMounted(view)) {
             handler.cancel()
             return
         }
-        host.requestHttpAuth(view, handler, authHost, realm)
+        navigation.requestHttpAuth(view, handler, authHost, realm)
     }
 
     /** Trang vừa tải xong là trang lỗi (hoặc lượt tải lỗi ngay trước đó): không đưa vào lịch sử. */
@@ -168,15 +176,15 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         if (request.isForMainFrame && response.statusCode >= 400) {
             echoLoads[view]?.takeIf { it.url == request.url.toString() }?.failed = true
         }
-        if (request.isForMainFrame && response.statusCode >= 400 && !host.isDestroyed && view === host.web) {
+        if (request.isForMainFrame && response.statusCode >= 400 && !host.isDestroyed && host.isMounted(view)) {
             host.toast("Máy chủ trả về lỗi HTTP ${response.statusCode}")
         }
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         echoLoads.remove(view)
-        if (EchoHistorySearch.canCapture(url, host.tabManager.getForWebView(view)?.isPrivate)) {
-            echoLoads[view] = EchoLoad(url, host.store.echoDeletionVersion)
+        if (EchoHistorySearch.canCapture(url, host.tabs.tabPrivacy(view))) {
+            echoLoads[view] = EchoLoad(url, host.visitHistory.echoDeletionVersion)
         }
         host.onListeningNavigation(view, url)
         // Trang chủ: nền tối ngay khi bắt đầu tải (hết nháy trắng); trang khác: về nền mặc định.
@@ -185,15 +193,15 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         )
         YouTubeAdBlocker.onMainFrameNavigation(view, url)
         AdBlocker.onMainFrameNavigation(view, url)
-        host.tabManager.updateForWebView(view, url, view.title ?: url)
+        host.tabs.updateForWebView(view, url, view.title ?: url)
         // Sự kiện gắn với trang cũ của tab này (vd. tiến độ Reader) mất khi sang trang khác.
-        host.tabManager.getForWebView(view)?.let { LiveEventHub.onNavigation(it.id, url) }
+        host.tabs.tabId(view)?.let { LiveEventHub.onNavigation(it, url) }
         host.applyTextZoom(view, url)
         // A navigation must not reuse the previous document's background tone.
         host.forgetPageBackground(view)
         host.adaptiveStart(view, url)
-        if (view === host.web) host.clearWindowPageBackground(url)
-        if (view !== host.web) return
+        if (host.isMounted(view)) host.clearWindowPageBackground(url)
+        if (!host.isMounted(view)) return
         host.dismissReaderHint()
         host.startActivePage(view, url)
         if (!host.isUrlBarFocused) host.showDomain()
@@ -206,17 +214,17 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         host.adaptiveHistory(view, url)
         YouTubeAdBlocker.onMainFrameNavigation(view, url)
         AdBlocker.onMainFrameNavigation(view, url)
-        host.tabManager.updateForWebView(view, url, view.title ?: url)
-        if (view !== host.web) return
+        host.tabs.updateForWebView(view, url, view.title ?: url)
+        if (!host.isMounted(view)) return
         host.updateActivePageHistory(url)
         if (!host.isUrlBarFocused) host.showDomain()
         host.updateNav()
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
-        host.applyDesktopViewportFallback(view, url)
+        navigation.applyDesktopViewportFallback(view, url)
         if (adBlockActiveFor(url)) view.evaluateJavascript(AdBlocker.HIDE_CSS, null)
-        YouTubeAdBlocker.sync(view, url, host.store.youtubeAdBlockEnabled)
+        YouTubeAdBlocker.sync(view, url, host.requestPreferences.youtubeAdBlockEnabled)
         view.evaluateJavascript(MEDIA_JS, null)
         revealWhenReady(view, url)
     }
@@ -227,11 +235,11 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
     ): WebResourceResponse? {
         // Trang chủ Summit nằm trong assets: phục vụ tại chỗ, không đi qua bộ chặn quảng cáo.
         HomePage.intercept(view.context, request)?.let { return it }
-        if (host.store.adBlockEnabled && AdBlocker.shouldBlock(request, view, host.store::isAdBlockDisabledFor)) {
+        if (host.requestPreferences.adBlockEnabled && AdBlocker.shouldBlock(request, view, host.requestPreferences::isAdBlockDisabledFor)) {
             YouTubeAdBlocker.recordGlobalBlockIfRelevant(request, view)
             return AdBlocker.createEmptyResponse()
         }
-        if (host.store.youtubeAdBlockEnabled && YouTubeAdBlocker.shouldBlock(request, view)) {
+        if (host.requestPreferences.youtubeAdBlockEnabled && YouTubeAdBlocker.shouldBlock(request, view)) {
             return AdBlocker.createEmptyResponse()
         }
         return super.shouldInterceptRequest(view, request)
@@ -239,17 +247,17 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
 
     override fun onPageFinished(view: WebView, url: String) {
         HttpsFirst.onLoaded(view, url)
-        host.tabManager.updateForWebView(view, url, view.title ?: url, documentBoundary = false)
+        host.tabs.updateForWebView(view, url, view.title ?: url, documentBoundary = false)
         // Private pages never enter the persisted browsing history.
-        if (host.tabManager.getForWebView(view)?.isPrivate == false && !isErrorPage(view, url)) {
-            val entry = host.store.addHistory(view.title ?: "", url)
+        if (host.tabs.tabPrivacy(view) == false && !isErrorPage(view, url)) {
+            val entry = host.visitHistory.addHistory(view.title ?: "", url)
             echoLoads[view]?.takeIf { it.url == url }?.visit = entry
         }
         if (adBlockActiveFor(url)) view.evaluateJavascript(AdBlocker.HIDE_CSS, null)
-        YouTubeAdBlocker.sync(view, url, host.store.youtubeAdBlockEnabled)
+        YouTubeAdBlocker.sync(view, url, host.requestPreferences.youtubeAdBlockEnabled)
         view.evaluateJavascript(MEDIA_JS, null)
         revealWhenReady(view, url)
-        if (view !== host.web) return
+        if (!host.isMounted(view)) return
         captureEchoHistory(view)
         host.finishActivePage(url)
         host.updateTabDescription()
@@ -258,7 +266,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
 
     private fun revealWhenReady(view: WebView, url: String) {
         host.adaptiveReady(view, url) {
-            if (view === host.web && !host.isDestroyed) host.revealActivePage(view)
+            if (host.isMounted(view) && !host.isDestroyed) host.revealActivePage(view)
         }
     }
 
@@ -273,16 +281,16 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
                 return@evaluateJavascript
             }
             val text = ReaderModeController.parseHistoryText(raw, load.url) ?: return@evaluateJavascript
-            host.store.indexHistoryArticle(entry, text)
+            host.visitHistory.indexHistoryArticle(entry, text)
         }
     }
 
     private fun canCapture(view: WebView, load: EchoLoad, entry: Entry): Boolean =
-        !host.isDestroyed && view === host.web && host.canCaptureEchoHistory() &&
+        !host.isDestroyed && host.isMounted(view) && host.canCaptureEchoHistory() &&
             view.isShown && view.windowVisibility == View.VISIBLE && view.url == load.url &&
-            !host.tabManager.isPrivateMode && host.tabManager.getForWebView(view)?.isPrivate == false &&
+            !host.tabs.isPrivateMode && host.tabs.tabPrivacy(view) == false &&
             echoLoads[view] === load && load.visit === entry && !load.failed &&
-            load.deletionVersion == host.store.echoDeletionVersion && host.store.hasEchoVisit(entry)
+            load.deletionVersion == host.visitHistory.echoDeletionVersion && host.visitHistory.hasEchoVisit(entry)
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         echoLoads.remove(view)
@@ -290,17 +298,12 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         AdBlocker.forget(view)
         host.adaptiveForget(view)
         host.forgetPageBackground(view)
-        if (view === host.web) host.clearWindowPageBackground(null)
-        val tab = host.tabManager.getForWebView(view)
-        val lastUrl = view.url
-        if (tab != null) {
-            if (!lastUrl.isNullOrBlank()) tab.url = lastUrl
-            if (tab.webView === view) tab.webView = null
-        }
+        if (host.isMounted(view)) host.clearWindowPageBackground(null)
+        val activeRecovery = host.tabs.releaseRenderer(view)
         (view.parent as? ViewGroup)?.removeView(view)
         runCatching { view.destroy() }
         // Android có thể thu hồi renderer của tab nền; tạo lại tab đó khi người dùng quay về.
-        if (!host.isDestroyed && tab != null && tab === host.tabManager.getActive()) host.activateTab(tab)
+        if (!host.isDestroyed) activeRecovery?.invoke()?.let(host::recreateActiveTab)
         return true
     }
 }

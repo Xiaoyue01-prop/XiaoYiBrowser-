@@ -1,5 +1,7 @@
 package com.example.webedge
 
+import android.animation.TimeInterpolator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -50,11 +52,24 @@ object AnimationSystem {
     /** Material changes must not overshoot; respect Android's animator duration scale. */
     const val GLASS_TONE_DURATION_MS = 600L
 
-    fun glassToneAnimator(from: Float, to: Float): android.animation.ValueAnimator =
-        android.animation.ValueAnimator.ofFloat(from, to).apply {
-            duration = GLASS_TONE_DURATION_MS
-            interpolator = android.view.animation.PathInterpolator(0.35f, 0f, 0.65f, 1f)
+    fun glassToneAnimator(from: Float, to: Float): ValueAnimator =
+        floatTimeline(from, to, GLASS_TONE_DURATION_MS, android.view.animation.PathInterpolator(0.35f, 0f, 0.65f, 1f))
+
+    /** Returns the native animator unstarted. The caller still owns listeners, start and handoff. */
+    fun floatTimeline(from: Float, to: Float, durationMs: Long, easing: TimeInterpolator): ValueAnimator =
+        ValueAnimator.ofFloat(from, to).apply {
+            duration = durationMs
+            interpolator = easing
         }
+
+    /** Disposal for owners that do not want cancel/end callbacks from a superseded timeline. */
+    fun discardTimeline(animator: ValueAnimator?) {
+        animator?.let {
+            it.removeAllListeners()
+            it.removeAllUpdateListeners()
+            it.cancel()
+        }
+    }
 
     // === Hằng số ===
     /** Nút kính phồng lên khi nhấn (như Liquid Glass của iOS 26). */
