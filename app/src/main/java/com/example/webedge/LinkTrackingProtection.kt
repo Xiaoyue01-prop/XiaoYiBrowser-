@@ -49,9 +49,13 @@ object LinkTrackingProtection {
         return builder.build().toString()
     }
 
-    private fun sameSite(a: String, b: String): Boolean = registrableDomain(a) == registrableDomain(b)
+    private fun sameSite(a: String, b: String): Boolean {
+        val first = WebSiteIdentity.party(a) ?: return false
+        return first == WebSiteIdentity.party(b)
+    }
 
-    internal fun registrableDomain(rawHost: String): String {
+    /** Existing AdBlock settings are stored with this pre-PSL key. */
+    internal fun legacyAdBlockPreferenceKey(rawHost: String): String {
         val host = rawHost.lowercase(Locale.ROOT).trimEnd('.')
         val labels = host.split('.')
         // IP (v4/v6) hoặc host tối đa hai nhãn (localhost, example.com): so nguyên host.

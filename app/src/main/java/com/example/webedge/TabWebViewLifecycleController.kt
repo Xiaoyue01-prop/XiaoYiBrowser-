@@ -16,9 +16,17 @@ class TabWebViewLifecycleController(
     /** Returns the live WebView, recreating an evicted tab on demand. */
     fun obtain(tab: TabManager.Tab): WebView {
         tab.webView?.let { return it }
-        return createWebView(tab).also { view ->
-            tab.webView = view
-            configureWebView(view, tab)
+        return browserStartupTrace("Summit create tab WebView") {
+            createWebView(tab).also { view ->
+                tab.webView = view
+                try {
+                    configureWebView(view, tab)
+                } catch (error: Exception) {
+                    tab.webView = null
+                    runCatching { destroy(view) }
+                    throw error
+                }
+            }
         }
     }
 
@@ -44,7 +52,14 @@ class TabWebViewLifecycleController(
     /** Gỡ mọi callback do Activity gắn vào WebView; gọi trước khi hủy bất kỳ WebView nào. */
     fun detachCallbacks(view: WebView) {
         removeEdgeBridge(view)
-        if (view is SummitWebView) view.beforePageNavigation = null
+        if (view is SummitWebView) {
+            view.beforePageNavigation = null
+            view.onTopOverscroll = null
+            view.selectionPill = null
+            view.gripTouchObserver = null
+            view.gripScrollObserver = null
+            view.onGripSelection = null
+        }
         runCatching { view.webViewClient = WebViewClient() }
         runCatching { view.webChromeClient = WebChromeClient() }
         runCatching { view.setDownloadListener(null) }
@@ -81,11 +96,7 @@ class TabWebViewLifecycleController(
     /** Recycles transient thumbnails and destroys all live tab WebViews exactly once. */
     fun destroyAll(manager: TabManager) {
         manager.getAll().forEach { tab ->
-            tab.thumbnail?.let { bitmap ->
-                if (!bitmap.isRecycled) runCatching { bitmap.recycle() }
-            }
-            tab.thumbnail = null
-            tab.thumbnailUrl = null
+            tab.releasePreview()
         }
         val views = manager.getAll().mapNotNull { it.webView }.distinct()
         manager.getAll().forEach { it.webView = null }

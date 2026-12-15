@@ -28,3 +28,4 @@ node_modules/
 /day[0-9]*_new.rs
 /Get
 /Run
+.kotlin/

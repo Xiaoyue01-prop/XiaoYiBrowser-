@@ -12,23 +12,35 @@ import java.util.UUID
 class SecurityInstrumentation : Instrumentation() {
     private var opticalProbe: String? = null
     private var menuBackdropProbe = false
+    private var morphSourceProbe = false
     private var affineControlsProbe: String? = null
     private var liveCapsuleProbe = false
     private var downloadArguments: Bundle? = null
     private var echoHistoryProbe = false
+    private var previewDurabilityProbe = false
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         opticalProbe = arguments?.getString("optical_glass")
+        morphSourceProbe = arguments?.getString("morph_source") == "1"
         menuBackdropProbe = arguments?.getString("menu_backdrop") == "1"
         affineControlsProbe = arguments?.getString("live_affine_controls")
         liveCapsuleProbe = arguments?.getString("live_capsule") == "1"
         downloadArguments = arguments?.takeIf { it.containsKey("download_probe") }
         echoHistoryProbe = arguments?.getString("echo_history") == "1"
+        previewDurabilityProbe = arguments?.getString("preview_durability") == "1"
         start()
     }
 
     override fun onStart() {
+        if (previewDurabilityProbe) {
+            PreviewDurabilityProbe(this).run()
+            return
+        }
+        if (morphSourceProbe) {
+            MorphSourceProbe(this).run()
+            return
+        }
         if (menuBackdropProbe || affineControlsProbe in listOf("1", "layered")) {
             MenuBackdropProbe(this).run(controls = !menuBackdropProbe, layered = affineControlsProbe == "layered" && !menuBackdropProbe)
             return
@@ -61,8 +73,25 @@ class SecurityInstrumentation : Instrumentation() {
                     val privateTab = WebView(targetContext)
                     val popup = WebView(targetContext)
                     try {
-                        normal.settings.applyBrowserDefaults()
-                        check(!normal.settings.allowFileAccess && !normal.settings.allowContentAccess)
+                        for (profile in WebViewProfile.entries) {
+                            val candidate = WebView(targetContext)
+                            try {
+                                val settings = candidate.settings
+                                settings.applySummitProfile(profile)
+                                check(!settings.allowFileAccess && !settings.allowContentAccess)
+                                check(settings.safeBrowsingEnabled)
+                                check(settings.supportMultipleWindows() == profile.interactive)
+                                check(settings.javaScriptCanOpenWindowsAutomatically == profile.interactive)
+                                check(settings.mediaPlaybackRequiresUserGesture != profile.interactive)
+                                check(settings.blockNetworkImage != profile.interactive)
+                                val mixedContent = if (profile.interactive) {
+                                    android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                } else android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                check(settings.mixedContentMode == mixedContent)
+                            } finally {
+                                candidate.destroy()
+                            }
+                        }
                         if (manager.isSupported) {
                             manager.applyProfile(privateTab, TabManager.Tab(isPrivate = true))
                             manager.applyProfileFromSource(popup, privateTab)

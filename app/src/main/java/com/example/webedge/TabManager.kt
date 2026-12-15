@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.util.Log
 import android.webkit.WebView
+import java.lang.ref.WeakReference
 import java.util.UUID
 
 /** Quản lý hai vùng tab độc lập: thông thường và riêng tư. */
@@ -37,7 +38,34 @@ class TabManager {
         var desktop: Boolean = false,
         /** Nhóm của tab thường. Tab riêng tư không thuộc nhóm nào (luôn là nhóm mặc định, không dùng tới). */
         var groupId: Long = MAIN_GROUP_ID
-    )
+    ) {
+        private var publishedPreview: WeakReference<Bitmap>? = null
+
+        internal fun updatePageMetadata(nextUrl: String, nextTitle: String): Boolean {
+            val resolvedUrl = nextUrl.ifBlank { url }
+            val resolvedTitle = nextTitle.ifBlank { title }
+            if (resolvedUrl == url && resolvedTitle == title) return false
+            url = resolvedUrl
+            title = resolvedTitle
+            return true
+        }
+
+        /** Finished preview pixels can be read by the writer or another restored Activity. */
+        internal fun sharePreview(): Bitmap? {
+            val preview = thumbnail?.takeUnless { it.isRecycled } ?: return null
+            if (publishedPreview?.get() !== preview) publishedPreview = WeakReference(preview)
+            return preview
+        }
+
+        internal fun releasePreview() {
+            val preview = thumbnail
+            // Published pixels live until the last consumer drops its reference.
+            if (preview != null && publishedPreview?.get() !== preview && !preview.isRecycled) preview.recycle()
+            publishedPreview = null
+            thumbnail = null
+            thumbnailUrl = null
+        }
+    }
 
     private val normalTabs = mutableListOf<Tab>()
     private val privateTabs = mutableListOf<Tab>()
@@ -61,6 +89,8 @@ class TabManager {
 
     fun setOnChangeListener(l: () -> Unit) { listener = l }
 
+    internal fun clearOnChangeListener() { listener = null }
+
     /** Toàn bộ tab ở cả hai chế độ; chỉ dùng cho cleanup/quản lý tài nguyên toàn cục. */
     fun getAll(): List<Tab> = normalTabs.toList() + privateTabs.toList()
 
@@ -69,7 +99,11 @@ class TabManager {
         if (privateMode) privateTabs.toList() else normalTabs.filter { it.groupId == currentGroupId }
 
     fun getActive(): Tab? = currentList().find { it.isActive }
-    fun getForWebView(view: WebView): Tab? = getAll().find { it.webView === view }
+    fun getForWebView(view: WebView): Tab? =
+        normalTabs.firstOrNull { it.webView === view } ?: privateTabs.firstOrNull { it.webView === view }
+
+    private fun findTab(id: Long): Tab? =
+        normalTabs.firstOrNull { it.id == id } ?: privateTabs.firstOrNull { it.id == id }
     fun count(): Int = getCurrentTabs().size
     fun privateCount(): Int = privateTabs.size
 
@@ -206,22 +240,29 @@ class TabManager {
     }
 
     /** Chỉ xuất metadata tab thường. Không URL/thumbnail/tab riêng tư nào được ghi xuống Store. */
-    fun exportTabs(): List<PersistedTab> = normalTabs.map {
+    fun exportTabs(): List<PersistedTab> = normalTabs.map { exportTab(it, it.thumbnail?.takeUnless { b -> b.isRecycled }) }
+
+    internal fun snapshotForPersistence(): TabSnapshot {
+        val first = (normalTabs.size - TabSnapshot.LIMIT).coerceAtLeast(0)
+        val entries = normalTabs.subList(first, normalTabs.size).map { exportTab(it, it.sharePreview()) }
+        return TabSnapshot(entries, exportGroups())
+    }
+
+    private fun exportTab(it: Tab, thumbnail: Bitmap?): PersistedTab =
         PersistedTab(
             id = it.id,
             url = it.webView?.url ?: it.url,
             title = it.webView?.title ?: it.title,
             isActive = it.isActive,
-            thumbnail = it.thumbnail?.takeUnless { bitmap -> bitmap.isRecycled },
+            thumbnail = thumbnail,
             thumbnailUrl = it.thumbnailUrl.orEmpty(),
             thumbnailVersion = it.thumbnailVersion,
             desktop = it.desktop,
             groupId = it.groupId
         )
-    }
 
     /** Khôi phục duy nhất vùng tab thường; phiên riêng tư luôn bắt đầu rỗng sau khi Activity khởi động lại. */
-    fun restoreTabs(saved: List<PersistedTab>, savedGroups: List<Group> = emptyList()) {
+    fun restoreTabs(saved: List<PersistedTab>, savedGroups: List<Group> = emptyList(), sharedPreviews: Boolean = false) {
         normalTabs.clear()
         privateTabs.clear()
         // Nhóm mặc định luôn có (giữ tên người dùng đã đổi); nhóm trùng id bị bỏ.
@@ -235,7 +276,7 @@ class TabManager {
             return
         }
 
-        val restored = saved.takeLast(100)
+        val restored = saved.takeLast(TabSnapshot.LIMIT)
         val ids = mutableSetOf<Long>()
         restored.forEach { item ->
             var id = item.id
@@ -255,7 +296,7 @@ class TabManager {
                     desktop = item.desktop,
                     // Tab cũ chưa có nhóm, hoặc nhóm đã mất, rơi về nhóm mặc định.
                     groupId = item.groupId.takeIf { gid -> groups.any { it.id == gid } } ?: MAIN_GROUP_ID
-                )
+                ).also { if (sharedPreviews) it.sharePreview() }
             )
         }
         if (normalTabs.none { it.isActive }) {
@@ -289,7 +330,7 @@ class TabManager {
     }
 
     fun switchTo(id: Long): Tab? {
-        val target = getAll().find { it.id == id } ?: return null
+        val target = findTab(id) ?: return null
         privateMode = target.isPrivate
         val tabs = listFor(target)
         val now = System.nanoTime()
@@ -303,7 +344,7 @@ class TabManager {
 
     /** Trả tab đã đóng để Activity hủy WebView đúng vòng đời. Tab thường cuối cùng được giữ lại. */
     fun close(id: Long): Tab? {
-        val owner = getAll().find { it.id == id } ?: return null
+        val owner = findTab(id) ?: return null
         val tabs = listFor(owner)
         if (!owner.isPrivate && tabs.size <= 1) return null
         val idx = tabs.indexOf(owner)
@@ -370,11 +411,11 @@ class TabManager {
         }
     }
 
-    fun updateForWebView(web: WebView, url: String, title: String) {
+    fun updateForWebView(web: WebView, url: String, title: String, documentBoundary: Boolean = true) {
         val tab = getForWebView(web) ?: return
-        if (url.isNotBlank()) tab.url = url
-        if (title.isNotBlank()) tab.title = title
-        listener?.invoke()
+        val metadataChanged = tab.updatePageMetadata(url, title)
+        // A reload can replace a document under the same URL and title.
+        if (metadataChanged || documentBoundary) listener?.invoke()
     }
 
     fun updateActive(url: String, title: String) {

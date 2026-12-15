@@ -20,11 +20,10 @@ internal interface BrowserWebViewHost {
     val store: Store
     val tabManager: TabManager
     val isDestroyed: Boolean
-    val pageTransition: PageTransitionController
-    val tabSwipe: TabSwipeController
-    val webMedia: WebMediaController
-    val pullRefresh: PullToRefreshController?
-    var currentUrl: String
+    fun startActivePage(view: WebView, url: String)
+    fun updateActivePageHistory(url: String)
+    fun revealActivePage(view: WebView)
+    fun finishActivePage(url: String)
     val isUrlBarFocused: Boolean
     val webDarkMode: Boolean
     fun handleSpecialUrl(url: String, view: WebView, hasGesture: Boolean): Boolean
@@ -44,7 +43,6 @@ internal interface BrowserWebViewHost {
     fun showDomain()
     fun setBarHidden(hide: Boolean)
     fun updateNav()
-    fun injectInsets()
     fun adaptiveStart(view: WebView, url: String)
     fun adaptiveHistory(view: WebView, url: String)
     fun adaptiveReady(view: WebView, url: String, reveal: () -> Unit)
@@ -197,13 +195,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         if (view === host.web) host.clearWindowPageBackground(url)
         if (view !== host.web) return
         host.dismissReaderHint()
-        // Chụp trang cũ trước khi mờ đi và trước khi nội dung đổi, để lần sau vuốt quay lại có ảnh xem trước.
-        // So với mục đã commit, không phải view.url (có thể đã là URL đang chờ khi gõ địa chỉ rồi Enter).
-        if (view.copyBackForwardList().currentItem?.url != url) host.pageTransition.remember(view)
-        host.webMedia.reset()
-        host.currentUrl = url
-        // Mờ đi bằng spring (trước đây đặt thẳng 0.6 nên bị giật); đang chuyển trang thì lớp phủ đã che, không mờ.
-        if (!host.pageTransition.isRunning) AnimationSystem.fade(view, 0.6f, AnimationSystem.QUICK)
+        host.startActivePage(view, url)
         if (!host.isUrlBarFocused) host.showDomain()
         host.setBarHidden(false)
         host.updateNav()
@@ -216,8 +208,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         AdBlocker.onMainFrameNavigation(view, url)
         host.tabManager.updateForWebView(view, url, view.title ?: url)
         if (view !== host.web) return
-        host.pageTransition.onHistoryChanged()
-        host.currentUrl = url
+        host.updateActivePageHistory(url)
         if (!host.isUrlBarFocused) host.showDomain()
         host.updateNav()
     }
@@ -227,14 +218,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         if (adBlockActiveFor(url)) view.evaluateJavascript(AdBlocker.HIDE_CSS, null)
         YouTubeAdBlocker.sync(view, url, host.store.youtubeAdBlockEnabled)
         view.evaluateJavascript(MEDIA_JS, null)
-        host.adaptiveReady(view, url) {
-            if (view === host.web && !host.isDestroyed) {
-                host.injectInsets()
-                AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
-                host.pageTransition.onPageReady()
-                host.tabSwipe.onPageReady()
-            }
-        }
+        revealWhenReady(view, url)
     }
 
     override fun shouldInterceptRequest(
@@ -255,7 +239,7 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
 
     override fun onPageFinished(view: WebView, url: String) {
         HttpsFirst.onLoaded(view, url)
-        host.tabManager.updateForWebView(view, url, view.title ?: url)
+        host.tabManager.updateForWebView(view, url, view.title ?: url, documentBoundary = false)
         // Private pages never enter the persisted browsing history.
         if (host.tabManager.getForWebView(view)?.isPrivate == false && !isErrorPage(view, url)) {
             val entry = host.store.addHistory(view.title ?: "", url)
@@ -264,20 +248,18 @@ internal class BrowserWebViewClient(private val host: BrowserWebViewHost) : WebV
         if (adBlockActiveFor(url)) view.evaluateJavascript(AdBlocker.HIDE_CSS, null)
         YouTubeAdBlocker.sync(view, url, host.store.youtubeAdBlockEnabled)
         view.evaluateJavascript(MEDIA_JS, null)
-        host.adaptiveReady(view, url) {
-            if (view === host.web && !host.isDestroyed) {
-                host.injectInsets()
-                AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
-                host.pageTransition.onPageReady()
-                host.tabSwipe.onPageReady()
-            }
-        }
+        revealWhenReady(view, url)
         if (view !== host.web) return
         captureEchoHistory(view)
-        host.pullRefresh?.finish()
-        host.currentUrl = url
+        host.finishActivePage(url)
         host.updateTabDescription()
         if (isErrorPage(view, url) || !host.onListeningPageReady(view, url)) host.checkReaderHint(view, url)
+    }
+
+    private fun revealWhenReady(view: WebView, url: String) {
+        host.adaptiveReady(view, url) {
+            if (view === host.web && !host.isDestroyed) host.revealActivePage(view)
+        }
     }
 
     fun captureEchoHistory(view: WebView) {

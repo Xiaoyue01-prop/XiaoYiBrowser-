@@ -226,7 +226,8 @@ class NotifyLocalFirstTest {
         val ready = notifications.activeNotifications.single().notification
         assertEquals(initial.deleteIntent, ready.deleteIntent)
         val dismiss = Shadows.shadowOf(ready.deleteIntent).savedIntent
-        assertEquals(NotifyReleaseActions.DISMISS, dismiss.action)
+        assertEquals("com.example.webedge.action.NOTIFY_RELEASE_DISMISS", dismiss.action)
+        assertEquals(NotifyReleaseActionReceiver::class.java.name, dismiss.component?.className)
         // Simulate the platform removing the card, then delivering its deleteIntent.
         notifications.cancel(NotifyReleaseActions.tag(item.id), 1)
         NotifyReleaseActionReceiver().onReceive(app, dismiss)

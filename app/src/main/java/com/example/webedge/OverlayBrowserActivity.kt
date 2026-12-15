@@ -131,7 +131,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
 
         store = Store.get(this)
-        AdBlocker.init(this)
+        browserStartupTrace("Summit overlay filters") { AdBlocker.init(this) }
         buildUi(startUrl)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -211,7 +211,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(view, true)
         }
-        view.settings.applyBrowserDefaults()
+        view.settings.applySummitProfile(WebViewProfile.OVERLAY_BROWSER)
         view.settings.apply {
             // window.open / target=_blank: tải ngay trong sheet (không có cửa sổ phụ chồng lên).
             setSupportMultipleWindows(false)
@@ -383,8 +383,11 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
             (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
             BrowserSheetMotion.configureWindow(window, root, dark)
         }
-        fun probeTone(target: WebView) {
+        var toneNavigation = 0L
+        fun probeTone(target: WebView, navigation: Long = toneNavigation) {
+            if (isDestroyed || target !== web || navigation != toneNavigation) return
             target.evaluateJavascript(TONE_PROBE_JS) { raw ->
+                if (isDestroyed || target !== web || navigation != toneNavigation) return@evaluateJavascript
                 val parts = raw?.trim('"')?.split(',')?.mapNotNull { it.trim().toFloatOrNull() }
                 if (parts != null && parts.size >= 3) {
                     applyTone(Color.rgb(parts[0].toInt(), parts[1].toInt(), parts[2].toInt()))
@@ -407,6 +410,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         }
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
+                toneNavigation++
                 selectionSmooth.end(v)
                 currentUrl = url
                 AdBlocker.onMainFrameNavigation(v, url)
@@ -432,7 +436,8 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
                 updateBackAvailability()
                 probeTone(v)
                 // Nhiều trang đổi nền sau khi tải xong (dark mode theo script): đo lại một lần nữa.
-                v.postDelayed({ if (!isDestroyed) probeTone(v) }, 700)
+                val navigation = toneNavigation
+                v.postDelayed({ probeTone(v, navigation) }, 700)
                 if (store.adBlockEnabled && AdBlocker.siteKey(url)?.let(store::isAdBlockDisabledFor) != true) {
                     v.evaluateJavascript(AdBlocker.HIDE_CSS, null)
                 }

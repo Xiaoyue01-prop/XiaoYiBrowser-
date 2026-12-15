@@ -318,8 +318,7 @@ class TabSwitcherController(
         var closing = false
         // Chế độ chọn (nhiều tab). Các hàm thật nằm ở khối "Chế độ chọn" phía dưới; khai báo hook ở đây vì
         // thẻ tab, nút ⋯ và pill tìm kiếm được dựng trước đó.
-        var selectMode = false
-        val selectedIds = LinkedHashSet<Long>()
+        val selection = MenuTabSelection()
         var onCardToggle: (TabManager.Tab) -> Unit = {}
         var onSelectRequested: () -> Unit = {}
         var onSelectAllRequested: () -> Unit = {}
@@ -473,13 +472,13 @@ class TabSwitcherController(
         fun updateGroupPill() {
             val priv = tabManager.isPrivateMode
             val name = tabManager.currentGroup().name
-            if (groupShowsSelect != selectMode) {
-                groupShowsSelect = selectMode
+            if (groupShowsSelect != selection.active) {
+                groupShowsSelect = selection.active
                 groupText.alpha = 0f
                 AnimationSystem.fade(groupText, 1f)
             }
-            if (selectMode) {
-                val n = selectedIds.size
+            if (selection.active) {
+                val n = selection.count
                 groupText.text = "Đã chọn $n"
                 groupPill.isClickable = false
                 groupPill.contentDescription = "Đã chọn $n tab"
@@ -562,7 +561,7 @@ class TabSwitcherController(
 
         // Viền thẻ: chế độ thường = tab đang xem; chế độ chọn = các tab đã chọn.
         fun strokeFor(t: TabManager.Tab): Pair<Int, Int> {
-            val highlighted = if (selectMode) t.id in selectedIds else t.isActive
+            val highlighted = if (selection.active) t.id in selection else t.isActive
             return Pair(if (highlighted) 2 else 1, if (highlighted) accentColor else GlassSystem.pageDividerColor())
         }
 
@@ -620,9 +619,7 @@ class TabSwitcherController(
         }
 
         fun releaseClosedThumbnail(tab: TabManager.Tab) {
-            tab.thumbnail?.takeUnless { it.isRecycled }?.recycle()
-            tab.thumbnail = null
-            tab.thumbnailUrl = null
+            tab.releasePreview()
         }
 
         // Wait for all in-flight exits before one FLIP repack. A search/group/tone rebuild
@@ -672,9 +669,7 @@ class TabSwitcherController(
                     // Đóng private tab cuối cùng sẽ kết thúc phiên và quay về nhóm tab thường.
                     onCloseTab(tab)
                     card.postDelayed({
-                        tab.thumbnail?.takeUnless { it.isRecycled }?.recycle()
-                        tab.thumbnail = null
-                        tab.thumbnailUrl = null
+                        tab.releasePreview()
                     }, 450L)
                 } else {
                     // Giống Safari: tab thường cuối cùng được thay bằng một tab mới.
@@ -801,8 +796,8 @@ class TabSwitcherController(
                     setMargins(0, dp(7), dp(7), 0)
                 })
                 selectDots[tab.id] = dot
-                styleDot(dot, selectMode && tab.id in selectedIds)
-                if (selectMode) {
+                styleDot(dot, selection.active && tab.id in selection)
+                if (selection.active) {
                     close.visibility = View.INVISIBLE
                     close.alpha = 0f
                 } else {
@@ -836,7 +831,7 @@ class TabSwitcherController(
                 cardViews[tab.id] = card
                 card.setOnClickListener {
                     if (closing || tab.id in closingIds) return@setOnClickListener
-                    if (selectMode) {
+                    if (selection.active) {
                         onCardToggle(tab)
                         return@setOnClickListener
                     }
@@ -1424,7 +1419,7 @@ class TabSwitcherController(
 
         // Header chế độ chọn: viên Nhóm thẻ hiện "Đã chọn N"; nút chọn tất cả (chỗ ba chấm) đặc khi đã chọn hết.
         fun updateSelectHeader() {
-            val n = selectedIds.size
+            val n = selection.count
             updateGroupPill()
             searchPill.setAllSelected(n > 0 && n >= tabManager.getCurrentTabs().size)
         }
@@ -1434,10 +1429,10 @@ class TabSwitcherController(
             for (t in tabManager.getCurrentTabs()) {
                 val close = closeViews[t.id]
                 val dot = selectDots[t.id]
-                if (selectMode) {
+                if (selection.active) {
                     close?.let { v ->
                         if (v.visibility == View.VISIBLE) {
-                            AnimationSystem.fade(v, 0f) { if (selectMode) v.visibility = View.INVISIBLE }
+                            AnimationSystem.fade(v, 0f) { if (selection.active) v.visibility = View.INVISIBLE }
                         }
                     }
                     dot?.let { v ->
@@ -1446,12 +1441,12 @@ class TabSwitcherController(
                             v.visibility = View.VISIBLE
                         }
                         AnimationSystem.fade(v, 1f)
-                        styleDot(v, t.id in selectedIds)
+                        styleDot(v, t.id in selection)
                     }
                 } else {
                     dot?.let { v ->
                         if (v.visibility == View.VISIBLE) {
-                            AnimationSystem.fade(v, 0f) { if (!selectMode) v.visibility = View.GONE }
+                            AnimationSystem.fade(v, 0f) { if (!selection.active) v.visibility = View.GONE }
                         }
                     }
                     close?.let { v ->
@@ -1465,9 +1460,8 @@ class TabSwitcherController(
         }
 
         fun exitSelectMode(animate: Boolean = true) {
-            if (!selectMode) return
-            selectMode = false
-            selectedIds.clear()
+            if (!selection.active) return
+            selection.exit()
             dismissPopup(false)
             searchPill.exitSelectMode(animate)
             morphAddButton(false)
@@ -1475,11 +1469,10 @@ class TabSwitcherController(
         }
 
         onSelectRequested = {
-            if (!selectMode && !closing && popupCard == null) {
+            if (!selection.active && !closing && popupCard == null) {
                 searchPill.hideKeyboard()
                 dismissGroupMenu(false)
-                selectMode = true
-                selectedIds.clear()
+                selection.enter()
                 searchPill.enterSelectMode()
                 morphAddButton(true)
                 applySelectUi()
@@ -1487,21 +1480,16 @@ class TabSwitcherController(
         }
 
         onCardToggle = { tab ->
-            if (!selectedIds.add(tab.id)) selectedIds.remove(tab.id)
-            selectDots[tab.id]?.let { styleDot(it, tab.id in selectedIds) }
+            selection.toggle(tab.id)
+            selectDots[tab.id]?.let { styleDot(it, tab.id in selection) }
             refreshCards()
             updateSelectHeader()
         }
 
         onSelectAllRequested = {
             val current = tabManager.getCurrentTabs()
-            if (selectedIds.size >= current.size) {
-                selectedIds.clear()
-            } else {
-                selectedIds.clear()
-                current.forEach { selectedIds.add(it.id) }
-            }
-            for (t in current) selectDots[t.id]?.let { styleDot(it, t.id in selectedIds) }
+            selection.toggleAll(current.map { it.id })
+            for (t in current) selectDots[t.id]?.let { styleDot(it, t.id in selection) }
             refreshCards()
             updateSelectHeader()
         }
@@ -1509,7 +1497,7 @@ class TabSwitcherController(
         // Xóa các tab đã chọn: xóa hết tab của nhóm thì thay bằng một tab trống mới (như đóng tab cuối); còn lại
         // thì các thẻ co lại rồi lưới trượt lấp chỗ. Toast "Hoàn tác" chung do Activity hiện.
         fun deleteSelected() {
-            val ids = selectedIds.toSet()
+            val ids = selection.snapshot()
             val inView = tabManager.getCurrentTabs()
             val tabs = inView.filter { it.id in ids }
             if (tabs.isEmpty()) return
@@ -1518,9 +1506,7 @@ class TabSwitcherController(
                     onCloseTabs(tabs)
                     container.postDelayed({
                         tabs.forEach { t ->
-                            t.thumbnail?.takeUnless { it.isRecycled }?.recycle()
-                            t.thumbnail = null
-                            t.thumbnailUrl = null
+                            t.releasePreview()
                         }
                     }, 450L)
                 } else {
@@ -1540,7 +1526,7 @@ class TabSwitcherController(
         }
 
         fun moveSelectedToGroup(groupId: Long) {
-            val ids = selectedIds.toSet()
+            val ids = selection.snapshot()
             val name = tabManager.getGroups().firstOrNull { it.id == groupId }?.name ?: return
             val moving = tabManager.getCurrentTabs().count { it.id in ids && it.groupId != groupId }
             if (moving == 0) {
@@ -1589,7 +1575,7 @@ class TabSwitcherController(
         onMoreClicked = {
             val anchor = selectMenuAnchor
             if (anchor != null && popupCard == null) {
-                if (selectedIds.isEmpty()) {
+                if (selection.count == 0) {
                     toast("Chưa chọn tab nào")
                 } else {
                     val fg = GlassSystem.pagePrimaryText()
@@ -1623,7 +1609,7 @@ class TabSwitcherController(
             when {
                 popupCard != null -> dismissPopup()
                 groupCard != null -> dismissGroupMenu()
-                selectMode -> exitSelectMode()
+                selection.active -> exitSelectMode()
                 searchPill.isOpen -> searchPill.collapse()
                 else -> dismissAnimated()
             }
@@ -1664,9 +1650,9 @@ class TabSwitcherController(
                     dismissAnimated { onReopenClosedTab(entry) }
                 }
             },
-            longClickEnabled = { !selectMode }
+            longClickEnabled = { !selection.active }
         ) {
-            if (selectMode) {
+            if (selection.active) {
                 onMoreClicked()
             } else {
                 dismissAnimated { onCreateTab() }
@@ -1690,7 +1676,7 @@ class TabSwitcherController(
         morphAddButton = { toMore ->
             val shown = if (toMore) moreGlyph else plusGlyph
             val hidden = if (toMore) plusGlyph else moreGlyph
-            AnimationSystem.fade(hidden, 0f) { if (selectMode == toMore) hidden.visibility = View.INVISIBLE }
+            AnimationSystem.fade(hidden, 0f) { if (selection.active == toMore) hidden.visibility = View.INVISIBLE }
             AnimationSystem.scaleTo(hidden, 0.6f, 0.6f)
             shown.visibility = View.VISIBLE
             AnimationSystem.fade(shown, 1f)
@@ -1704,7 +1690,7 @@ class TabSwitcherController(
             val changed = onModeChange(isPrivate)
             if (changed) {
                 backdrop.ensureModeSnapshot()
-                if (selectMode) exitSelectMode(animate = false)
+                if (selection.active) exitSelectMode(animate = false)
                 dismissGroupMenu(false)
                 dismissPopup(false)
                 searchPill.collapse(animate = false)
@@ -1733,7 +1719,7 @@ class TabSwitcherController(
         })
         pillSlot.addView(countPill, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
 
-        val doneButton = createDoneButton { if (selectMode) exitSelectMode() else dismissAnimated() }
+        val doneButton = createDoneButton { if (selection.active) exitSelectMode() else dismissAnimated() }
         bottomBar.addView(doneButton, LinearLayout.LayoutParams(dp(52), dp(52)).apply {
             setMargins(dp(8), 0, dp(4), 0)
         })

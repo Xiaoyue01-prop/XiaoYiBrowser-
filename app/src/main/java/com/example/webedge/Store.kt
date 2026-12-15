@@ -1,7 +1,6 @@
 package com.example.webedge
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -11,7 +10,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.ByteArrayOutputStream
 
 enum class PermissionState { ASK, ALLOW, DENY }
 data class Entry(val title: String, val url: String, val time: Long, val desktop: Boolean = false)
@@ -49,59 +47,38 @@ class Store private constructor(context: Context) {
 
         private const val TAG = "Store"
         private const val CLOSED_TABS_KEY = "closed_tabs"
-        // Tab preview chỉ cần đủ nét để hiển thị trong lưới, không cần giữ ảnh gần full-resolution.
-        private const val MAX_PREVIEW_WIDTH_PX = 420
-        private const val MAX_PREVIEW_HEIGHT_PX = 900
         // Bấm × trên banner gợi ý Chế độ đọc đủ số lần này ở cùng một tên miền thì thôi gợi ý cho tên miền đó.
         private const val READER_HINT_MUTE_AFTER = 3
     }
     private val sp = context.getSharedPreferences("edge", Context.MODE_PRIVATE)
-    private val thumbnailDir = File(context.filesDir, "tab_thumbnails").apply { mkdirs() }
+    private val thumbnails = ThumbnailRepository(File(context.filesDir, "tab_thumbnails"))
+    private val tabIo = java.util.concurrent.Executors.newSingleThreadExecutor { work ->
+        Thread(work, "tab-persist").apply { isDaemon = true }
+    }
+    private val tabWriter = TabSnapshotWriter<TabSnapshot>(tabIo, ::persistTabSnapshot) { error ->
+        Log.w(TAG, "Tab persistence failed (${error.javaClass.simpleName})")
+    }
+    private var tabPublisher = 0L // Main-thread ownership across Activity recreation.
+    private var legacyMigrationRun = false // Writer only.
 
-    private val thumbnailStorage = ThumbnailStorage(thumbnailDir)
+    @androidx.annotation.MainThread
+    internal fun openTabPublisher(): Long = ++tabPublisher
 
-    internal fun migrateLegacyThumbnails() {
-        // Release the Store monitor between images so ordinary saves can interleave.
-        val ids = runCatching { thumbnailStorage.ids() }.getOrDefault(emptyList())
-        for (id in ids) synchronized(this) { thumbnailStorage.migrateLegacy(id) }
+    @androidx.annotation.MainThread
+    internal fun enqueueTabSnapshot(owner: Long, snapshot: TabSnapshot) {
+        if (owner == tabPublisher) tabWriter.submit(snapshot)
     }
 
-    private fun thumbnailFile(tabId: Long) = File(thumbnailDir, "tab_$tabId.jpg")
+    internal fun pendingTabSnapshot(): TabSnapshot? = tabWriter.latest
 
-    /** Đọc thumbnail ở kích thước vừa đủ cho lưới tab để tránh nạp hàng chục ảnh lớn vào RAM. */
-    private fun loadThumbnail(tabId: Long): Bitmap? = runCatching {
-        val jpeg = thumbnailStorage.load(tabId) ?: return@runCatching null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-
-        var sampleSize = 1
-        while (bounds.outWidth / sampleSize > MAX_PREVIEW_WIDTH_PX ||
-            bounds.outHeight / sampleSize > MAX_PREVIEW_HEIGHT_PX
-        ) {
-            sampleSize *= 2
-        }
-        val options = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.RGB_565
-            inScaled = false
-            inSampleSize = sampleSize
-        }
-        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options)
-    }.getOrNull()
-
-    /** Ghi thumbnail ra file riêng, dùng AtomicFile để tránh ảnh hỏng nếu app bị kill giữa lúc lưu. */
-    private fun saveThumbnail(tab: PersistedTab): Boolean {
-        val bitmap = tab.thumbnail?.takeUnless { it.isRecycled } ?: return false
-        return try {
-            val jpeg = ByteArrayOutputStream().use { output ->
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output))
-                output.toByteArray()
-            }
-            thumbnailStorage.save(tab.id, jpeg)
-            true
-        } catch (error: Exception) {
-            Log.w(TAG, "Không lưu được thumbnail cho tab ${tab.id}", error)
-            false
+    private fun persistTabSnapshot(snapshot: TabSnapshot, retry: () -> Boolean) {
+        var result = saveTabs(snapshot)
+        if (result == TabSaveResult.RETRY && retry()) result = saveTabs(snapshot)
+        // Preserve pending state after a bounded retry; never retry unreadable protected data.
+        check(result == TabSaveResult.COMMITTED) { "Tab snapshot not fully committed: $result" }
+        if (!legacyMigrationRun && retry()) {
+            legacyMigrationRun = true
+            for (id in thumbnails.legacyCandidates()) thumbnails.migrateLegacy(id)
         }
     }
 
@@ -302,61 +279,61 @@ class Store private constructor(context: Context) {
         get() = LandscapeDockPreference.fromStored(sp.getString("landscape_dock_side", null))
         set(value) { sp.edit().putString("landscape_dock_side", value.name).apply() }
 
-    @Synchronized
-    fun saveTabs(tabs: List<PersistedTab>) {
-        if (ProtectedRecords.failed || !ProtectedRecords.readable(sp, "saved_tabs")) return
-        val savedTabs = tabs.takeLast(100)
-        val previousVersions = runCatching {
+    private data class SavedPreview(val version: Long, val url: String)
+    private enum class TabSaveResult { COMMITTED, RETRY, BLOCKED }
+
+    /** The writer owns thumbnail reads/writes and publishes tab and group metadata together. */
+    private fun saveTabs(snapshot: TabSnapshot): TabSaveResult {
+        if (ProtectedRecords.failed || !ProtectedRecords.readable(sp, "saved_tabs")) return TabSaveResult.BLOCKED
+        val previous = runCatching {
+            ProtectedRecords.read(sp, "tab_groups")
             val old = JSONArray(ProtectedRecords.read(sp, "saved_tabs") ?: "[]")
-            buildMap<Long, Long> {
+            buildMap {
                 for (i in 0 until old.length()) {
                     val item = old.optJSONObject(i) ?: continue
-                    put(item.optLong("id"), item.optLong("thumbnailVersion", 0L))
+                    put(item.optLong("id"), SavedPreview(item.optLong("thumbnailVersion", 0L), item.optString("thumbnailUrl", "")))
                 }
             }
-        }.getOrElse { return }
-        if (ProtectedRecords.failed) return
+        }.getOrElse { return TabSaveResult.BLOCKED }
 
-        // Ghi các thumbnail mới trước metadata để JSON không trỏ tới ảnh chưa được tạo xong.
-        val savedVersions = mutableMapOf<Long, Long>()
-        for (tab in savedTabs) {
-            val imageFile = thumbnailFile(tab.id)
-            val hasBitmap = tab.thumbnail?.isRecycled == false
-            val oldVersion = previousVersions[tab.id] ?: 0L
-            val versionToKeep = if (hasBitmap &&
-                    (tab.thumbnailVersion != oldVersion || !imageFile.exists())) {
-                        if (saveThumbnail(tab)) tab.thumbnailVersion else oldVersion
-            } else {
-                oldVersion
-            }
-            savedVersions[tab.id] = versionToKeep
-        }
-
+        var thumbnailFailed = false
         val arr = JSONArray()
-        for (tab in savedTabs) {
-            arr.put(
-                JSONObject()
-                    .put("id", tab.id)
-                    .put("url", tab.url)
-                    .put("title", tab.title)
-                    .put("active", tab.isActive)
-                    .put("thumbnailUrl", tab.thumbnailUrl)
-                    .put("thumbnailVersion", savedVersions[tab.id] ?: 0L)
-                    .put("desktop", tab.desktop)
-                    .put("group", tab.groupId)
-            )
+        val retainedPreviews = mutableMapOf<Long, Long>()
+        for (tab in snapshot.tabs) {
+            val old = previous[tab.id] ?: SavedPreview(0L, "")
+            var preview = old
+            if (tab.thumbnail?.isRecycled == false &&
+                (tab.thumbnailVersion != old.version || !thumbnails.exists(tab.id, old.version))) {
+                if (thumbnails.save(tab.id, old.version, tab.thumbnailVersion, tab.thumbnail)) {
+                    preview = SavedPreview(tab.thumbnailVersion, tab.thumbnailUrl)
+                } else {
+                    thumbnailFailed = true
+                }
+            }
+            retainedPreviews[tab.id] = preview.version
+            arr.put(JSONObject()
+                .put("id", tab.id)
+                .put("url", tab.url)
+                .put("title", tab.title)
+                .put("active", tab.isActive)
+                .put("thumbnailUrl", preview.url)
+                .put("thumbnailVersion", preview.version)
+                .put("desktop", tab.desktop)
+                .put("group", tab.groupId))
         }
-        if (!ProtectedRecords.write(sp, mapOf("saved_tabs" to arr.toString()))) return
-
-        // Dọn thumbnail của những tab đã đóng, tránh thư mục ảnh phình to theo thời gian.
-        val activeIds = savedTabs.mapTo(mutableSetOf()) { it.id }
-        thumbnailDir.listFiles()?.forEach { file ->
-            val id = file.name.removePrefix("tab_").substringBefore('.').toLongOrNull()
-            if (id != null && id !in activeIds) file.delete()
+        val groups = JSONArray()
+        for (group in snapshot.groups) groups.put(JSONObject().put("id", group.id).put("name", group.name))
+        if (!ProtectedRecords.write(sp, mapOf("saved_tabs" to arr.toString(), "tab_groups" to groups.toString()),
+                durableTabs = true)) {
+            return if (ProtectedRecords.failed) TabSaveResult.BLOCKED else TabSaveResult.RETRY
         }
+        // Disk metadata is confirmed. Old versions and closed-tab images are now disposable.
+        thumbnails.prune(retainedPreviews)
+        return if (thumbnailFailed) TabSaveResult.RETRY else TabSaveResult.COMMITTED
     }
-    @Synchronized
-    fun loadTabs(): List<PersistedTab> {
+
+    @androidx.annotation.MainThread
+    internal fun loadTabs(): List<PersistedTab> {
         val arr = ProtectedRecords.readArray(sp, "saved_tabs", strictSchema = true)
         val result = mutableListOf<PersistedTab>()
         for (i in 0 until arr.length()) {
@@ -367,7 +344,9 @@ class Store private constructor(context: Context) {
                     url = obj.optString("url", ""),
                     title = obj.optString("title", ""),
                     isActive = obj.optBoolean("active", false),
-                    thumbnail = obj.optLong("id", 0L).takeIf { it > 0L }?.let(::loadThumbnail),
+                    thumbnail = obj.optLong("id", 0L).takeIf { it > 0L }?.let { id ->
+                        thumbnails.load(id, obj.optLong("thumbnailVersion", 0L))
+                    },
                     thumbnailUrl = obj.optString("thumbnailUrl", ""),
                     thumbnailVersion = obj.optLong("thumbnailVersion", 0L),
                     desktop = obj.optBoolean("desktop", false),
@@ -378,15 +357,8 @@ class Store private constructor(context: Context) {
         return result
     }
 
-    /** Danh sách nhóm tab (gồm cả nhóm mặc định để giữ tên người dùng đặt). */
-    @Synchronized
-    fun saveTabGroups(groups: List<TabManager.Group>) {
-        val arr = JSONArray()
-        for (g in groups) arr.put(JSONObject().put("id", g.id).put("name", g.name))
-        ProtectedRecords.write(sp, mapOf("tab_groups" to arr.toString()))
-    }
-
-    fun loadTabGroups(): List<TabManager.Group> {
+    @androidx.annotation.MainThread
+    internal fun loadTabGroups(): List<TabManager.Group> {
         val arr = ProtectedRecords.readArray(sp, "tab_groups", strictSchema = true)
         val out = mutableListOf<TabManager.Group>()
         for (i in 0 until arr.length()) {
@@ -397,7 +369,11 @@ class Store private constructor(context: Context) {
         }
         return out
     }
-    fun list(key: String): MutableList<Entry> {
+    /** Return a snapshot to UI consumers. The entry cache and its mutators are main-thread confined. */
+    @androidx.annotation.MainThread
+    fun list(key: String): List<Entry> = mutableEntries(key).toList()
+
+    private fun mutableEntries(key: String): MutableList<Entry> {
         // ✅ Có trong cache thì lấy luôn, khỏi đọc lại từ ổ cứng
         listCache[key]?.let { return it }
         val arr = ProtectedRecords.readArray(sp, key, strictSchema = true)
@@ -435,7 +411,7 @@ class Store private constructor(context: Context) {
     }
     fun addHistory(title: String, url: String): Entry? {
         if (url.isBlank() || url.startsWith("about:") || HomePage.isHome(url)) return null
-        val l = list("history")
+        val l = mutableEntries("history")
         if (ProtectedRecords.failed) return null
         val entry = Entry(title.ifBlank { url }, url, System.currentTimeMillis())
         if (l.isNotEmpty() && l[0].url == url) {
@@ -452,7 +428,7 @@ class Store private constructor(context: Context) {
         return entry
     }
     fun remove(key: String, url: String) {
-        val l = list(key)
+        val l = mutableEntries(key)
         if (ProtectedRecords.failed) return
         l.removeAll { it.url == url }
         when (key) {
@@ -481,14 +457,14 @@ class Store private constructor(context: Context) {
     /** Ghi một tab thường vừa đóng lên đầu danh sách; trùng URL thì đẩy lên đầu thay vì thêm mục mới. */
     fun addClosedTab(title: String, url: String, desktop: Boolean) {
         if (url.isBlank() || url.startsWith("about:") || HomePage.isHome(url)) return
-        val l = list(CLOSED_TABS_KEY)
+        val l = mutableEntries(CLOSED_TABS_KEY)
         if (ProtectedRecords.failed) return
         l.removeAll { it.url == url }
         l.add(0, Entry(title.ifBlank { url }, url, System.currentTimeMillis(), desktop))
         while (l.size > Constants.CLOSED_TABS_MAX) l.removeAt(l.size - 1)
         save(CLOSED_TABS_KEY, l)
     }
-    fun closedTabs(): List<Entry> = list(CLOSED_TABS_KEY).toList()
+    fun closedTabs(): List<Entry> = list(CLOSED_TABS_KEY)
     /** Bỏ một mục khỏi danh sách (sau khi đã mở lại, để không bị lặp). */
     fun removeClosedTab(url: String) = remove(CLOSED_TABS_KEY, url)
     fun clearClosedTabs() {
@@ -498,7 +474,7 @@ class Store private constructor(context: Context) {
     fun isBookmarked(url: String): Boolean = list("bookmarks").any { it.url == url }
     // Trả về true nếu sau khi bấm thì trang đã được thêm vào dấu trang
     fun toggleBookmark(title: String, url: String): Boolean {
-        val l = list("bookmarks")
+        val l = mutableEntries("bookmarks")
         if (ProtectedRecords.failed) return l.any { it.url == url }
         val idx = l.indexOfFirst { it.url == url }
         return if (idx >= 0) {

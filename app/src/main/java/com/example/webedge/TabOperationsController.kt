@@ -16,6 +16,11 @@ class TabOperationsController(
     /** Hiện toast kèm nút Hoàn tác; [Entry] là tab cần mở lại nếu người dùng bấm. */
     private val showUndoClosed: (Entry) -> Unit = {}
 ) {
+    internal fun activateExistingTab(tab: TabManager.Tab) {
+        captureActiveTab()
+        activateTab(tab)
+    }
+
     fun createNewTab(): TabManager.Tab {
         val tab = tabManager.addNew(title = "Tab mới")
         activateTab(tab)

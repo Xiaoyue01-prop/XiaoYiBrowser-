@@ -70,7 +70,7 @@ class PhaseOnePolicyTest(unittest.TestCase):
         self.assertLess(guard.end(), enqueue.index("DownloadManager.Request(uri)"))
         self.assertNotIn('scheme != "http" && scheme != "https"', source.split("val pageUrl =", 1)[0])
         self.assertEqual(ET.parse(MAIN / "AndroidManifest.xml").find("application").get(ANDROID + "usesCleartextTraffic"), "true")
-        self.assertIn("WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE", kotlin("WebUtils"))
+        self.assertIn("WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE", kotlin("WebViewPolicy"))
 
 
 if __name__ == "__main__":

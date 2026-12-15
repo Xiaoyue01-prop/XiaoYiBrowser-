@@ -96,11 +96,13 @@ internal object ProtectedRecords {
 
     /** Keep related sync values atomic, like the original Store. Explicit removals are only for disconnect. */
     fun write(sp: SharedPreferences, records: Map<String, String>, remove: Set<String> = emptySet(),
-              extras: (SharedPreferences.Editor) -> Unit = {}): Boolean = synchronized(lock) {
+              durableTabs: Boolean = false, extras: (SharedPreferences.Editor) -> Unit = {}): Boolean = synchronized(lock) {
         try {
             check(!failed)
             require(records.keys.all { it in names } && remove.all { it in names })
             require(records.keys.intersect(remove).isEmpty())
+            // Only the tab writer may request a synchronous durability acknowledgement.
+            require(!durableTabs || (records.keys == setOf("saved_tabs", "tab_groups") && remove.isEmpty()))
             validateSyncBinding(sp)
             val enabled = active(sp)
             val dataKey = if (enabled) key(sp, verifyWrapper = true) else null
@@ -108,14 +110,21 @@ internal object ProtectedRecords {
             for (name in records.keys + remove) validateExisting(sp, name)
             val editor = sp.edit()
             for ((name, value) in records) {
-                if (dataKey != null) RecordSchema.validate(name, value)
+                if (dataKey != null || durableTabs) RecordSchema.validate(name, value)
                 else RecordSchema.validateSyntax(value)
                 editor.putString(name, if (dataKey != null) RecordWritePolicy.sealVerified(dataKey, name, value) else value)
             }
             for (name in remove) editor.remove(name)
             extras(editor)
-            editor.apply() // same asynchronous durability semantics as the original Store
-            true
+            if (durableTabs) {
+                // commit(false) can publish to RAM without confirming disk. Do not prune
+                // previews or clear the writer snapshot. A bounded retry may write again.
+                // The existing protection lock stays held to serialize with key migration.
+                editor.commit()
+            } else {
+                editor.apply() // preserve asynchronous semantics for other records
+                true
+            }
         } catch (e: Exception) { markFailure(e); false }
     }
 

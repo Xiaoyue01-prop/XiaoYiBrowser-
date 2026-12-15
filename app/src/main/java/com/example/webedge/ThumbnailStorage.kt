@@ -13,12 +13,17 @@ internal class ThumbnailStorage(private val directory: File) {
     private companion object {
         const val PROVIDER = "AndroidKeyStore"
         const val ALIAS = "summit.security.thumbnails.v1"
-        val FILE_NAME = Regex("tab_([0-9]+)\\.jpg(?:\\.bak|\\.new)?")
     }
-    private fun file(id: Long) = AtomicFile(File(directory, "tab_$id.jpg"))
-    fun ids() = checkNotNull(directory.listFiles()).mapNotNull {
-        FILE_NAME.matchEntire(it.name)?.groupValues?.get(1)?.toLongOrNull()
+    private fun file(ref: PreviewFileKey) = AtomicFile(File(directory, ref.name))
+    private fun file(id: Long) = file(PreviewFileKey(id))
+    private fun refs() = checkNotNull(directory.listFiles()).mapNotNull {
+        PreviewFileKey.parse(it.name)
     }.distinct()
+    fun ids() = refs().filter { it.version == null }.map { it.id }
+    private fun exists(ref: PreviewFileKey): Boolean = file(ref).baseFile.isFile ||
+        File(file(ref).baseFile.path + ".bak").isFile
+    fun exists(id: Long, version: Long): Boolean =
+        exists(PreviewFileKey(id, version)) || exists(PreviewFileKey(id))
     private fun read(file: AtomicFile): ByteArray? = try {
         file.openRead().use(ThumbnailCipher::readBounded)
     } catch (e: java.io.FileNotFoundException) {
@@ -30,7 +35,9 @@ internal class ThumbnailStorage(private val directory: File) {
         if (store.containsAlias(ALIAS)) return checkNotNull(store.getKey(ALIAS, null) as? SecretKey)
         check(create)
         // Do not recreate a missing key while there are unreadable/encrypted cache files.
-        check(ids().all { id -> read(file(id))?.let(ThumbnailCipher::isLegacy) != false })
+        check(refs().all { ref ->
+            read(file(ref))?.let { ref.version == null && ThumbnailCipher.isLegacy(it) } != false
+        })
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).apply {
             init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setKeySize(256)
@@ -40,15 +47,34 @@ internal class ThumbnailStorage(private val directory: File) {
                 .build())
         }.generateKey()
     }
-    fun load(id: Long): ByteArray? {
-        val raw = read(file(id)) ?: return null
-        return if (ThumbnailCipher.isLegacy(raw)) raw else ThumbnailCipher.open(key(false), id, raw)
+    private fun load(ref: PreviewFileKey): ByteArray? {
+        val raw = read(file(ref)) ?: return null
+        return if (ref.version == null && ThumbnailCipher.isLegacy(raw)) raw
+        else ThumbnailCipher.open(key(false), ref.id, raw, ref.version)
     }
-    fun save(id: Long, jpeg: ByteArray) {
-        val target = file(id)
+    fun load(id: Long, version: Long): ByteArray? =
+        load(PreviewFileKey(id, version)) ?: load(PreviewFileKey(id))
+
+    /** Materialize the old metadata's image before publishing any newer version. */
+    fun prepareVersioned(id: Long, previousVersion: Long) {
+        val legacy = PreviewFileKey(id)
+        val jpeg = load(legacy) ?: return
+        val previous = PreviewFileKey(id, previousVersion)
+        // A crash before deleting legacy is harmless: both paths contain the old image.
+        if (load(previous) == null) save(previous, jpeg)
+        file(legacy).delete()
+        // Never write a newer image while legacy fallback can still point to the old path.
+        check(!exists(legacy))
+    }
+    fun save(id: Long, jpeg: ByteArray) = save(PreviewFileKey(id), jpeg)
+    fun save(id: Long, version: Long, jpeg: ByteArray) = save(PreviewFileKey(id, version), jpeg)
+    private fun save(ref: PreviewFileKey, jpeg: ByteArray) {
+        if (!directory.isDirectory) check(directory.mkdirs() || directory.isDirectory)
+        val target = file(ref)
         val old = read(target)
-        if (old != null && !ThumbnailCipher.isLegacy(old)) ThumbnailCipher.open(key(false), id, old)
-        val encrypted = ThumbnailCipher.seal(key(true), id, jpeg)
+        if (old != null && !(ref.version == null && ThumbnailCipher.isLegacy(old)))
+            ThumbnailCipher.open(key(false), ref.id, old, ref.version)
+        val encrypted = ThumbnailCipher.seal(key(true), ref.id, jpeg, ref.version)
         val stream = target.startWrite()
         try {
             stream.write(encrypted)
@@ -59,6 +85,14 @@ internal class ThumbnailStorage(private val directory: File) {
         }
         // AtomicFile can log rename/sync failures rather than throw. Verify the published file.
         check(read(target)?.contentEquals(encrypted) == true)
+    }
+    /** Called only after a successful durable metadata commit. */
+    fun prune(active: Map<Long, Long>) {
+        if (!directory.isDirectory) return
+        for (ref in refs()) {
+            val version = active[ref.id]
+            if (version == null || (ref.version != null && ref.version != version)) file(ref).delete()
+        }
     }
     fun migrateLegacy(id: Long) {
         runCatching {

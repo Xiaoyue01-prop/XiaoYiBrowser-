@@ -131,7 +131,7 @@ class PopupWindowController(
         // Profile must be selected before reading settings, attaching clients or navigating.
         configureWebViewForSource(popup, source)
         val mainSettings = source.settings
-        popup.settings.applyBrowserDefaults()
+        popup.settings.applySummitProfile(WebViewProfile.POPUP)
         popup.settings.apply {
             useWideViewPort = mainSettings.useWideViewPort
             loadWithOverviewMode = mainSettings.loadWithOverviewMode

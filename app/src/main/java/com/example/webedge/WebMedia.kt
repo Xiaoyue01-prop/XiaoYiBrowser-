@@ -78,6 +78,19 @@ object WebMediaHub {
     /** Chạy một đoạn JS trong tab đang xem; Activity gán khi đang chạy. */
     @Volatile
     var jsRunner: ((String) -> Unit)? = null
+        private set
+
+    @androidx.annotation.MainThread
+    internal fun bindRunner(runner: (String) -> Unit) {
+        jsRunner = runner
+    }
+
+    @androidx.annotation.MainThread
+    internal fun unbindRunner(runner: (String) -> Unit): Boolean {
+        if (jsRunner !== runner) return false
+        jsRunner = null
+        return true
+    }
 
     val player: WebMediaPlayer by lazy { WebMediaPlayer() }
 }
@@ -241,9 +254,9 @@ class WebMediaController(private val activity: ComponentActivity) {
         WebMediaHub.player.clear()
     }
 
-    fun release() {
-        WebMediaHub.jsRunner = null
-        reset()
+    fun release(runner: (String) -> Unit) {
+        if (WebMediaHub.unbindRunner(runner)) reset()
+        else currentInfo = WebMediaInfo()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
     }

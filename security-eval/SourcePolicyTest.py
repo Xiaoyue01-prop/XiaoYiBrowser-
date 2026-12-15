@@ -37,9 +37,18 @@ class PolicyTest(unittest.TestCase):
         self.assertNotIn("confirmSsl", body)
 
     def test_local_resource_access(self):
-        settings = (SRC / "WebUtils.kt").read_text()
+        settings = (SRC / "WebViewPolicy.kt").read_text()
         for setting in ["allowContentAccess", "allowFileAccess"]:
-            self.assertIn(setting + " = false", settings)
+            assignment = setting + " = false"
+            self.assertIn(assignment, settings)
+            self.assertLess(settings.index(assignment), settings.index("if (!profile.interactive)"))
+        for source, profile in [
+            ("TabWebViewConfigurator", "MAIN_BROWSER"),
+            ("OverlayBrowserActivity", "OVERLAY_BROWSER"),
+            ("PopupWindowController", "POPUP"),
+            ("NotifyLocalCheck", "BACKGROUND_CHECKER"),
+        ]:
+            self.assertIn(f"applySummitProfile(WebViewProfile.{profile})", (SRC / f"{source}.kt").read_text())
 
     def test_profile_lifecycle(self):
         profile = (SRC / "PrivateProfileManager.kt").read_text()

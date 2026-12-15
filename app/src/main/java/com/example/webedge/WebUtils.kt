@@ -1,64 +1,18 @@
 package com.example.webedge
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
-import android.webkit.WebSettings
 import android.webkit.WebView
-import androidx.webkit.WebSettingsCompat
-import androidx.webkit.WebViewFeature
 import java.util.Locale
 
 // Tiện ích dùng chung cho WebView: cấu hình mặc định, user agent và mở link ngoài app.
 
-/** Cấu hình chung cho mọi WebView của app (tab chính và cửa sổ popup đăng nhập). */
-@SuppressLint("SetJavaScriptEnabled")
-fun WebSettings.applyBrowserDefaults() {
-    javaScriptEnabled = true
-    domStorageEnabled = true
-    databaseEnabled = true
-    setSupportMultipleWindows(true)
-    javaScriptCanOpenWindowsAutomatically = true
-    mediaPlaybackRequiresUserGesture = false
-    // Luôn dùng viewport meta của trang; đây là cấu hình quan trọng cho responsive layout.
-    useWideViewPort = true
-    loadWithOverviewMode = false
-    loadsImagesAutomatically = true
-    blockNetworkImage = false
-    // Cho phép pinch-to-zoom nhưng không hiện nút zoom nổi kiểu Android cũ.
-    setSupportZoom(true)
-    builtInZoomControls = true
-    displayZoomControls = false
-    // Giữ bảo vệ Chromium bật rõ ràng cho mọi tab, kể cả popup đăng nhập.
-    allowFileAccess = false
-    allowContentAccess = false
-    safeBrowsingEnabled = true
-    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-
-    // Never algorithmically darken website content. Pages without their own dark stylesheet
-    // keep the author's default canvas (normally white); Summit adapts native overlays separately.
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-        runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(this, false) }
-    }
-
-    // Summit renders its own glass context menu. Explicitly disable the WebView
-    // provider's built-in hyperlink menu so it cannot appear underneath/replace it.
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.HYPERLINK_CONTEXT_MENU_ITEMS)) {
-        runCatching {
-            WebSettingsCompat.setHyperlinkContextMenuItems(
-                this,
-                WebSettingsCompat.HYPERLINK_CONTEXT_MENU_DISABLED
-            )
-        }
-    }
-}
-
 /**
  * Context để dựng WebView. WebView lấy prefers-color-scheme từ isLightTheme của context lúc tạo, nên chế độ tối
- * dùng theme tối chỉ cho WebView; darkening thuật toán vẫn tắt ở [applyBrowserDefaults].
+ * dùng theme tối chỉ cho WebView; darkening thuật toán vẫn tắt ở [applySummitProfile].
  */
 fun Activity.webViewContext(dark: Boolean): android.content.Context =
     if (dark) android.view.ContextThemeWrapper(this, R.style.WebDarkTheme) else this

@@ -32,6 +32,35 @@ abstract class GenerateReleaseEdgeScript : Exec() {
     abstract val assetsDir: DirectoryProperty
 }
 
+abstract class GeneratePublicSuffixIndex : Exec() {
+    @get:OutputDirectory
+    abstract val assetsDir: DirectoryProperty
+}
+
+val publicSuffixSource = layout.projectDirectory.file("src/main/assets/public_suffix_list.dat")
+val publicSuffixCompiler = rootProject.layout.projectDirectory.file("tools/public-suffix/GeneratePublicSuffixIndex.java")
+val publicSuffixOutput = layout.buildDirectory.dir("generated/publicSuffix")
+val generatePublicSuffixIndex = tasks.register<GeneratePublicSuffixIndex>("generatePublicSuffixIndex") {
+    inputs.files(publicSuffixSource, publicSuffixCompiler)
+    assetsDir.set(publicSuffixOutput)
+    val javaName = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
+    executable = File(System.getProperty("java.home"), "bin/$javaName").absolutePath
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(publicSuffixCompiler.asFile.absolutePath, publicSuffixSource.asFile.absolutePath,
+            assetsDir.file("public_suffix_index.bin").get().asFile.absolutePath,
+            assetsDir.file("public_suffix_platform.dat").get().asFile.absolutePath)
+    })
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(generatePublicSuffixIndex, GeneratePublicSuffixIndex::assetsDir)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(generatePublicSuffixIndex)
+    systemProperty("summit.publicSuffixAssets", publicSuffixOutput.get().asFile.absolutePath)
+}
+
 val minifierDir = rootProject.layout.projectDirectory.dir("tools/edge-release")
 val installEdgeMinifier = tasks.register<Exec>("installEdgeMinifier") {
     workingDir(minifierDir.asFile)

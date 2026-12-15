@@ -954,10 +954,7 @@ internal class MenuController(
             }
             if (!tabManager.isPrivateMode && tabManager.getForWebView(host.web)?.isPrivate != true) {
                 item("Notify Me", Icons.BELL, true) {
-                    val url = host.currentUrl
-                    val title = host.web.title
-                    if (NotifyMeDraft.fromPage(url, null) != null) notifyMeSheet.showForPage(url, title)
-                    else notifyMeSheet.showDashboard(url, title)
+                    if (!showNotifyForActivePage()) notifyMeSheet.showDashboard(host.currentUrl, host.web.title)
                 }
             }
             item("Trang web máy tính", if (host.isDesktopMode()) Icons.CHECK else null, true) {
@@ -1523,6 +1520,14 @@ internal class MenuController(
         track.addView(larger, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         row.addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         return row
+    }
+
+    internal fun showNotifyForActivePage(): Boolean {
+        if (tabManager.isPrivateMode || tabManager.getForWebView(host.web)?.isPrivate == true) return false
+        val url = host.currentUrl
+        if (NotifyMeDraft.fromPage(url, null) == null) return false
+        notifyMeSheet.showForPage(url, host.web.title)
+        return true
     }
 
     private fun toggleBookmark() {

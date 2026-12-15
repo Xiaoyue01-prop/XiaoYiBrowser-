@@ -25,13 +25,15 @@ object AdBlocker {
     private val blockedRequestCount = AtomicLong(0L)
     private val blockedResourceHosts = ConcurrentHashMap.newKeySet<String>()
     private const val HOST_CACHE_MAX = 2000
+    private val EMPTY_BODY = ByteArray(0)
 
     // Các file danh sách trong assets/ (mỗi dòng một domain, # là chú thích). File thiếu thì bỏ qua.
     // tracker_domains.txt do tools/update_tracker_list.sh sinh ra; identity_resolution_domains.txt xem ghi chú trong file.
     private val LIST_FILES = listOf("adblock_domains.txt", "tracker_domains.txt", "identity_resolution_domains.txt")
 
     // Host của trang đang mở theo từng WebView; ghi từ luồng UI, đọc ở luồng nền của shouldInterceptRequest.
-    private val topHosts = Collections.synchronizedMap(WeakHashMap<WebView, String>())
+    private data class TopSite(val party: String?, val preferenceKey: String)
+    private val topSites = Collections.synchronizedMap(WeakHashMap<WebView, TopSite>())
 
     data class Stats(val blockedRequests: Long, val uniqueHosts: Int)
 
@@ -77,6 +79,7 @@ object AdBlocker {
                 }
             } catch (_: Exception) { }
         }
+        WebSiteIdentity.initialize(context.assets)
         blockedDomains = loaded
         hostCache.clear()
         initialized = true
@@ -85,18 +88,20 @@ object AdBlocker {
     /** Ghi nhớ host của trang đang mở (gọi từ luồng UI khi điều hướng khung chính). */
     fun onMainFrameNavigation(view: WebView, url: String?) {
         val host = url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
-        if (host.isNullOrBlank()) topHosts.remove(view) else topHosts[view] = host.lowercase().trimEnd('.')
+        if (host.isNullOrBlank()) topSites.remove(view) else {
+            topSites[view] = TopSite(WebSiteIdentity.party(host), LinkTrackingProtection.legacyAdBlockPreferenceKey(host))
+        }
     }
 
     fun forget(view: WebView) {
-        topHosts.remove(view)
+        topSites.remove(view)
     }
 
     /** Khoá "site" (tên miền đăng ký) của một URL, dùng cho công tắc tắt chặn theo site; null nếu không phải URL có host. */
     fun siteKey(url: String?): String? {
         val host = url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
         if (host.isNullOrBlank()) return null
-        return LinkTrackingProtection.registrableDomain(host)
+        return LinkTrackingProtection.legacyAdBlockPreferenceKey(host)
     }
 
     /**
@@ -107,22 +112,18 @@ object AdBlocker {
     fun shouldBlock(request: WebResourceRequest, view: WebView, isSiteDisabled: (String) -> Boolean): Boolean {
         if (request.isForMainFrame) return false
         val host = request.url.host ?: return false
-        val top = topHosts[view]
-        if (top != null) {
-            val topSite = LinkTrackingProtection.registrableDomain(top)
-            if (isSiteDisabled(topSite)) return false
-            if (LinkTrackingProtection.registrableDomain(host) == topSite) return false
-        }
-        if (!isAdHost(host)) return false
+        val top = topSites[view]
+        if (top != null && isSiteDisabled(top.preferenceKey)) return false
+        if (host.isEmpty()) return false
+        val normalizedHost = host.lowercase().trimEnd('.')
+        if (!isAdHost(normalizedHost)) return false
+        if (top?.party != null && WebSiteIdentity.party(host) == top.party) return false
         blockedRequestCount.incrementAndGet()
-        blockedResourceHosts.add(host.lowercase().trimEnd('.'))
+        blockedResourceHosts.add(normalizedHost)
         return true
     }
 
-    private fun isAdHost(rawHost: String?): Boolean {
-        if (rawHost.isNullOrEmpty()) return false
-        // Host có thể được biểu diễn với dấu chấm cuối theo chuẩn DNS; chuẩn hóa trước khi so khớp.
-        val host = rawHost.lowercase().trimEnd('.')
+    private fun isAdHost(host: String): Boolean {
         hostCache[host]?.let { return it }
         val result = matchesBlockedDomain(host)
         if (hostCache.size >= HOST_CACHE_MAX) hostCache.clear()
@@ -147,7 +148,7 @@ object AdBlocker {
     fun createEmptyResponse(): WebResourceResponse {
         return WebResourceResponse(
             "text/plain", "utf-8",
-            ByteArrayInputStream(ByteArray(0))
+            ByteArrayInputStream(EMPTY_BODY)
         )
     }
 }

@@ -48,7 +48,7 @@ internal class TabWebViewConfigurator(private val host: TabWebViewConfigHost) {
         val web = host.web
         val tab = host.tabManager.getForWebView(web) ?: host.tabManager.getActive() ?: return
         val url = web.url ?: tab.url
-        if (siteKey(url) == null || HomePage.isHome(url)) return
+        if (desktopModeSiteKey(url) == null || HomePage.isHome(url)) return
         web.stopLoading()
         tab.desktop = !tab.desktop
         applyDesktopMode(web, tab.desktop)
@@ -59,8 +59,8 @@ internal class TabWebViewConfigurator(private val host: TabWebViewConfigHost) {
     /** Desktop chỉ theo website đã bật trong tab. Đổi chế độ trước yêu cầu tài liệu mới. */
     fun prepareNavigation(view: WebView, destination: String, isRedirect: Boolean = false): String? {
         val tab = host.tabManager.getForWebView(view) ?: return null
-        val site = siteKey(destination) ?: return null
-        val leavingDesktop = tab.desktop && siteKey(tab.url) != site
+        val site = desktopModeSiteKey(destination) ?: return null
+        val leavingDesktop = tab.desktop && desktopModeSiteKey(tab.url) != site
         if (leavingDesktop) {
             view.stopLoading()
             tab.desktop = false
@@ -68,7 +68,7 @@ internal class TabWebViewConfigurator(private val host: TabWebViewConfigHost) {
         }
         // Chọn Mobile khi bắt đầu lượt vào YouTube. Để redirect, đăng nhập và lựa chọn app trong URL đi tiếp.
         if (!tab.desktop && !isRedirect && site == "youtube.com" &&
-            siteKey(view.url.orEmpty()) != site && Uri.parse(destination).getQueryParameter("app") == null) {
+            desktopModeSiteKey(view.url.orEmpty()) != site && Uri.parse(destination).getQueryParameter("app") == null) {
             val url = youtubeModeUrl(destination, false)
             if (url != destination) return url
         }
@@ -76,7 +76,7 @@ internal class TabWebViewConfigurator(private val host: TabWebViewConfigHost) {
     }
 
     fun applyViewportFallback(view: WebView, url: String) {
-        if (host.tabManager.getForWebView(view)?.desktop == true && siteKey(url) != null &&
+        if (host.tabManager.getForWebView(view)?.desktop == true && desktopModeSiteKey(url) != null &&
             !HomePage.isHome(url) && !desktopViewportHandlers.containsKey(view)) {
             view.evaluateJavascript(desktopViewport(view), null)
         }
@@ -121,7 +121,7 @@ internal class TabWebViewConfigurator(private val host: TabWebViewConfigHost) {
         settings.userAgentString = if (desktop) desktopUserAgent(mobileUa) else mobileUa
     }
 
-    private fun siteKey(url: String): String? {
+    private fun desktopModeSiteKey(url: String): String? {
         val uri = Uri.parse(url)
         val scheme = uri.scheme?.lowercase(Locale.ROOT)
         if (scheme != "https" && scheme != "http") return null
@@ -161,7 +161,7 @@ internal class TabWebViewConfigurator(private val host: TabWebViewConfigHost) {
         }
         view.setBackgroundColor(Color.WHITE)
         val settings = view.settings
-        settings.applyBrowserDefaults()
+        settings.applySummitProfile(WebViewProfile.MAIN_BROWSER)
         if (mobileUa.isBlank()) mobileUa = cleanMobileUserAgent(settings.userAgentString)
         host.privateProfileManager.configureCookies(view, tab.isPrivate)
         view.webViewClient = host.webViewClient

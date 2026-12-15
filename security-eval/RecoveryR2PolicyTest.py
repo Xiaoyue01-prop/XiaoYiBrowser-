@@ -6,22 +6,25 @@ SRC = ROOT / 'app/src/main/java/com/example/webedge'
 def src(name): return (SRC / (name + '.kt')).read_text()
 class R2Policy(unittest.TestCase):
     def test_encrypted_only_write(self):
-        s = src('ThumbnailStorage'); store = src('Store')
+        s = src('ThumbnailStorage'); thumbnails = src('ThumbnailRepository')
         self.assertIn('stream.write(encrypted)', s)
         self.assertLess(s.index('ThumbnailCipher.seal'), s.index('target.startWrite'))
         self.assertIn('target.failWrite(stream)', s)
-        self.assertIn('thumbnailStorage.save(tab.id, jpeg)', store)
-        self.assertIn('ByteArrayOutputStream()', store)
-        self.assertNotIn('BitmapFactory.decodeFile', store)
+        self.assertIn('thumbnailStorage.save(tabId, version, jpeg)', thumbnails)
+        self.assertIn('ByteArrayOutputStream()', thumbnails)
+        self.assertNotIn('BitmapFactory.decodeFile', thumbnails)
+        self.assertIn('thumbnails.save(tab.id, old.version, tab.thumbnailVersion, tab.thumbnail)', src('Store'))
     def test_missing_key_guard(self):
         s = src('ThumbnailStorage')
         self.assertIn('if (store.containsAlias(ALIAS))', s)
-        self.assertLess(s.index('check(ids().all'), s.index('KeyGenerator.getInstance'))
-        self.assertIn('ThumbnailCipher.open(key(false), id, old)', s)
+        self.assertLess(s.index('check(refs().all'), s.index('KeyGenerator.getInstance'))
+        self.assertIn('ThumbnailCipher.open(key(false), ref.id, old, ref.version)', s)
         self.assertIn('check(read(target)?.contentEquals(encrypted) == true)', s)
     def test_migration_background(self):
-        self.assertIn('io.execute { store.migrateLegacyThumbnails() }', src('TabPersistenceController'))
-        self.assertIn('synchronized(this) { thumbnailStorage.migrateLegacy(id) }', src('Store'))
+        self.assertIn('TabSnapshotWriter<TabSnapshot>(tabIo, ::persistTabSnapshot)', src('Store'))
+        self.assertIn('for (id in thumbnails.legacyCandidates()) thumbnails.migrateLegacy(id)', src('Store'))
+        self.assertIn('executor.execute(::drain)', src('TabSnapshotWriter'))
+        self.assertIn('thumbnailStorage.migrateLegacy(id)', src('ThumbnailRepository'))
         self.assertIn('if (ThumbnailCipher.isLegacy(raw)) save(id, raw)', src('ThumbnailStorage'))
     def test_backup_exclusion(self):
         root = ET.parse(ROOT / 'app/src/main/res/xml/summit_data_extraction_rules.xml')

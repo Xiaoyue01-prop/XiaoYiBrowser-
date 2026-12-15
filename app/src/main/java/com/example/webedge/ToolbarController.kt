@@ -33,7 +33,7 @@ import eightbitlab.com.blurview.BlurTarget
 /** Những gì [ToolbarController] cần từ Activity. */
 internal interface ToolbarHost {
     val web: WebView
-    val store: Store
+    val autoHideBar: Boolean
     val isNight: Boolean
     val density: Float
     val foreground: Int
@@ -612,7 +612,7 @@ internal class ToolbarController(
         if (!dockEdge.isSide) return
         if (reveal) {
             barHidden = DockLayout.railHidden(barHidden, requested = false,
-                autoHide = host.store.autoHideBar, blocked = !host.canChangeRailOnScroll)
+                autoHide = host.autoHideBar, blocked = !host.canChangeRailOnScroll)
         }
         updateRail(animate = false)
     }
@@ -1043,7 +1043,7 @@ internal class ToolbarController(
         if (reachMoving) return
         if (dockEdge.isSide) {
             val blocked = addressRailReturn.saved != null || !host.canChangeRailOnScroll
-            val hidden = DockLayout.railHidden(barHidden, hide, host.store.autoHideBar, blocked)
+            val hidden = DockLayout.railHidden(barHidden, hide, host.autoHideBar, blocked)
             if (hidden != barHidden) {
                 barHidden = hidden
                 updateRail(animate = true)
@@ -1051,7 +1051,7 @@ internal class ToolbarController(
             return
         }
         if (hide && searchMode) return
-        if (hide && !host.store.autoHideBar) return
+        if (hide && !host.autoHideBar) return
         if (hide == barHidden) return
         barHidden = hide
         AnimationSystem.scaleTo(

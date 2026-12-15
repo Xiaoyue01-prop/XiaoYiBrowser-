@@ -15,24 +15,25 @@ internal object ThumbnailCipher {
     fun isLegacy(bytes: ByteArray): Boolean = bytes.size in 3..MAX &&
         bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && bytes[2] == 0xff.toByte()
 
-    private fun aad(id: Long) = magic + id.toString().toByteArray(Charsets.US_ASCII)
-    fun seal(key: SecretKey, id: Long, jpeg: ByteArray): ByteArray {
+    private fun aad(id: Long, version: Long?) = magic +
+        (if (version == null) id.toString() else "$id:$version").toByteArray(Charsets.US_ASCII)
+    fun seal(key: SecretKey, id: Long, jpeg: ByteArray, version: Long? = null): ByteArray {
         require(isLegacy(jpeg))
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         // Android Keystore requires provider-generated IVs when encrypting.
         cipher.init(Cipher.ENCRYPT_MODE, key)
         check(cipher.iv.size == NONCE)
-        cipher.updateAAD(aad(id))
+        cipher.updateAAD(aad(id, version))
         return (magic + cipher.iv + cipher.doFinal(jpeg)).also {
-            check(open(key, id, it).contentEquals(jpeg))
+            check(open(key, id, it, version).contentEquals(jpeg))
         }
     }
-    fun open(key: SecretKey, id: Long, bytes: ByteArray): ByteArray {
+    fun open(key: SecretKey, id: Long, bytes: ByteArray, version: Long? = null): ByteArray {
         require(bytes.size in (magic.size + NONCE + TAG + 3)..(magic.size + NONCE + TAG + MAX))
         require(bytes.copyOfRange(0, magic.size).contentEquals(magic))
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, magic.size, NONCE))
-        cipher.updateAAD(aad(id))
+        cipher.updateAAD(aad(id, version))
         return cipher.doFinal(bytes, magic.size + NONCE, bytes.size - magic.size - NONCE).also {
             require(isLegacy(it))
         }

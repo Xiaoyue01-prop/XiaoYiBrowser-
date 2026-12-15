@@ -10,9 +10,9 @@ import android.content.Context
  * PageEdgeController điền thông số insets và vị trí toolbar vào mẫu JS.
  */
 internal object EdgeScript {
-    @Volatile private var cached: String? = null
+    @Volatile private var cached: EdgeScriptTemplate? = null
 
-    fun template(context: Context): String = cached ?: context.applicationContext.assets
-        .open("edge_script.js").bufferedReader().use { it.readText() }
+    fun template(context: Context): EdgeScriptTemplate = cached ?: context.applicationContext.assets
+        .open("edge_script.js").bufferedReader().use { EdgeScriptTemplate(it.readText()) }
         .also { cached = it }
 }

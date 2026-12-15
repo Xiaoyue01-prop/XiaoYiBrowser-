@@ -1,13 +1,11 @@
 package com.example.webedge
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +67,6 @@ internal object NotifyLocalCheck {
         return readPage(c, url, selector)
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     private suspend fun readPage(c: Context, url: String, selector: String): Page {
         val source = withContext(Dispatchers.IO) { c.assets.open("notify_local_read.js").bufferedReader().use { it.readText() } }
         val script = "($source)(${JSONObject.quote(selector)})"
@@ -77,17 +74,7 @@ internal object NotifyLocalCheck {
         return withContext(Dispatchers.Main) {
             val wv = WebView(c.applicationContext)
             try {
-                wv.settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    javaScriptCanOpenWindowsAutomatically = false
-                    setSupportMultipleWindows(false)
-                    blockNetworkImage = true
-                    mediaPlaybackRequiresUserGesture = true
-                    cacheMode = WebSettings.LOAD_DEFAULT
-                }
+                wv.settings.applySummitProfile(WebViewProfile.BACKGROUND_CHECKER)
                 var mainError: String? = null
                 wv.webViewClient = object : WebViewClient() {
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {

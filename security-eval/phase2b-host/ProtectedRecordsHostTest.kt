@@ -84,6 +84,27 @@ fun main(args: Array<String>) {
             check(!ProtectedRecords.write(prefs, mapOf("history" to "[]")))
             check(ProtectedRecords.failed && prefs.snapshot() == before)
         }
+        "tabs-commit-before", "tabs-commit-after" -> {
+            check(enable().healthy)
+            val records = mapOf("saved_tabs" to "[{}]", "tab_groups" to "[{}]")
+            prefs.commitMode = if (args.single() == "tabs-commit-before")
+                FakePreferences.Commit.FAIL_BEFORE_PUBLISH else FakePreferences.Commit.FAIL_AFTER_PUBLISH
+            check(!ProtectedRecords.write(prefs, records, durableTabs = true))
+            check(!ProtectedRecords.failed) // unconfirmed IO, not a failed authentication
+            prefs.commitMode = FakePreferences.Commit.OK
+            check(ProtectedRecords.write(prefs, records, durableTabs = true))
+            for ((name, value) in records) {
+                check(ProtectedRecords.read(prefs, name) == value)
+                check(prefs.getString(name, null)!!.startsWith(RecordCipher.PREFIX))
+            }
+        }
+        "tabs-key-loss" -> {
+            check(enable().healthy)
+            val before = prefs.snapshot()
+            AdaptiveSecurity.loseKey()
+            check(!ProtectedRecords.write(prefs, mapOf("saved_tabs" to "[]", "tab_groups" to "[]"), durableTabs = true))
+            check(ProtectedRecords.failed && prefs.snapshot() == before)
+        }
         "concurrent" -> {
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)

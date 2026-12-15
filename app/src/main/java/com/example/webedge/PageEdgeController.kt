@@ -3,6 +3,7 @@ package com.example.webedge
 import android.content.Context
 import android.view.View
 import android.webkit.WebView
+import androidx.annotation.MainThread
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
 
@@ -33,12 +34,15 @@ interface PageEdgeHost {
  * Chừa chỗ đầu/cuối trang cho các thanh nổi và chạy script xử lý thanh menu cố định của website.
  * Script gốc nằm ở assets/edge_script.js (xem [EdgeScript]).
  */
+@MainThread
 class PageEdgeController(
     private val context: Context,
     private val host: PageEdgeHost,
     private val bottomBarHeightDp: Int
 ) {
     private var injectionGeneration = 0L
+    private val webPosition = IntArray(2)
+    private val pillPosition = IntArray(2)
     // Chừa chỗ đầu/cuối trang cho các thanh và chạy script xử lý thanh menu cố định
     fun injectInsets() {
         val target = host.web ?: return
@@ -62,12 +66,9 @@ class PageEdgeController(
         ) { result ->
             if (result != "1" && !host.isDestroyed && target === host.web && generation == injectionGeneration) {
                 target.evaluateJavascript(
-                    EdgeScript.template(context).replace("%INSET%", insetCss.toString())
-                        .replace("%MODE%", mode)
-                        .replace("%BOTTOM%", bottom.toString())
-                        .replace("%SCROLL_BOTTOM%", scrollBottom.toString())
-                        .replace("%COMPACT%", shouldHideWebsiteBottomNav().toString())
-                        .replace("%PILL_METRICS%", metrics),
+                    EdgeScript.template(context).render(
+                        insetCss, mode, bottom, scrollBottom, shouldHideWebsiteBottomNav(), metrics
+                    ),
                     null
                 )
             }
@@ -110,12 +111,10 @@ class PageEdgeController(
             return "window.__edgePillX=(window.innerWidth||0)/2;window.__edgePillY=(window.innerHeight||0)-34;" +
                 "window.__edgePillW=(window.innerWidth||0)*0.40;window.__edgePillH=${bottomBarHeightDp * 0.62f};"
         }
-        val webPos = IntArray(2)
-        val pillPos = IntArray(2)
-        web.getLocationOnScreen(webPos)
-        pill.getLocationOnScreen(pillPos)
-        val x = (pillPos[0] + pill.width / 2f - webPos[0]) / d
-        val y = (pillPos[1] + pill.height / 2f - webPos[1]) / d
+        web.getLocationOnScreen(webPosition)
+        pill.getLocationOnScreen(pillPosition)
+        val x = (pillPosition[0] + pill.width / 2f - webPosition[0]) / d
+        val y = (pillPosition[1] + pill.height / 2f - webPosition[1]) / d
         val width = pill.width * 0.58f / d
         val height = pill.height * 0.62f / d
         return "window.__edgePillX=$x;window.__edgePillY=$y;" +
