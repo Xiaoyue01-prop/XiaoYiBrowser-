@@ -69,9 +69,9 @@ internal class AnchoredChoiceMenu(
             anchorRect.right.roundToInt(), anchorRect.bottom.roundToInt())
     }
 
-    private fun geometry(anchor: View): Geometry? {
+    private fun geometry(anchor: View, sourceHiddenByMorph: Boolean = false): Geometry? {
         if (!root.isAttachedToWindow || !target.isAttachedToWindow || !anchor.isShown ||
-            anchor.alpha <= 0f || root.width <= 0 || root.height <= 0 ||
+            (!sourceHiddenByMorph && anchor.alpha <= 0f) || root.width <= 0 || root.height <= 0 ||
             anchor.windowToken != root.windowToken) return null
         val visible = Rect()
         if (!anchor.getGlobalVisibleRect(visible)) return null
@@ -178,7 +178,10 @@ internal class AnchoredChoiceMenu(
         val observer = root.viewTreeObserver
         val handler = root.handler
         val layoutListener = ViewTreeObserver.OnPreDrawListener {
-            if (geometry(anchor) != initial) dismiss()
+            // The real-source morph intentionally makes the anchor transparent.
+            // Keep testing layout, insets, attachment and clipping during that handoff.
+            val hiddenByMorph = LiquidMotionEngine.isSourceHiddenBy(panel, anchor)
+            if (geometry(anchor, sourceHiddenByMorph = hiddenByMorph) != initial) dismiss()
             true
         }
         val detachListener = object : View.OnAttachStateChangeListener {
@@ -198,14 +201,17 @@ internal class AnchoredChoiceMenu(
         }
         panel.doOnLayout {
             if (this.panel !== panel || closing) return@doOnLayout
-            // A virtual origin leaves the control visible throughout the morph.
-            val sx = initial.rootX + (initial.anchor.left + initial.anchor.right) / 2f
-            val sy = initial.rootY + (initial.anchor.top + initial.anchor.bottom) / 2f
-            val r = dp(14).toFloat()
+            // The actual control is the seed. Hand off its press scale before the
+            // morph takes ownership so the two springs cannot fight over scale.
+            AnimationSystem.settlePressScaleForMorph(anchor)
             panel.alpha = 1f
-            LiquidMotionEngine.open(panel, origin = null, originRect = RectF(sx - r, sy - r, sx + r, sy + r),
+            val started = LiquidMotionEngine.open(panel, origin = anchor,
                 endCornerRadiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * density, springSpec = AnimationSystem.MENU_MORPH,
                 glass = blur, contentViews = { listOf<View>(scroll) }, contentStart = 0f, contentSpan = .25f)
+            if (!started) {
+                dismiss()
+                return@doOnLayout
+            }
             if (selected in labels.indices) scroll.post {
                 if (this.panel === panel) {
                     scroll.smoothScrollTo(0, (rows.getChildAt(selected).top - height / 3).coerceAtLeast(0))

@@ -256,6 +256,19 @@ object AnimationSystem {
         spring(view, DynamicAnimation.ALPHA, to, spec, onEnd = onEnd)
     }
 
+    /** Transfer only a returning press scale to a real-source morph. Static scale
+     * and unrelated animations remain untouched; the morph owns the next pop. */
+    internal fun settlePressScaleForMorph(view: View) {
+        if (isSpringingTo(view, DynamicAnimation.SCALE_X, 1f)) {
+            cancel(view, DynamicAnimation.SCALE_X)
+            view.scaleX = 1f
+        }
+        if (isSpringingTo(view, DynamicAnimation.SCALE_Y, 1f)) {
+            cancel(view, DynamicAnimation.SCALE_Y)
+            view.scaleY = 1f
+        }
+    }
+
     fun scaleTo(view: View, sx: Float, sy: Float = sx, spec: SpringSpec = SETTLE) {
         spring(view, DynamicAnimation.SCALE_X, sx, spec)
         spring(view, DynamicAnimation.SCALE_Y, sy, spec)

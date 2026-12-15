@@ -596,6 +596,10 @@ internal object LiquidMotionEngine {
         v.removeOnAttachStateChangeListener(pendingDetach)
     }
 
+    /** True only for the source whose hide lease is owned by this transition. */
+    fun isSourceHiddenBy(view: View, source: View): Boolean =
+        sessions[view]?.let { it.held && it.source?.get() === source } == true
+
     fun acceptsInput(v: View) =
         v !in pending && sessions[v]?.let { it.direction == 1f && it.p >= .9f } != false
 

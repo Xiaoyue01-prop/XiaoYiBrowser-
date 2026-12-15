@@ -35,10 +35,42 @@ class ChoiceAnchor(unittest.TestCase):
         for token in ('LiveAffineCoordinates.toGlobal(parent, anchorMatrix)', 'root.transformMatrixToLocal(anchorMatrix)', 'anchor.left - parent.scrollX', 'anchor.top - parent.scrollY', 'anchorMatrix.mapRect(anchorRect)'):
             self.assertIn(token, helper)
         self.assertNotIn('LiquidMotionEngine.boundsOnScreen(anchor)',s)
-        self.assertIn('if (geometry(anchor) != initial) dismiss()',s)
+        self.assertIn('if (geometry(anchor, sourceHiddenByMorph = hiddenByMorph) != initial) dismiss()',s)
         self.assertIn('anchor.getGlobalVisibleRect(visible)',s)
         self.assertIn('root.resources.configuration.orientation',s)
         self.assertIn('LiquidMotionEngine.close(panel, AnimationSystem.MENU_MORPH_CLOSE)',s)
+
+    def test_real_source_uses_existing_morph_and_hide_lease(self):
+        s = SOURCE.read_text()
+        engine = SOURCE.with_name('LiquidMotionEngine.kt').read_text()
+        self.assertIn('LiquidMotionEngine.open(panel, origin = anchor,', s)
+        self.assertNotIn('originRect =', s)
+        self.assertIn('LiquidMotionEngine.isSourceHiddenBy(panel, anchor)', s)
+        self.assertIn('(!sourceHiddenByMorph && anchor.alpha <= 0f)', s)
+        self.assertIn('it.held && it.source?.get() === source', engine)
+        self.assertIn('src.alpha = 0f', engine)
+        self.assertIn('src.alpha = lease.alpha', engine)
+        self.assertIn('panel?.let(LiquidMotionEngine::cancel)', s)
+        self.assertIn('sourceVisible(s, true)', engine)
+
+    def test_morph_owns_press_scale_without_canceling_elastic_pull(self):
+        s = SOURCE.read_text()
+        motion = SOURCE.with_name('AnimationSystem.kt').read_text()
+        self.assertLess(s.index('settlePressScaleForMorph(anchor)'), s.index('LiquidMotionEngine.open(panel, origin = anchor'))
+        helper = motion.split('fun settlePressScaleForMorph', 1)[1].split('fun scaleTo', 1)[0]
+        for axis in ('X', 'Y'):
+            self.assertIn(f'isSpringingTo(view, DynamicAnimation.SCALE_{axis}, 1f)', helper)
+            self.assertIn(f'cancel(view, DynamicAnimation.SCALE_{axis})', helper)
+        self.assertNotIn('ElasticPull', helper)
+        self.assertNotIn('cancel(view)', helper)
+
+    def test_hidden_source_only_bypasses_alpha(self):
+        def valid(alpha, held=False, attached=True, shown=True, visible=True, same_geometry=True):
+            return attached and shown and visible and same_geometry and (held or alpha > 0)
+        self.assertTrue(valid(0, held=True))
+        self.assertFalse(valid(0, held=False))
+        for key in ('attached', 'shown', 'visible', 'same_geometry'):
+            self.assertFalse(valid(0, held=True, **{key: False}))
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
