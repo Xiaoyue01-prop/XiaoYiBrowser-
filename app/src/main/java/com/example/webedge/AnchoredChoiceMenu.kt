@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.content.Context
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.text.TextUtils
@@ -45,13 +46,36 @@ internal class AnchoredChoiceMenu(
 
     private fun dp(n: Int) = (n * density + .5f).toInt()
 
+    // Placement follows layout, not the source button's press/rebound transform.
+    // Mapping its parent in float coordinates avoids subtracting a fractional pivot
+    // offset from getLocationOnScreen()'s already-rounded integer coordinates.
+    private val anchorMatrix = Matrix()
+    private val anchorRect = RectF()
+
+    private fun layoutAnchorBounds(anchor: View): Bounds? {
+        val parent = anchor.parent as? View ?: return null
+        if (anchor.width <= 0 || anchor.height <= 0) return null
+        anchorMatrix.reset()
+        LiveAffineCoordinates.toGlobal(parent, anchorMatrix)
+        root.transformMatrixToLocal(anchorMatrix)
+        anchorRect.set(
+            (anchor.left - parent.scrollX).toFloat(),
+            (anchor.top - parent.scrollY).toFloat(),
+            (anchor.right - parent.scrollX).toFloat(),
+            (anchor.bottom - parent.scrollY).toFloat()
+        )
+        anchorMatrix.mapRect(anchorRect)
+        return Bounds(anchorRect.left.roundToInt(), anchorRect.top.roundToInt(),
+            anchorRect.right.roundToInt(), anchorRect.bottom.roundToInt())
+    }
+
     private fun geometry(anchor: View): Geometry? {
         if (!root.isAttachedToWindow || !target.isAttachedToWindow || !anchor.isShown ||
             anchor.alpha <= 0f || root.width <= 0 || root.height <= 0 ||
             anchor.windowToken != root.windowToken) return null
         val visible = Rect()
         if (!anchor.getGlobalVisibleRect(visible)) return null
-        val bounds = LiquidMotionEngine.boundsOnScreen(anchor) ?: return null
+        val bounds = layoutAnchorBounds(anchor) ?: return null
 
         val insets = ViewCompat.getRootWindowInsets(root)
         val bars = insets?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -80,10 +104,8 @@ internal class AnchoredChoiceMenu(
             it.getLocationOnScreen(location)
             location[1] - rootY + dp(8)
         } ?: safe.top
-        return Geometry(safe, Bounds(
-            bounds.left.roundToInt() - rootX, bounds.top.roundToInt() - rootY,
-            bounds.right.roundToInt() - rootX, bounds.bottom.roundToInt() - rootY
-        ), surfaceTop, rootX, rootY, root.resources.configuration.orientation)
+        return Geometry(safe, bounds, surfaceTop, rootX, rootY,
+            root.resources.configuration.orientation)
     }
 
     /** A measured form uses the same sheet backdrop, origin morph and dismissal as a choice list. */
