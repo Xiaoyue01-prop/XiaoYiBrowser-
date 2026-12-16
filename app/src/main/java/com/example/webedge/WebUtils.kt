@@ -126,6 +126,13 @@ class SummitWebView(context: android.content.Context) : WebView(context) {
     internal var gripScrollObserver: ((SummitWebView) -> Unit)? = null
     internal var onGripSelection: (() -> Unit)? = null
 
+    internal var menuTabsDrawObserver: ((SummitWebView) -> Unit)? = null
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        if (MenuTabsTrace.ENABLED) menuTabsDrawObserver?.invoke(this)
+    }
+
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
         val observer = gripTouchObserver ?: return super.dispatchTouchEvent(event)
         val completing = event.actionMasked == android.view.MotionEvent.ACTION_UP

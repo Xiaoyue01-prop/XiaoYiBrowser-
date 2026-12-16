@@ -18,3 +18,19 @@ internal class MenuTabsPanel(activity: ComponentActivity, allowed: () -> Boolean
     fun status() = ""
     fun show() = Unit
 }
+
+// The ordinary variants never create a trace or install a frame observer.
+@Suppress("UNUSED_PARAMETER")
+internal class MenuTabsChromeTrace(
+    trace: MenuTabsTrace,
+    pill: android.view.View,
+    topFade: android.view.View,
+    coverAlpha: () -> Float?,
+    isCurrent: (SummitWebView) -> Boolean
+) {
+    fun attach(web: SummitWebView) = Unit
+    fun snapshot(source: String) = Unit
+    fun sample(state: String) = Unit
+    fun mark(event: String) = Unit
+    fun close() = Unit
+}

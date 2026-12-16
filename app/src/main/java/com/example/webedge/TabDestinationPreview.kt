@@ -26,6 +26,7 @@ internal class TabDestinationPreview(
     private val timeout = Runnable { clear { "timeout" } }
     private var trace: MenuTabsTrace? = null
     internal val hasLayer get() = layer != null
+    internal val coverAlpha get() = layer?.takeIf { it.isShown }?.alpha
     internal val handoffTrace get() = if (web != null) trace else null
 
     fun prepare(tab: TabManager.Tab, transition: MenuTabsTrace?) {

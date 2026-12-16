@@ -23,6 +23,7 @@ internal class PillBackdropSampler(
     private val activePage: () -> View?,
     private val pillIsAbsorbed: () -> Boolean,
     private val menuCard: () -> View?,
+    private val onBackdropTrace: ((String) -> Unit)? = null,
     private val onToneChanged: (Boolean) -> Unit
 ) : ViewTreeObserver.OnDrawListener {
     private val main = Handler(Looper.getMainLooper())
@@ -49,7 +50,10 @@ internal class PillBackdropSampler(
         framePending = false
         nextCopyAt = SystemClock.uptimeMillis() + SAMPLE_INTERVAL_MS
         val page = visiblePage()
-        if (page == null || !findStrip(page)) detector.update(null) else copy(page)
+        if (page == null || !findStrip(page)) {
+            detector.update(null)
+            if (MenuTabsTrace.ENABLED) onBackdropTrace?.invoke(if (page == null) "page_ineligible" else "no_clear_band")
+        } else copy(page)
     }
 
     init {
@@ -129,9 +133,18 @@ internal class PillBackdropSampler(
                         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
                         var sum = 0f
                         for (pixel in pixels) sum += GlassTonePalette.brightness(pixel)
-                        detector.update(sum / pixels.size)?.let(onToneChanged)
+                        val tone = detector.update(sum / pixels.size)
+                        if (MenuTabsTrace.ENABLED) onBackdropTrace?.invoke(when (tone) {
+                            true -> "confirmed_dark"
+                            false -> "confirmed_light"
+                            null -> "sample_valid"
+                        })
+                        tone?.let(onToneChanged)
                     } else {
                         detector.update(null)
+                        if (MenuTabsTrace.ENABLED) onBackdropTrace?.invoke(
+                            if (status == PixelCopy.SUCCESS) "sample_stale" else "pixel_copy_failed"
+                        )
                         if (status != PixelCopy.SUCCESS) backOff()
                     }
                 }
@@ -161,6 +174,7 @@ internal class PillBackdropSampler(
         pause()
         detector.reset()
         nextCopyAt = 0L
+        if (MenuTabsTrace.ENABLED) onBackdropTrace?.invoke("sampler_reset")
     }
 
     fun destroy() {

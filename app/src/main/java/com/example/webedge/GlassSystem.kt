@@ -109,6 +109,13 @@ object GlassSystem {
 
     internal fun isDarkPageCanvas(): Boolean = isDarkPage(toneOverride ?: requestedPageBackground)
 
+    internal fun pillTraceState(): String {
+        val backdrop = pillBackdropDark?.let { if (it) "dark" else "light" } ?: "none"
+        val canvas = requestedPageBackground?.let { if (isDarkPage(it)) "dark" else "light" } ?: "none"
+        return "backdrop=$backdrop canvas=$canvas effectiveDark=${isDarkPage()} " +
+            "blendStep=${(materialProgress * 8).roundToInt()}"
+    }
+
     /** Opaque surface for native sheets/windows. This is intentionally NOT a BlurView surface. */
     fun pageSurfaceColor(color: Int? = pageBackgroundColor): Int =
         if (isDarkPage(color)) Color.rgb(42, 42, 44) else Color.rgb(242, 242, 244)

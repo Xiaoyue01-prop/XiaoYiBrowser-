@@ -23,6 +23,7 @@ internal interface BrowserWebViewHost {
     val isDestroyed: Boolean
     fun startActivePage(view: WebView, url: String)
     fun updateActivePageHistory(url: String)
+    fun onActiveWebViewCommitVisible(view: WebView) {}
     fun revealActivePage(view: WebView)
     fun finishActivePage(url: String)
     val isUrlBarFocused: Boolean
@@ -222,6 +223,7 @@ internal class BrowserWebViewClient(
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
+        if (MenuTabsTrace.ENABLED && host.isMounted(view)) host.onActiveWebViewCommitVisible(view)
         navigation.applyDesktopViewportFallback(view, url)
         if (adBlockActiveFor(url)) view.evaluateJavascript(AdBlocker.HIDE_CSS, null)
         YouTubeAdBlocker.sync(view, url, host.requestPreferences.youtubeAdBlockEnabled)

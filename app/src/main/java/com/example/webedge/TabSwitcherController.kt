@@ -60,6 +60,7 @@ class TabSwitcherController(
     private val destinationPreview = TabDestinationPreview(hostRoot, tabManager)
     internal var activatingTrace: MenuTabsTrace? = null
         private set
+    internal val previewCoverAlpha get() = destinationPreview.coverAlpha
     internal val toolbarTrace: MenuTabsTrace?
         get() = activatingTrace ?: destinationPreview.handoffTrace
 

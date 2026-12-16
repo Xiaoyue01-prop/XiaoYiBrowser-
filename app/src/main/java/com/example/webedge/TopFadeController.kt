@@ -28,6 +28,7 @@ class TopFadeController(
     private val reported = java.util.WeakHashMap<WebView, TopState>()
 
     private var swipeHidden = false
+    internal var onTraceUpdate: (() -> Unit)? = null
 
     lateinit var view: View
         private set
@@ -73,6 +74,7 @@ class TopFadeController(
         if (!swipeHidden) {
             WindowCompat.getInsetsController(activity.window, root()).isAppearanceLightStatusBars = lightBar
         }
+        if (MenuTabsTrace.ENABLED) onTraceUpdate?.invoke()
     }
 
     fun recordColor(owner: WebView, color: Int?) {

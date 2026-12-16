@@ -14,8 +14,10 @@ internal class MenuTabsTrace private constructor(
     private val run: Int,
     private val started: Long
 ) {
+    val isActive get() = active === session && recording
+
     fun mark(event: String) {
-        if (active !== session || !recording) return
+        if (!isActive) return
         val now = SystemClock.uptimeMillis()
         if (lines.size == CAPACITY) {
             lines.removeFirst()
