@@ -1,5 +1,6 @@
 """Source checks for release isolation (not a substitute for Android build/instrumentation)."""
 from pathlib import Path
+import re
 import unittest
 import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +26,13 @@ class DeveloperToolsPolicyTest(unittest.TestCase):
 
     def test_settings_and_page_menu(self):
         menu = read('MenuController.kt')
-        rows = menu.split('// Keep diagnostics available in Debug only', 1)[1].split('val autofillLabel', 1)[0]
+        match = re.search(
+            r'^        if \(DeveloperTools\.ENABLED\) \{\n.*?^        \}\s*\n        val autofillLabel\b',
+            menu,
+            re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(match, 'Settings debug rows must be gated by DeveloperTools.ENABLED')
+        rows = match.group(0)
         self.assertIn('if (DeveloperTools.ENABLED)', rows)
         for label in ('Rotation Lab','Smart Grip Lab','Selection Lab','Test Live Update'):
             self.assertIn(label, rows)
