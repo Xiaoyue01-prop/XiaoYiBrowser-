@@ -46,8 +46,8 @@ internal class TabDestinationPreview(
             setImageBitmap(thumbnail)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             isSaveEnabled = false
-            // Do not send gestures through a cached image into a different live page.
-            setOnClickListener { if (web != null) clear { "tap" } }
+            // Consume touches without dismissing the image or passing them to the WebView.
+            isClickable = true
         }
         trace = transition
         owner = tab

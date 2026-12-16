@@ -3,6 +3,8 @@ package com.example.webedge
 import android.app.Activity
 import android.graphics.Bitmap
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.webkit.WebView
 import android.widget.FrameLayout
 import org.junit.After
@@ -28,7 +30,15 @@ class MenuTabsHandoffTest {
     private val tab = tabs.addNew("https://secret.invalid/", "sensitive title")
     private val preview = TabDestinationPreview(root, tabs)
     private val callbacks = mutableListOf<() -> Unit>()
+    private var loadProgress = 0
+    private var webTouches = 0
     private val web = object : WebView(activity) {
+        override fun getUrl() = tab.url
+        override fun getProgress() = loadProgress
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            webTouches++
+            return true
+        }
         override fun postVisualStateCallback(requestId: Long, callback: VisualStateCallback) {
             callbacks.add { callback.onComplete(requestId) }
         }
@@ -79,6 +89,40 @@ class MenuTabsHandoffTest {
         main.idle()
     }
 
+    // Dispatch through the common parent so a missing touch target also fails the test.
+    private fun tapViewport() {
+        val now = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, now, action, 16f, 16f, 0)
+            try {
+                assertTrue(root.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
+        main.idle()
+    }
+
+    @Test fun tapDuringColdHandoffKeepsPreviewUntilVisualFade() {
+        begin(ready = false)
+        val image = root.getChildAt(1)
+        waitMs(1870)
+        tapViewport()
+        assertSame(image, root.getChildAt(1))
+        assertEquals(0, webTouches)
+        assertTrue(callbacks.isEmpty())
+
+        loadProgress = 100
+        waitMs(50)
+        callbacks.single()()
+        web.viewTreeObserver.dispatchOnPreDraw()
+        waitMs(300)
+        assertEquals(1, root.childCount)
+        assertTrue(events().last().endsWith("thumbnail_removed reason=fade_end"))
+        tapViewport()
+        assertEquals(2, webTouches)
+    }
+
     @Test fun timeoutAndLateCallbackKeepOriginalId() {
         begin()
         waitMs(1199)
@@ -98,9 +142,12 @@ class MenuTabsHandoffTest {
         assertEquals(1, root.childCount)
     }
 
-    @Test fun unloadedTimeoutDoesNotRequestVisualState() {
+    @Test fun tapDoesNotResetColdTimeoutOrRequestVisualState() {
         begin(ready = false)
-        waitMs(2499)
+        waitMs(1870)
+        tapViewport()
+        assertEquals(0, webTouches)
+        waitMs(2499L - 1870L)
         assertEquals(2, root.childCount)
         waitMs(1)
         assertEquals(1, root.childCount)
@@ -136,6 +183,20 @@ class MenuTabsHandoffTest {
             "visual_callback", "visual_predraw", "fade_start", "thumbnail_removed"), labels)
         assertTrue(events().last().endsWith("reason=fade_end"))
         assertEquals(1, root.childCount)
+    }
+
+    @Test fun tapWithoutRecorderStillBlocksUntilModeChange() {
+        begin(ready = false, trace = null)
+        waitMs(1870)
+        tapViewport()
+        assertEquals(0, webTouches)
+        assertEquals(2, root.childCount)
+        tabs.switchMode(true)
+        preview.syncOwner()
+        assertEquals(1, root.childCount)
+        waitMs(700)
+        assertTrue(callbacks.isEmpty())
+        assertEquals(0, MenuTabsTrace.count)
     }
 
     @Test fun nullTraceHasNoOutput() {
