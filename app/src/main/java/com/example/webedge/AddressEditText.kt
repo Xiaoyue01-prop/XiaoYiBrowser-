@@ -43,6 +43,7 @@ internal class AddressEditText(context: Context) : EditText(context) {
     private var lastMotionTime = 0L
     private var elastic = false
     private var spring: AnimationSystem.FloatSpringHandle? = null
+    private val frameRateOwner = Any()
     private var frameRateBoosted = false
     private val viewportWidth get() = width - compoundPaddingLeft - compoundPaddingRight
     private val wholeAddressSelected get() = length() > 0 &&
@@ -90,14 +91,14 @@ internal class AddressEditText(context: Context) : EditText(context) {
     private fun boostFrames() {
         if (!frameRateBoosted && isAttachedToWindow) {
             frameRateBoosted = true
-            AnimationSystem.boostFrameRate(this)
+            AnimationSystem.boostFrameRate(this, frameRateOwner)
         }
     }
 
     private fun releaseFrames() {
         if (frameRateBoosted) {
             frameRateBoosted = false
-            AnimationSystem.releaseFrameRate(this)
+            AnimationSystem.releaseFrameRate(this, frameRateOwner)
         }
     }
 

@@ -82,12 +82,14 @@ internal class ReaderReachFusion(
         sampler.invalidate()
     }
 
+    private val frameRateOwner = Any()
+
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
     fun cancel() {
         generation++
         spring?.cancel(); spring = null
-        if (moving) AnimationSystem.releaseFrameRate(bar)
+        if (moving) AnimationSystem.releaseFrameRate(bar, frameRateOwner)
         moving = false
         setOptical(false)
         backGlass.alpha = 1f
@@ -111,7 +113,7 @@ internal class ReaderReachFusion(
         val transfer = ReachTransfer(reopen = true)
         val id = ++generation
         moving = true
-        AnimationSystem.boostFrameRate(bar)
+        AnimationSystem.boostFrameRate(bar, frameRateOwner)
         fun valid(): Boolean {
             if (generation != id || !moving) return false
             if (!allowed() || !bar.isAttachedToWindow) { cancel(); return false }

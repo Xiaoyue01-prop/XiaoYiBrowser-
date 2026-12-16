@@ -38,6 +38,8 @@ internal open class LiquidGlassBlurView(
     }
 
     private var tint = Color.TRANSPARENT
+    // Fusion temporarily removes its effect while retaining its calibrated material.
+    private var effectInstalled = false
     private var opticalActive = false
     private var opticalFailed = false
     private var effectWidth = 0
@@ -115,10 +117,7 @@ internal open class LiquidGlassBlurView(
     }
 
     fun clearFusionFrame() {
-        if (railFusion && opticalActive) {
-            setRenderEffect(null)
-            RenderingCounters.add(Event.OPTICAL_EFFECT_CLEAR)
-        }
+        if (railFusion) removeOpticalEffect()
     }
 
     private fun applyMaterialTint() {
@@ -154,10 +153,16 @@ internal open class LiquidGlassBlurView(
         super.onDetachedFromWindow()
     }
 
+    private fun removeOpticalEffect() {
+        if (!effectInstalled) return
+        setRenderEffect(null)
+        effectInstalled = false
+        RenderingCounters.add(Event.OPTICAL_EFFECT_CLEAR)
+    }
+
     private fun clearOpticalEffect() {
+        removeOpticalEffect()
         if (opticalActive) {
-            setRenderEffect(null)
-            RenderingCounters.add(Event.OPTICAL_EFFECT_CLEAR)
             setBlurRadius((localBackdropBlurDp ?: fallbackBlurDp) * density)
             opticalActive = false
             applyMaterialTint()
@@ -208,6 +213,7 @@ internal open class LiquidGlassBlurView(
 
     private fun installOpticalEffect(shader: RuntimeShader) {
         setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "backdrop"))
+        effectInstalled = true
         RenderingCounters.add(Event.OPTICAL_EFFECT_INSTALL)
         if (!opticalActive) {
             opticalActive = true

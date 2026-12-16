@@ -123,6 +123,61 @@ public class UnifiedAffineTest {
         assertMatrixBits(platformOnly, resolved);
     }
 
+    @Test
+    public void nestedPullsStartAtTheHighestEdgeAndUseCurrentTransforms() {
+        FrameLayout root = new FrameLayout(RuntimeEnvironment.getApplication());
+        FrameLayout parent = new FrameLayout(root.getContext());
+        FrameLayout middle = new FrameLayout(root.getContext());
+        View leaf = new View(root.getContext());
+        View sibling = new View(root.getContext());
+        root.addView(parent);
+        root.addView(sibling);
+        parent.addView(middle);
+        middle.addView(leaf);
+        root.layout(0, 0, 400, 400);
+        parent.layout(14, 16, 320, 340);
+        middle.layout(23, 18, 200, 180);
+        leaf.layout(8, 12, 99, 66);
+        root.scrollTo(5, 2);
+        parent.scrollTo(6, 3);
+        parent.setRotation(-17f);
+        leaf.setScaleY(.81f);
+        middle.setPivotX(4f);
+
+        Matrix upperPull = new Matrix();
+        Matrix lowerPull = new Matrix();
+        coordinates.publish(parent, upperPull);
+        coordinates.publish(leaf, lowerPull);
+        try {
+            Matrix actual = new Matrix();
+            for (float step : new float[]{2, -7, 12, 0}) {
+                upperPull.setSkew(.03f * step, -.02f * step);
+                lowerPull.setTranslate(step, 2 * step);
+                Matrix expected = new Matrix();
+                root.transformMatrixToGlobal(expected);
+                appendReference(expected, parent, root, upperPull);
+                appendReference(expected, middle, parent, null);
+                appendReference(expected, leaf, middle, lowerPull);
+                coordinates.toGlobal(leaf, actual);
+                assertMatrixBits(expected, actual);
+
+                expected.reset();
+                sibling.transformMatrixToGlobal(expected);
+                coordinates.toGlobal(sibling, actual);
+                assertMatrixBits(expected, actual);
+            }
+        } finally {
+            coordinates.publish(parent, null);
+            coordinates.publish(leaf, null);
+        }
+    }
+
+    private static void appendReference(Matrix result, View child, View parent, Matrix pull) {
+        result.preTranslate(child.getLeft() - parent.getScrollX(), child.getTop() - parent.getScrollY());
+        if (pull != null) result.preConcat(pull);
+        result.preConcat(child.getMatrix());
+    }
+
     private static void assertMatrixBits(Matrix expected, Matrix actual) {
         float[] expectedValues = new float[9];
         float[] actualValues = new float[9];

@@ -853,41 +853,118 @@ half4 main(float2 coord) {
         }.getOrNull()
     }
 
-    /**
-     * Ép target và bề mặt BlurView tương ứng cập nhật MỖI khung hình trong lúc kính đang chuyển động.
-     * [also] nên là chính BlurView cần đồng bộ (không phải container bao ngoài), để buộc lớp kính
-     * lấy lại snapshot ở cùng nhịp với target. Dùng mốc kết thúc lớn nhất nên các lần hold nối tiếp không cắt nhau.
-     */
-    class BlurSync(private val target: View, private val also: View? = null) {
-        private var until = 0L
-        private var running = false
-        private val refreshOwner = Any()
-        private var refreshWindow: java.lang.ref.WeakReference<android.view.Window>? = null
-        private val frame = object : Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                RenderingCounters.add(Event.BLUR_CALLBACK)
-                if (SystemClock.uptimeMillis() >= until) {
-                    running = false
-                    boost(false)
-                    return
-                }
-                target.invalidate()
-                RenderingCounters.add(Event.BLUR_INVALIDATE)
-                // Ép chính lớp BlurView được vẽ lại cùng nhịp với target.
-                also?.invalidate()
-                if (also != null) RenderingCounters.add(Event.BLUR_INVALIDATE)
+    // Only BlurSync participates. Native motion, pre-draw, and the BlurView sampler keep their clocks.
+    private object BlurFrames : Choreographer.FrameCallback {
+        private val active = ArrayList<BlurSync>()
+        private val frameOwners = ArrayList<BlurSync>()
+        private var frameGenerations = LongArray(4)
+        private val invalidated = java.util.IdentityHashMap<View, Unit>()
+        private var posted = false
+        private var dispatching = false
+
+        fun add(owner: BlurSync) {
+            active.add(owner)
+            postIfNeeded()
+        }
+
+        fun remove(owner: BlurSync) {
+            active.remove(owner)
+            if (active.isEmpty() && posted) {
+                Choreographer.getInstance().removeFrameCallback(this)
+                posted = false
+            }
+        }
+
+        private fun postIfNeeded() {
+            if (!posted && !dispatching && active.isNotEmpty()) {
+                posted = true
                 Choreographer.getInstance().postFrameCallback(this)
             }
         }
 
+        fun invalidate(view: View) {
+            if (invalidated.put(view, Unit) == null) {
+                view.invalidate()
+                RenderingCounters.add(Event.BLUR_INVALIDATE)
+            }
+        }
+
+        override fun doFrame(frameTimeNanos: Long) {
+            posted = false
+            dispatching = true
+            RenderingCounters.add(Event.BLUR_CALLBACK)
+            try {
+                // Detach can remove an owner while this frame is being dispatched.
+                if (active.size > frameGenerations.size) {
+                    frameGenerations = LongArray(maxOf(active.size, frameGenerations.size * 2))
+                }
+                for (index in active.indices) {
+                    val owner = active[index]
+                    frameOwners.add(owner)
+                    frameGenerations[index] = owner.generation
+                }
+                for (index in frameOwners.indices) {
+                    frameOwners[index].onFrame(frameGenerations[index])
+                }
+            } finally {
+                frameOwners.clear()
+                invalidated.clear()
+                dispatching = false
+                postIfNeeded()
+            }
+        }
+    }
+
+    /**
+     * Requests a target and optional sampler refresh on each animation frame of a bounded hold.
+     * The last deadline wins for repeated holds on this owner.
+     */
+    class BlurSync(private val target: View, also: View? = null) {
+        private val also = also?.takeUnless { it === target }
+        private var until = 0L
+        private var running = false
+        internal var generation = 0L
+            private set
+        private val refreshOwner = Any()
+        private var refreshWindow: java.lang.ref.WeakReference<android.view.Window>? = null
+        private val detach = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) = cancel()
+        }
+
+        internal fun onFrame(frameGeneration: Long) {
+            if (!running || generation != frameGeneration) return
+            if (!target.isAttachedToWindow || SystemClock.uptimeMillis() >= until) {
+                cancel()
+                return
+            }
+            RenderingCounters.add(Event.BLUR_OWNER_FRAME)
+            BlurFrames.invalidate(target)
+            if (running && generation == frameGeneration) also?.let(BlurFrames::invalidate)
+        }
+
         fun hold(durationMs: Long) {
+            if (durationMs <= 0L) return
             RenderingCounters.add(Event.BLUR_HOLD)
             until = maxOf(until, SystemClock.uptimeMillis() + durationMs)
             if (!running) {
                 running = true
+                val started = ++generation
+                target.addOnAttachStateChangeListener(detach)
+                also?.addOnAttachStateChangeListener(detach)
                 boost(true)
-                Choreographer.getInstance().postFrameCallback(frame)
+                if (running && generation == started) BlurFrames.add(this)
             }
+        }
+
+        fun cancel() {
+            if (!running) return
+            running = false
+            until = 0L
+            BlurFrames.remove(this)
+            target.removeOnAttachStateChangeListener(detach)
+            also?.removeOnAttachStateChangeListener(detach)
+            boost(false)
         }
 
         // Trang có video/media (kể cả đã dừng) giữ một lớp video bỏ phiếu ~60Hz, thắng cả preferredRefreshRate lẫn
@@ -906,9 +983,13 @@ half4 main(float2 coord) {
 
         private fun boost(on: Boolean) {
             RenderingCounters.add(if (on) Event.BLUR_BOOST_START else Event.BLUR_BOOST_END)
-            val category = if (on) View.REQUESTED_FRAME_RATE_CATEGORY_HIGH else View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
-            target.setRequestedFrameRate(category)
-            also?.setRequestedFrameRate(category)
+            if (on) {
+                AnimationSystem.boostFrameRate(target, refreshOwner)
+                also?.let { AnimationSystem.boostFrameRate(it, refreshOwner) }
+            } else {
+                AnimationSystem.releaseFrameRate(target, refreshOwner)
+                also?.let { AnimationSystem.releaseFrameRate(it, refreshOwner) }
+            }
             val field = blurSyncMinRateField ?: return
             val window = if (on) hostWindow() else refreshWindow?.get()
             if (!on) refreshWindow = null

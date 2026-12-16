@@ -9,7 +9,6 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.webkit.WebView
@@ -182,12 +181,7 @@ class PullToRefreshController(
         )
         AnimationSystem.scaleTo(indicator, 1f)
         AnimationSystem.fade(indicator, 1f)
-        spinner = ObjectAnimator.ofFloat(icon, View.ROTATION, icon.rotation, icon.rotation + 360f).apply {
-            duration = 800L
-            repeatCount = ObjectAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            start()
-        }
+        spinner = AnimationSystem.rotationLoop(icon, icon.rotation, 800L).also { it.start() }
         handler.removeCallbacks(timeout)
         handler.postDelayed(timeout, MAX_REFRESH_MS)
         onRefresh()

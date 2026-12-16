@@ -59,9 +59,9 @@ internal class MenuGlassBackdropView(
 ) : LiquidGlassBlurView(context, density, corner) {
     private val targetToWindow = Matrix()
     private val glassToWindow = Matrix()
-    private val windowToTarget = Matrix()
-    private val targetToGlass = Matrix()
-    private val glassToTarget = Matrix()
+    private val affineMapping = MenuAffineMapping()
+    private val targetToGlass get() = affineMapping.inverse
+    private val glassToTarget get() = affineMapping.forward
     private val pull = Matrix()
     private val drawnMatrix = Matrix()
     private val previousMenuBounds = RectF()
@@ -137,6 +137,7 @@ internal class MenuGlassBackdropView(
     override fun onDetachedFromWindow() {
         observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(preDraw)
         observer = null
+        affineMapping.reset()
         activeSource = null
         cancelCapture()
         if (Log.isLoggable(LOG_TAG, Log.DEBUG)) {
@@ -195,7 +196,8 @@ internal class MenuGlassBackdropView(
         val layer = card?.parent as? View
         val wasValid = alignmentValid
         alignmentValid = false
-        if (card != null && layer != null && target.isAttachedToWindow && target.width > 0 && target.height > 0) {
+        if (card != null && layer != null && target.isAttachedToWindow &&
+            windowToken == target.windowToken && target.width > 0 && target.height > 0) {
             glassToWindow.reset()
             layer.transformMatrixToGlobal(glassToWindow)
             // Keep the menu's explicit draw-time pull and the platform mapping of its layer.
@@ -204,9 +206,9 @@ internal class MenuGlassBackdropView(
             targetToWindow.reset()
             target.transformMatrixToGlobal(targetToWindow)
             // Preserve the existing two inversions, including singular failure and rounding.
-            if (LiveAffineCoordinates.mapBetweenGlobals(glassToWindow, targetToWindow, windowToTarget, glassToTarget)) {
-                alignmentValid = glassToTarget.invert(targetToGlass)
-            }
+            alignmentValid = affineMapping.resolve(glassToWindow, targetToWindow)
+        } else {
+            affineMapping.reset()
         }
         if (requestDraw && (wasValid != alignmentValid || alignmentValid && targetToGlass != drawnMatrix)) {
             invalidate()

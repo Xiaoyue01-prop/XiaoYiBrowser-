@@ -32,8 +32,12 @@ class SecurityInstrumentation : Instrumentation() {
         echoHistoryProbe = arguments?.getString("echo_history") == "1"
         previewDurabilityProbe = arguments?.getString("preview_durability") == "1"
         tabWebViewOwnershipProbe = arguments?.getString("tab_webview_ownership") == "1"
-        renderCountersRequested = arguments?.getString("v4_render_counters") == "1" &&
-            (opticalProbe != null || menuBackdropProbe || affineControlsProbe != null || morphSourceProbe)
+        val debugTarget = targetContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val requested = arguments?.getString("v6_render_counters") == "1" ||
+            arguments?.getString("v4_render_counters") == "1"
+        renderCountersRequested = debugTarget && requested &&
+            (opticalProbe in listOf("1", "native") || menuBackdropProbe ||
+                affineControlsProbe in listOf("1", "layered") || morphSourceProbe || liveCapsuleProbe)
         start()
     }
 

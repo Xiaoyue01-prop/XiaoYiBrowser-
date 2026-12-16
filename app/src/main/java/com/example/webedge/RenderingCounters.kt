@@ -7,10 +7,11 @@ import android.os.Trace
 /** Test-only measurement patch. Main-thread scoped, aggregate counts, no surface or content references. */
 internal object RenderingCounters {
     enum class Event {
-        BLUR_HOLD, BLUR_CALLBACK, BLUR_INVALIDATE, BLUR_BOOST_START, BLUR_BOOST_END, BLUR_FIELD_LOOKUP,
+        BLUR_HOLD, BLUR_CALLBACK, BLUR_OWNER_FRAME, BLUR_INVALIDATE, BLUR_BOOST_START, BLUR_BOOST_END, BLUR_FIELD_LOOKUP,
         MENU_DRAW, MENU_CAPTURE_REQUEST, MENU_VISUAL_READY, MENU_CAPTURE_CANCELED,
         MENU_CAPTURE_ATTEMPT, MENU_CAPTURE_COMPLETED, MENU_CAPTURE_BYTES, TAB_BACKDROP_PUBLISHED,
-        MORPH_DRAW, OPTICAL_SHADER_ATTEMPT, OPTICAL_EFFECT_INSTALL, OPTICAL_EFFECT_CLEAR
+        MORPH_DRAW, OPTICAL_SHADER_ATTEMPT, OPTICAL_EFFECT_INSTALL, OPTICAL_EFFECT_CLEAR,
+        AFFINE_INVERT, MENU_AFFINE_REUSE, TAB_BACKDROP_PREDRAW_CANCEL, VIEW_VOTE_HIGH, VIEW_VOTE_DEFAULT
     }
 
     private const val TRACE_SECTION = "SummitV4 rendering sample"
@@ -18,6 +19,7 @@ internal object RenderingCounters {
     private var startedNanos = 0L
 
     fun start() {
+        if (!DeveloperTools.ENABLED) return
         check(counts == null)
         counts = LongArray(Event.entries.size)
         startedNanos = SystemClock.elapsedRealtimeNanos()
@@ -25,11 +27,13 @@ internal object RenderingCounters {
     }
 
     fun add(event: Event, amount: Long = 1) {
+        if (!DeveloperTools.ENABLED) return
         val active = counts ?: return
         active[event.ordinal] += amount
     }
 
     fun finish(result: Bundle) {
+        if (!DeveloperTools.ENABLED) return
         val active = counts ?: return
         counts = null
         Trace.endAsyncSection(TRACE_SECTION, 0)

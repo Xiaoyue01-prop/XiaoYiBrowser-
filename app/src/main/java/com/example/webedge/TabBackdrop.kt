@@ -8,12 +8,23 @@ import android.graphics.Rect
 import android.webkit.WebView
 import android.widget.ImageView
 import androidx.core.graphics.createBitmap
+import androidx.core.view.OneShotPreDrawListener
+import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
 /** A viewport-sized display of a small, independently owned, prefiltered snapshot. */
 internal class TabBackdrop(private val tabs: TabManager, private val image: ImageView) {
     private var revision = 0L
+    private var pendingPreDraw: WeakReference<OneShotPreDrawListener>? = null
     private var frozen = false
+
+    private fun cancelPreDraw() {
+        pendingPreDraw?.get()?.let {
+            it.removeListener()
+            if (DeveloperTools.ENABLED) RenderingCounters.add(RenderingCounters.Event.TAB_BACKDROP_PREDRAW_CANCEL)
+        }
+        pendingPreDraw = null
+    }
     private var privateMode = tabs.isPrivateMode
 
     fun syncOwner() {
@@ -33,6 +44,7 @@ internal class TabBackdrop(private val tabs: TabManager, private val image: Imag
 
     fun refresh(freshThumbnail: Bitmap? = null) {
         if (frozen) return
+        cancelPreDraw()
         val token = ++revision
         if (privateMode != tabs.isPrivateMode) image.setImageDrawable(null)
         val active = tabs.getActive()
@@ -91,8 +103,9 @@ internal class TabBackdrop(private val tabs: TabManager, private val image: Imag
             !it.isRecycled && tab.thumbnailUrl == tab.url
         }
         if (cached != null) capture(cached)
-        else if (web != null && web.isAttachedToWindow)
-            androidx.core.view.OneShotPreDrawListener.add(web) {
+        else if (web != null && web.isAttachedToWindow) {
+            val listener = OneShotPreDrawListener.add(web) {
+                if (revision == token) pendingPreDraw = null
                 if (revision == token && web.isAttachedToWindow) {
                     web.postVisualStateCallback(
                         token,
@@ -104,12 +117,15 @@ internal class TabBackdrop(private val tabs: TabManager, private val image: Imag
                     )
                 }
             }
+            pendingPreDraw = WeakReference(listener)
+        }
     }
 
     /** Cancel pending capture, but keep the existing image until morph detaches. */
     fun freeze() {
         frozen = true
         revision++
+        cancelPreDraw()
     }
 
     fun clear() {

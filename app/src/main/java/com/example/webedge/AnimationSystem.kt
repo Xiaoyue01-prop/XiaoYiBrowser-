@@ -2,6 +2,7 @@ package com.example.webedge
 
 import com.example.webedge.RenderingCounters.Event
 
+import android.animation.ObjectAnimator
 import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
@@ -67,6 +68,15 @@ object AnimationSystem {
             interpolator = easing
         }
 
+    /** Native rotation timeline. Callers own its lifetime and the initial angle. */
+    internal fun rotationLoop(view: View, from: Float, durationMs: Long): ObjectAnimator =
+        ObjectAnimator.ofFloat(view, View.ROTATION, from, from + 360f).apply {
+            duration = durationMs
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+            interpolator = android.view.animation.LinearInterpolator()
+        }
+
     /** Disposal for owners that do not want cancel/end callbacks from a superseded timeline. */
     fun discardTimeline(animator: ValueAnimator?) {
         animator?.let {
@@ -93,12 +103,41 @@ object AnimationSystem {
      * Android 15+ có thể hạ tần số quét khi không có thao tác chạm, làm animation tự chạy
      * (bung menu, morph) chỉ ~60Hz trên màn 120Hz nên kém mượt hơn iOS. Xin tần số cao trong lúc chạy.
      */
-    fun boostFrameRate(view: View) {
-        view.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+    private val frameRateOwners = WeakHashMap<View, MutableSet<Any>>()
+    private val frameRateDetach = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) = Unit
+
+        override fun onViewDetachedFromWindow(view: View) {
+            clearFrameRate(view)
+        }
     }
 
-    fun releaseFrameRate(view: View) {
+    // Owners are plain identity tokens and must not retain the View.
+    internal fun boostFrameRate(view: View, owner: Any) {
+        val owners = frameRateOwners[view]
+        if (owners != null) {
+            owners.add(owner)
+            return
+        }
+        val newOwners = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+        newOwners.add(owner)
+        frameRateOwners[view] = newOwners
+        view.addOnAttachStateChangeListener(frameRateDetach)
+        view.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+        if (DeveloperTools.ENABLED) RenderingCounters.add(Event.VIEW_VOTE_HIGH)
+    }
+
+    internal fun releaseFrameRate(view: View, owner: Any) {
+        val owners = frameRateOwners[view] ?: return
+        owners.remove(owner)
+        if (owners.isEmpty()) clearFrameRate(view)
+    }
+
+    private fun clearFrameRate(view: View) {
+        if (frameRateOwners.remove(view) == null) return
+        view.removeOnAttachStateChangeListener(frameRateDetach)
         view.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT)
+        if (DeveloperTools.ENABLED) RenderingCounters.add(Event.VIEW_VOTE_DEFAULT)
     }
 
     private val probedWindows = WeakHashMap<android.view.Window, Unit>()
@@ -106,12 +145,14 @@ object AnimationSystem {
         private set
 
     internal fun recordBackdropUpdate() {
+        if (!DeveloperTools.ENABLED) return
         backdropUpdates++
         RenderingCounters.add(Event.TAB_BACKDROP_PUBLISHED)
     }
 
     /** Opt in on a debug build with adb shell setprop log.tag.SummitMotion DEBUG. */
     fun probeFrames(view: View, durationMs: Long = 900) {
+        if (!DeveloperTools.ENABLED) return
         val tag = "SummitMotion"
         if (view.context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0 ||
             !android.util.Log.isLoggable(tag, android.util.Log.DEBUG)) return
@@ -121,6 +162,8 @@ object AnimationSystem {
         if (probedWindows.put(window,Unit) != null) return
         val durations = ArrayList<Long>()
         val gpu = ArrayList<Long>()
+        val draw = ArrayList<Long>()
+        val issue = ArrayList<Long>()
         var late = 0
         var missed = 0L
         var droppedMetrics = 0
@@ -131,7 +174,9 @@ object AnimationSystem {
             val total = frame.getMetric(android.view.FrameMetrics.TOTAL_DURATION)
             val budget = frame.getMetric(android.view.FrameMetrics.DEADLINE)
             durations.add(total)
-            gpu.add(frame.getMetric(android.view.FrameMetrics.GPU_DURATION))
+            frame.getMetric(android.view.FrameMetrics.GPU_DURATION).takeIf { it >= 0 }?.let(gpu::add)
+            frame.getMetric(android.view.FrameMetrics.DRAW_DURATION).takeIf { it >= 0 }?.let(draw::add)
+            frame.getMetric(android.view.FrameMetrics.COMMAND_ISSUE_DURATION).takeIf { it >= 0 }?.let(issue::add)
             droppedMetrics += dropped
             if (budget > 0 && total > budget) {
                 late++
@@ -147,9 +192,13 @@ object AnimationSystem {
             if (durations.isNotEmpty()) {
                 durations.sort()
                 gpu.sort()
-                fun ms(data: List<Long>, percent: Int) = data[((data.size-1)*percent)/100] / 1e6
-                android.util.Log.d(tag,"frames=${durations.size} p50=${ms(durations,50)} p95=${ms(durations,95)} " +
-                    "p99=${ms(durations,99)} gpuP95=${ms(gpu,95)} ms late=$late missedEstimate=$missed " +
+                draw.sort()
+                issue.sort()
+                fun ms(data: List<Long>, percent: Int) =
+                    if (data.isEmpty()) null else data[((data.size - 1) * percent) / 100] / 1e6
+                android.util.Log.d(tag,"frames=${durations.size} p50=${ms(durations,50)} p90=${ms(durations,90)} p95=${ms(durations,95)} " +
+                    "p99=${ms(durations,99)} gpuP95=${ms(gpu,95)} drawP95=${ms(draw,95)} " +
+                    "commandIssueP95=${ms(issue,95)} ms late=$late missedEstimate=$missed " +
                     "lostMetrics=$droppedMetrics backdropTotal=$backdropUpdates peakTransitions=$peakTransitions " +
                     "processAllocatedBytes=${allocated()-before}")
             }
@@ -236,7 +285,6 @@ object AnimationSystem {
         onEnd: (() -> Unit)? = null
     ) {
         val map = running.getOrPut(view) { HashMap() }
-        map.remove(prop)?.cancel()
         val anim = SpringAnimation(view, prop)
         anim.spring = springForce(target, spec)
         anim.setStartVelocity(velocity)
@@ -246,13 +294,15 @@ object AnimationSystem {
         } else if (prop === DynamicAnimation.SCALE_X || prop === DynamicAnimation.SCALE_Y) {
             anim.setMinValue(0f) // spring nảy qua 0 sẽ làm view bị lật ngược
         }
+        val vote = Any()
         anim.addEndListener { _, canceled, _, _ ->
             if (map[prop] === anim) map.remove(prop)
-            if (map.isEmpty()) releaseFrameRate(view)
+            if (map.isEmpty() && running[view] === map) running.remove(view)
+            releaseFrameRate(view, vote)
             if (!canceled) onEnd?.invoke()
         }
-        map[prop] = anim
-        boostFrameRate(view)
+        boostFrameRate(view, vote)
+        map.put(prop, anim)?.cancel()
         anim.start()
     }
 

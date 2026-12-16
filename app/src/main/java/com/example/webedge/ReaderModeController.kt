@@ -794,13 +794,14 @@ internal class ReaderModeController(
             pill.scaleY = scale
         }
         applyProgress(barCompactProgress)
-        AnimationSystem.boostFrameRate(pill)
+        val frameRateOwner = Any()
+        AnimationSystem.boostFrameRate(pill, frameRateOwner)
         barCompactMotion = AnimationSystem.springFloat(
             from = barCompactProgress, to = target, spec = spec,
             minimumVisibleChange = AnimationSystem.NORMALIZED_VALUE_MIN_CHANGE,
             onUpdate = { applyProgress(it) },
             onEnd = { canceled, _, _ ->
-                AnimationSystem.releaseFrameRate(pill)
+                AnimationSystem.releaseFrameRate(pill, frameRateOwner)
                 if (!canceled) applyProgress(target)
             }
         )

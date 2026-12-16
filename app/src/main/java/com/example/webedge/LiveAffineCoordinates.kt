@@ -15,22 +15,29 @@ internal object LiveAffineCoordinates {
     /** Same HWUI ordering as MenuGlassBackdropView: layout, pull, view properties. */
     fun toGlobal(view: View, out: Matrix) {
         out.reset()
-        if (active.isEmpty()) view.transformMatrixToGlobal(out) else append(view, out)
+        if (active.isEmpty()) {
+            view.transformMatrixToGlobal(out)
+            return
+        }
+        // Locate the highest affected edge in one walk. The base still uses the
+        // native mapping for the window, insets, and all unaffected ancestors.
+        var base = view
+        var node: View? = view
+        while (node != null) {
+            val parent = node.parent as? View
+            if (active.containsKey(node)) base = parent ?: node
+            node = parent
+        }
+        appendFromBase(view, base, out)
     }
 
-    private fun append(view: View, out: Matrix) {
-        // Only reconstruct the part of the chain affected by ElasticPull. Unaffected
-        // ancestors retain Android's own window/inset and ordinary transform mapping.
-        if (!hasPull(view)) {
+    private fun appendFromBase(view: View, base: View, out: Matrix) {
+        if (view === base) {
             view.transformMatrixToGlobal(out)
             return
         }
-        val parent = view.parent as? View
-        if (parent == null) {
-            view.transformMatrixToGlobal(out)
-            return
-        }
-        append(parent, out)
+        val parent = view.parent as View
+        appendFromBase(parent, base, out)
         appendChild(out, view, parent, active[view])
     }
 
@@ -48,17 +55,9 @@ internal object LiveAffineCoordinates {
         inverseDestination: Matrix,
         sourceToDestination: Matrix
     ): Boolean {
+        if (DeveloperTools.ENABLED) RenderingCounters.add(RenderingCounters.Event.AFFINE_INVERT)
         if (!destinationGlobal.invert(inverseDestination)) return false
         sourceToDestination.setConcat(inverseDestination, sourceGlobal)
         return true
-    }
-
-    private fun hasPull(view: View): Boolean {
-        var node: View? = view
-        while (node != null) {
-            if (active.containsKey(node)) return true
-            node = node.parent as? View
-        }
-        return false
     }
 }

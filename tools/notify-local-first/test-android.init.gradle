@@ -1,7 +1,7 @@
 beforeProject { project ->
     if (project.name != 'app') return
     project.plugins.withId('com.android.application') {
-        ['notify-local-first/android', 'elastic-scroll', 'privacy-dashboard', 'segmented-control', 'rendering-v4/android'].each { fixture ->
+        ['notify-local-first/android', 'elastic-scroll', 'privacy-dashboard', 'segmented-control', 'rendering-v4/android', 'rendering-v5/android', 'rendering-v6/android'].each { fixture ->
             project.android.sourceSets.test.java.srcDir(project.rootProject.file("tools/${fixture}"))
         }
         project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.16.1')

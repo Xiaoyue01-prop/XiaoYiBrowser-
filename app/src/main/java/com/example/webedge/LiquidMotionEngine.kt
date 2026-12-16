@@ -113,11 +113,14 @@ internal object LiquidMotionEngine {
                     if (p != 1f || direction == 0f) draw(this)
                 }
             }
-        var target = RectF()
+        val target = RectF()
+        val locationScratch = IntArray(2)
+        val visibleFrameScratch = Rect()
         var offset = LiquidGeometry.Offset(0f, 0f)
         var p = 0f
         var q = 0f
         val completionGate = MotionCompletion()
+        val frameRateOwner = Any()
         var direction = 1f
         var morphStartVelocity = 0f
         var pop: AnimationSystem.FloatSpringHandle? = null
@@ -145,11 +148,14 @@ internal object LiquidMotionEngine {
 
     fun boundsOnScreen(view: View): RectF? {
         if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return null
-        val location = IntArray(2)
+        return RectF().also { readBoundsOnScreen(view, it, IntArray(2)) }
+    }
+
+    private fun readBoundsOnScreen(view: View, out: RectF, location: IntArray) {
         view.getLocationOnScreen(location)
         val x = location[0] - view.translationX - view.pivotX * (1f - view.scaleX)
         val y = location[1] - view.translationY - view.pivotY * (1f - view.scaleY)
-        return RectF(x, y, x + view.width, y + view.height)
+        out.set(x, y, x + view.width, y + view.height)
     }
 
     private fun upperEdgeSeed(source: View, target: RectF): RectF? {
@@ -251,9 +257,10 @@ internal object LiquidMotionEngine {
 
     private fun refresh(s: Session) {
         val v = s.view
-        val target = boundsOnScreen(v) ?: return
+        if (!v.isAttachedToWindow || v.width <= 0 || v.height <= 0) return
+        val target = s.target
+        readBoundsOnScreen(v, target, s.locationScratch)
         target.offset(s.renderer.baseX, s.renderer.baseY)
-        s.target = target
         if (s.followsCenter)
             s.anchor.offset(
                 target.centerX() - s.anchor.centerX(),
@@ -285,7 +292,8 @@ internal object LiquidMotionEngine {
                     }?.takeIf { color -> android.graphics.Color.alpha(color) > 0 }
             }
         }
-        val safe = Rect()
+        val safe = s.visibleFrameScratch
+        safe.setEmpty()
         v.getWindowVisibleDisplayFrame(safe)
         val a = s.anchor
         val limit =
@@ -448,7 +456,7 @@ internal object LiquidMotionEngine {
         if (s.clips.isEmpty())
             s.clips = holdUnclipped(s.view) + s.source?.get()?.let(::holdUnclipped).orEmpty()
         AnimationSystem.probeFrames(s.view)
-        AnimationSystem.boostFrameRate(s.view)
+        AnimationSystem.boostFrameRate(s.view, s.frameRateOwner)
         draw(s)
         s.view.viewTreeObserver.addOnPreDrawListener(s.preDraw)
         val generation =
@@ -465,7 +473,7 @@ internal object LiquidMotionEngine {
                 }
                 releaseUnclipped(s.clips)
                 s.clips = emptyList()
-                AnimationSystem.releaseFrameRate(s.view)
+                AnimationSystem.releaseFrameRate(s.view, s.frameRateOwner)
                 s.completion = null
                 end?.invoke()
             }
@@ -613,7 +621,7 @@ internal object LiquidMotionEngine {
         v.alpha = 1f
         releaseUnclipped(s.clips)
         s.clips = emptyList()
-        AnimationSystem.releaseFrameRate(v)
+        AnimationSystem.releaseFrameRate(v, s.frameRateOwner)
     }
 
     fun close(
@@ -646,7 +654,7 @@ internal object LiquidMotionEngine {
         restoreSourceTransform(s)
         sourceVisible(s, true)
         releaseUnclipped(s.clips)
-        AnimationSystem.releaseFrameRate(view)
+        AnimationSystem.releaseFrameRate(view, s.frameRateOwner)
     }
 
     fun retargetSource(

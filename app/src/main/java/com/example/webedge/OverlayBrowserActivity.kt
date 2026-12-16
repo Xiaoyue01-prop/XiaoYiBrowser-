@@ -692,6 +692,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         menuClosing = true
         fun remove() {
             if (menuPanel !== card) return
+            blurSync?.cancel()
             layer?.let { (it.parent as? ViewGroup)?.removeView(it) }
             anchor?.let { source ->
                 AnimationSystem.cancel(source)

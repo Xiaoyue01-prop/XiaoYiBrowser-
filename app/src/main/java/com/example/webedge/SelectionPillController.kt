@@ -8,7 +8,6 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.graphics.RectF
 import android.text.TextUtils
@@ -949,13 +948,7 @@ internal class SelectionPillController(
 
         private fun startSpin() {
             if (!spinEnabled || spinAnimator != null || !isAttachedToWindow) return
-            spinAnimator = ObjectAnimator.ofFloat(image, View.ROTATION, 0f, 360f).apply {
-                duration = 1200L
-                interpolator = LinearInterpolator()
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = ValueAnimator.RESTART
-                start()
-            }
+            spinAnimator = AnimationSystem.rotationLoop(image, 0f, 1200L).also { it.start() }
         }
 
         private fun stopSpin() {

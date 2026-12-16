@@ -77,6 +77,7 @@ internal class GlassMorphRenderer(
                 val shader = program ?: RuntimeShader(LiquidGlassBlurView.REFRACTION_AGSL).also {
                     program = it
                     it.setFloatUniform("density", child.resources.displayMetrics.density)
+                    it.setFloatUniform("clipContour", 0f)
                 }
                 // Shader local pixels -> parent surface pixels, including the content-only scale.
                 val originX = child.left + child.translationX + child.pivotX * (1f - child.scaleX)
@@ -87,7 +88,6 @@ internal class GlassMorphRenderer(
                 shader.setFloatUniform("corner", c.radius)
                 shader.setFloatUniform("contentPass", strength)
                 shader.setFloatUniform("contentScale", child.scaleX, child.scaleY)
-                shader.setFloatUniform("clipContour", 0f)
                 shader.setFloatUniform("contourWarp", c.warpX, c.warpY)
                 shader.setFloatUniform("opticalGain", gain)
                 child.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "backdrop"))
@@ -143,9 +143,11 @@ internal class GlassMorphRenderer(
 
     private fun captureContent() {
         val selected = contentViews?.invoke() ?: emptyList()
-        selected.filter { it !== glass && it.parent === view }.forEach { child ->
-            if (child !in content) content[child] = ContentState(child,
-                glass != null && OpticalRenderConfig.REFRACT_CONTENT && !fillContent)
+        for (child in selected) {
+            if (child !== glass && child.parent === view && child !in content) {
+                content[child] = ContentState(child,
+                    glass != null && OpticalRenderConfig.REFRACT_CONTENT && !fillContent)
+            }
         }
         proportionalContentViews?.invoke()?.forEach { child ->
             if ((child.parent as? View)?.let { it in content } == true && child !in proportional)
@@ -169,6 +171,7 @@ internal class GlassMorphRenderer(
         view.invalidateOutline()
         rim?.setMorphBounds(c)
         val drawsGlass = surfaceEffect?.draw(c, progress, velocity) == true
+        val opticalGain = LiquidGeometry.opticalGain(progress)
         glass?.let { g ->
             val gc = if (g.parent === view) c.translated(-g.x, -g.y) else c
             localGlassContour = gc
@@ -177,18 +180,22 @@ internal class GlassMorphRenderer(
             g.invalidateOutline()
             glassRim?.setMorphBounds(gc)
             g.setSourceTint(sourceTint, (1f - progress * 2f).coerceIn(0f, 1f))
-            if (!drawsGlass) g.setMovingContour(gc, LiquidGeometry.opticalGain(progress))
+            if (!drawsGlass) g.setMovingContour(gc, opticalGain)
         }
         // Never scale the live backdrop sampler. Only its sibling content is transformed.
         val scale = LiquidGeometry.contentScale(view.width.toFloat(), view.height.toFloat(), c, fillContent)
         // Give glyphs a little breathing room inside the rounded intermediate shape.
-        val padding = 1f - .16f * ((LiquidGeometry.opticalGain(progress) - 1f) / .25f)
+        val padding = 1f - .16f * ((opticalGain - 1f) / .25f)
         val glyphX = if (fillContent) scale.x else scale.x * padding
         val glyphY = if (fillContent) scale.y else scale.y * padding
+        val contentRefraction = if (glass != null && OpticalRenderConfig.REFRACT_CONTENT &&
+            !fillContent && content.isNotEmpty()) LiquidGeometry.contentRefraction(progress) else 0f
+        val centerX = view.width / 2f
+        val centerY = view.height / 2f
+        val opacity = if (fillContent) 1f else contentAlpha
         content.values.forEach { state ->
-            state.transform(glyphX, glyphY, view.width / 2f, view.height / 2f,
-                if (fillContent) 1f else contentAlpha)
-            state.optical?.draw(c, LiquidGeometry.contentRefraction(progress), LiquidGeometry.opticalGain(progress))
+            state.transform(glyphX, glyphY, centerX, centerY, opacity)
+            state.optical?.draw(c, contentRefraction, opticalGain)
         }
         // Full-screen backdrop fills the contour; compensate nested grid/control layers so
         // their combined scale stays uniform even when the shell aspect ratio changes.
