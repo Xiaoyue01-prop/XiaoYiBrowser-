@@ -91,6 +91,7 @@ internal class GlassMorphRenderer(
                 shader.setFloatUniform("contourWarp", c.warpX, c.warpY)
                 shader.setFloatUniform("opticalGain", gain)
                 child.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "backdrop"))
+                if (DeveloperTools.ENABLED) RenderingCounters.add(Event.CONTENT_INSTALL)
                 installed = true
             } catch (_: RuntimeException) {
                 failed = true
@@ -99,7 +100,10 @@ internal class GlassMorphRenderer(
         }
 
         fun clear() {
-            if (installed) child.setRenderEffect(null)
+            if (installed) {
+                child.setRenderEffect(null)
+                if (DeveloperTools.ENABLED) RenderingCounters.add(Event.CONTENT_CLEAR)
+            }
             installed = false
         }
     }
@@ -156,7 +160,7 @@ internal class GlassMorphRenderer(
     }
 
     fun draw(frame: LiquidGeometry.Frame, contentAlpha: Float, progress: Float, velocity: Float) {
-        RenderingCounters.add(Event.MORPH_DRAW)
+        if (DeveloperTools.ENABLED) RenderingCounters.add(Event.MORPH_DRAW)
         // Outline, rim and shader use the same bounded warp of a rounded rectangle.
         val f = frame.contour
         val l = f.left.roundToInt(); val t = f.top.roundToInt()

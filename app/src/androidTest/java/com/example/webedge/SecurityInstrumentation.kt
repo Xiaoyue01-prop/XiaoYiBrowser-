@@ -13,6 +13,7 @@ class SecurityInstrumentation : Instrumentation() {
     private var renderCountersRequested = false
     private var opticalProbe: String? = null
     private var menuBackdropProbe = false
+    private var v7Pixels = false
     private var morphSourceProbe = false
     private var affineControlsProbe: String? = null
     private var liveCapsuleProbe = false
@@ -33,9 +34,10 @@ class SecurityInstrumentation : Instrumentation() {
         previewDurabilityProbe = arguments?.getString("preview_durability") == "1"
         tabWebViewOwnershipProbe = arguments?.getString("tab_webview_ownership") == "1"
         val debugTarget = targetContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        v7Pixels = debugTarget && arguments?.getString("v7_pixels") == "1"
         val requested = arguments?.getString("v6_render_counters") == "1" ||
             arguments?.getString("v4_render_counters") == "1"
-        renderCountersRequested = debugTarget && requested &&
+        renderCountersRequested = debugTarget && !v7Pixels && requested &&
             (opticalProbe in listOf("1", "native") || menuBackdropProbe ||
                 affineControlsProbe in listOf("1", "layered") || morphSourceProbe || liveCapsuleProbe)
         start()
@@ -56,6 +58,10 @@ class SecurityInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
+        if (v7Pixels) {
+            MenuBackdropProbe(this).run(compareLive = true)
+            return
+        }
         if (renderCountersRequested) runOnMainSync { RenderingCounters.start() }
         if (tabWebViewOwnershipProbe) {
             TabWebViewOwnershipProbe(this).run()

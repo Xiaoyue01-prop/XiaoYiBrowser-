@@ -490,6 +490,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         dockEdge = { dockEdge }
     )
 
+    private val menuTabsPanel = if (MenuTabsTrace.ENABLED) MenuTabsPanel(this) {
+        browserTabs?.tabs?.let { !it.isPrivateMode && ::web.isInitialized && it.getForWebView(web)?.isPrivate == false } == true
+    } else null
+
     private val fileLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
@@ -559,6 +563,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         pageBackgrounds[owner] = PageBackgroundState(color)
         if (owner === web && !isActivityDestroyed) {
             GlassSystem.setPageBackground(color, window.decorView)
+            menuTabsTrace?.mark("toolbar_material_update source=bridge")
             topFadeController.refreshPalette()
             if (::ambientBottom.isInitialized && ambientBottom.visibility == View.VISIBLE) applyAdaptiveLayout()
             else if (dockEdge.isSide) updatePageBackdrop()
@@ -625,27 +630,37 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override val tabs: WebViewTabState get() = requireNotNull(browserTabs)
         override val isDestroyed: Boolean get() = isActivityDestroyed
         override fun startActivePage(view: WebView, url: String) {
+            if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
             // Compare against the committed item while the new URL is still pending.
             if (view.copyBackForwardList().currentItem?.url != url) pageTransition.remember(view)
             webMedia.reset()
             currentUrl = url
+            menuTabsTrace?.mark("toolbar_model source=page_start")
             if (!pageTransition.isRunning) AnimationSystem.fade(view, 0.6f, AnimationSystem.QUICK)
         }
         override fun updateActivePageHistory(url: String) {
+            if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
             pageTransition.onHistoryChanged()
             currentUrl = url
+            menuTabsTrace?.mark("toolbar_model source=history")
         }
         override fun revealActivePage(view: WebView) {
             pageEdge.injectInsets()
             AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
+            menuTabsTrace?.mark("webview_reveal_requested")
+            if (MenuTabsTrace.ENABLED) pendingLoadTrace = null
             pageTransition.onPageReady()
             tabSwipe.onPageReady()
         }
         override fun finishActivePage(url: String) {
             pullRefresh?.finish()
             currentUrl = url
+            menuTabsTrace?.mark("toolbar_model source=page_finish")
         }
-        override val isUrlBarFocused: Boolean get() = urlBar.hasFocus()
+        override val isUrlBarFocused: Boolean
+            get() = urlBar.hasFocus().also { focused ->
+                if (focused) menuTabsTrace?.mark("toolbar_address_skipped reason=focus")
+            }
         override fun toast(msg: String) = this@MainActivity.toast(msg)
         override fun applyTextZoom(view: WebView, url: String) = textZoom.apply(view, url)
         override val webDarkMode: Boolean get() = store.webDarkMode
@@ -665,6 +680,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun clearWindowPageBackground(url: String?) {
             pillBackdropSampler?.reset()
             GlassSystem.setPageBackground(initialPageTone(url), window.decorView, resetPillSample = true)
+            menuTabsTrace?.mark("toolbar_material_update source=page_start resetPill=true")
             if (this@MainActivity::ambientBottom.isInitialized) applyAdaptiveLayout()
         }
         override fun showDomain() = this@MainActivity.showDomain()
@@ -1128,8 +1144,25 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         toolbar.setBarHidden(hide)
     }
     private fun updateBarVisibility() = toolbar.updateBarVisibility()
-    private fun updateNav() = toolbar.updateNav()
-    private fun showDomain() = toolbar.showDomain()
+
+    // A cold load can report toolbar state after the preview times out. Keep only
+    // the run ID and timing until the first reveal or the next activation.
+    private var pendingLoadTrace: MenuTabsTrace? = null
+    private val menuTabsTrace: MenuTabsTrace?
+        get() = if (MenuTabsTrace.ENABLED && ::tabSwitcherController.isInitialized &&
+            browserTabs?.tabs?.isPrivateMode == false) {
+            tabSwitcherController.toolbarTrace ?: pendingLoadTrace
+        } else null
+
+    private fun updateNav() {
+        toolbar.updateNav()
+        menuTabsTrace?.mark("toolbar_nav_applied hidden=${toolbar.barHidden}")
+    }
+
+    private fun showDomain() {
+        toolbar.showDomain()
+        menuTabsTrace?.mark("toolbar_address_applied")
+    }
     private fun leaveEdit() = toolbar.leaveEdit()
     private fun setUrlText(text: String) = toolbar.setUrlText(text)
 
@@ -1137,6 +1170,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onResume() {
+        if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
         super.onResume()
         gripResumed = true
         syncAutomaticGrip()
@@ -1179,6 +1213,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
+        if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
         rotationDiagnostics.mark("CONFIG_ENTER", "newConfig=${newConfig.orientation} swDp=${newConfig.screenWidthDp} shDp=${newConfig.screenHeightDp}")
         super.onConfigurationChanged(newConfig)
         updateSecureRecentsAppearance(BrowserLockPolicy.enabled(this))
@@ -1351,6 +1386,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         browserTabs = session
         browserStartupTrace("Summit restore tab session") {
             session.restore {
+                // Invalidate the recording before any mode-change cleanup or late callbacks.
+                if (MenuTabsTrace.ENABLED && tabManager.isPrivateMode) MenuTabsTrace.stop()
                 if (::tabSwitcherController.isInitialized) tabSwitcherController.syncBackdrop()
                 tabPersistence.scheduleSave()
                 updateTabDescription()
@@ -1465,7 +1502,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         // but NEVER the address context menu which samples this outer target.
         addressMenuBackdrop = BlurTarget(this)
         root.addView(addressMenuBackdrop, FrameLayout.LayoutParams(-1, -1))
-        blurTarget = BlurTarget(this)
+        blurTarget = DeveloperTools.browserTarget(this)
         ambientBottom = AmbientBottomView(this).apply { visibility = View.GONE; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         blurTarget.addView(ambientBottom, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
         blurTarget.addView(web, FrameLayout.LayoutParams(-1, -1))
@@ -1699,6 +1736,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             store = store,
             host = menuHost,
             diagnostics = menuDiagnostics,
+            menuTabsPanel = menuTabsPanel,
             createBrowserTools = { createMenuBrowserTools(menuDensity, menuForeground) },
             createOrganizer = { SmartOrganizerController(this, tabManager, accent, ::toast) },
             onOrganizerApplied = tabManager::syncGroupToActive,
@@ -2249,7 +2287,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     private fun activateTab(tab: TabManager.Tab) {
+        val trace = if (MenuTabsTrace.ENABLED && !tab.isPrivate && ::tabSwitcherController.isInitialized)
+            tabSwitcherController.activatingTrace else null
+        trace?.mark("activate_begin")
+        if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
         if (!tabManager.owns(tab)) return
+        if (MenuTabsTrace.ENABLED) pendingLoadTrace = null
         if (smartGripDelegate.isInitialized()) {
             smartGrip.resetReach()
             if (tab.isPrivate) smartGrip.stop(GripBoundary.PRIVATE_TAB)
@@ -2264,7 +2307,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::pageTransition.isInitialized) pageTransition.cancelNow()
         val previous = if (::web.isInitialized) web else null
         if (previous != null && tab.webView !== previous) selectionPill.close()
+        trace?.mark("attach_begin existing=${tab.webView != null}")
         val target = tabWebViewLifecycle.attach(tab, blurTarget, previous)
+        trace?.mark("attach_end attached=${target.isAttachedToWindow} replaced=${previous !== target}")
         if (previous !== target) {
             orbController?.cancelLiveCardGesture()
             listeningOpen = null
@@ -2278,6 +2323,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             requestMediaState(target)
         }
         tabManager.switchTo(tab.id)
+        trace?.mark("tab_selected")
         LiveEventHub.setActiveTab(tab.id)
         // Nội dung riêng tư không được nằm lại trên notification/lock screen.
         if (tab.isPrivate) {
@@ -2308,6 +2354,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             window.decorView,
             resetPillSample = previous !== target
         )
+        trace?.mark("toolbar_material_update source=activate resetPill=${previous !== target}")
         topFadeController.refreshPalette()
         // Dải thanh trạng thái theo tab mới ngay lúc đổi, rồi nhờ script báo lại để chắc chắn (script
         // chỉ báo khi giá trị đổi, còn báo cáo lúc tab chạy nền đã bị bỏ qua).
@@ -2316,12 +2363,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             if (web === target) target.evaluateJavascript("window.__edgeForceTop&&window.__edgeForceTop()", null)
         }
         currentUrl = target.url ?: tab.url
+        trace?.mark("toolbar_model source=activate")
         textZoom.apply(target, currentUrl)
         target.post { YouTubeAdBlocker.sync(target, target.url ?: tab.url, store.youtubeAdBlockEnabled) }
         target.alpha = 1f
         pillProgress.progress = 0f
         applyInsets()
         if (target.url.isNullOrBlank()) {
+            if (MenuTabsTrace.ENABLED) pendingLoadTrace = trace
+            trace?.mark("toolbar_deferred reason=load")
             load(tab.url.ifBlank { store.homeUrl })
         } else {
             if (target.progress >= 100) target.post {
@@ -2331,11 +2381,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 }
             }
             if (!urlBar.hasFocus()) showDomain()
+            else trace?.mark("toolbar_address_skipped reason=focus")
             updateNav()
         }
         updateTabDescription()
         trimBackgroundTabs()
         syncAutomaticGrip()
+        trace?.mark("activate_end")
     }
 
     /**
@@ -2743,6 +2795,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         maybeOpenHomeAfterIdle()
     }
 
+    // Only used by the debug sampler. No URL, bitmap or WebView leaves this owner.
+    internal fun renderingTabId(target: BlurTarget): Long {
+        if (!DeveloperTools.ENABLED || !gripResumed || toolSheetBackdropTarget() !== target ||
+            web.parent !== target || !::pageTransition.isInitialized || !::tabSwipe.isInitialized ||
+            pageTransition.isRunning || tabSwipe.isRunning) return -1L
+        val active = tabManager.getActive() ?: return -1L
+        return if (!active.isPrivate && active.webView === web) active.id else -1L
+    }
+
     /** Only an attached, non-private browser source may be sampled by a tool sheet. */
     internal fun toolSheetBackdropTarget(): BlurTarget? {
         if (isFinishing || isDestroyed || isLockUiActive() ||
@@ -2797,6 +2858,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onPause() {
+        if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
         gripResumed = false
         gripBackActive = false
         syncAutomaticGrip()

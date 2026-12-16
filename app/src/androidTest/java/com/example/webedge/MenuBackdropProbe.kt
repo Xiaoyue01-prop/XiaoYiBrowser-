@@ -27,21 +27,27 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
     private lateinit var root: FrameLayout
     private lateinit var card: FrameLayout
 
-    fun run(controls: Boolean = false, layered: Boolean = false) {
+    fun run(controls: Boolean = false, layered: Boolean = false, compareLive: Boolean = false) {
+        var synthetic: LabTarget? = null
+        var alternate = false
         val report = Bundle()
         val result = try {
             activity = test.startActivitySync(Intent().setClassName(test.targetContext, "android.app.Activity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             test.runOnMainSync {
                 root = FrameLayout(activity)
-                val target = BlurTarget(activity)
+                val target = if (compareLive) LabTarget(activity) { 1L }.also { synthetic = it }
+                    else BlurTarget(activity)
                 val pattern = makePattern()
                 target.addView(object : View(activity) {
                     private val paint = Paint().apply {
                         shader = android.graphics.BitmapShader(pattern,
                             android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT)
                     }
-                    override fun onDraw(canvas: Canvas) = canvas.drawPaint(paint)
+                    override fun onDraw(canvas: Canvas) {
+                        canvas.drawPaint(paint)
+                        if (alternate) canvas.drawColor(0x9900ffff.toInt())
+                    }
                 }, FrameLayout.LayoutParams(-1, -1))
                 root.addView(target, FrameLayout.LayoutParams(-1, -1))
                 val layer = FrameLayout(activity)
@@ -110,6 +116,9 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
                         }
                     }
                 }
+                synthetic?.let { target ->
+                    compareCommands(target, location, report) { alternate = it }
+                }
                 report.putString("stream", "PASS ${if (controls) "Control" else "Menu"} affine registration, $states rendered states")
             } finally {
                 raw.recycle()
@@ -126,6 +135,59 @@ internal class MenuBackdropProbe(private val test: Instrumentation) {
             }
         }
         test.finish(result, report)
+    }
+
+    // Only the private, synthetic Activity created above is sampled. No image is exported.
+    private fun compareCommands(target: LabTarget, at: IntArray, report: Bundle, switch: (Boolean) -> Unit) {
+        val rect = android.graphics.Rect(at[0], at[1], at[0] + WIDTH, at[1] + HEIGHT)
+        fun pixels(mode: Int, changed: Boolean): IntArray {
+            val image = capture {
+                if (mode != target.mode) target.select(mode)
+                switch(changed)
+                target.getChildAt(0).invalidate()
+                target.invalidate()
+                target.consumers.forEach { it.invalidate() }
+            }
+            return try {
+                IntArray(WIDTH * HEIGHT).also {
+                    image.getPixels(it, 0, WIDTH, rect.left, rect.top, WIDTH, HEIGHT)
+                }
+            } finally { image.recycle() }
+        }
+        val before = pixels(0, false)
+        val after = pixels(0, true)
+        check(before.indices.count { before[it] != after[it] } > before.size / 2) { "Static source fixture" }
+        fun compare(mode: Int, actual: IntArray, expected: IntArray) {
+            var worst = 0
+            for (i in expected.indices) {
+                val a = actual[i]
+                val b = expected[i]
+                worst = maxOf(worst, abs(Color.red(a) - Color.red(b)),
+                    abs(Color.green(a) - Color.green(b)), abs(Color.blue(a) - Color.blue(b)))
+            }
+            check(worst <= 2) { "mode=$mode max RGB delta=$worst" }
+        }
+        for (mode in 1..3) {
+            val counts = Bundle()
+            test.runOnMainSync { RenderingCounters.start() }
+            try {
+                compare(mode, pixels(mode, false), before)
+                compare(mode, pixels(mode, true), after)
+                compare(mode, pixels(mode, false), before)
+            } finally {
+                test.runOnMainSync { RenderingCounters.finish(counts) }
+            }
+            val recordHits = counts.getLong("summit_v4_RECORD_HIT")
+            val effectHits = counts.getLong("summit_v4_EFFECT_HIT")
+            report.putLong("mode_${mode}_record_hits", recordHits)
+            report.putLong("mode_${mode}_effect_hits", effectHits)
+            check((recordHits > 0) == (mode and 1 != 0) && (effectHits > 0) == (mode and 2 != 0)) {
+                "mode=$mode unexpected hits record=$recordHits effect=$effectHits"
+            }
+            check(counts.getLong("summit_v4_V6_ALIGNED_BLUR") == 0L) { "mode=$mode fallback" }
+        }
+        compare(0, pixels(0, true), after)
+        report.putString("v7_pixels", "PASS")
     }
 
     private fun makePattern(): Bitmap =

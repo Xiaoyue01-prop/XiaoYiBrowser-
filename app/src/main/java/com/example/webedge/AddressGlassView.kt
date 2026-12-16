@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Matrix
 import android.view.ViewTreeObserver
 import eightbitlab.com.blurview.BlurTarget
-import eightbitlab.com.blurview.BlurView
 import eightbitlab.com.blurview.BlurViewFacade
 
 /** The pill clips a single managed sampler whose axes and origin coincide with the target. */
@@ -12,7 +11,7 @@ internal class AddressGlassView(
     context: Context, density: Float, radius: Float, private val target: BlurTarget,
     private val samplerScale: Float = 4f
 ) : LiquidGlassBlurView(context, density, radius) {
-    private val sampler = object : BlurView(context) {
+    private val sampler = object : AlignedBlurView(context) {
         // The draw-time animation matrix pins this child's visual origin to the target.
         // View's layout location can omit that matrix. BlurView 3.2 uses this method
         // to subtract origins; both origins must agree or it translates a second time.

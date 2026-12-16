@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Summit · Mẫu kính V7</title>
+<style>
+  body { margin:0; min-height:300vh; font:18px system-ui; color:#102135;
+    background:repeating-linear-gradient(90deg,#325479 0 2px,transparent 2px 32px),
+    repeating-linear-gradient(#6386ba 0 2px,#ecf6ff 2px 32px); }
+  body.alt { filter:none; background-color:#fcb; background-image:repeating-linear-gradient(45deg,#913 0 4px,#fc9 4px 26px) }
+  main { position:relative; margin:12vh auto; width:min(72vw,420px); padding:16px; background:white; z-index:1 }
+  a,button { display:inline-block; margin:6px; font:inherit }
+  video,canvas { position:fixed; width:50%; height:35%; bottom:0; left:0 }
+  video { left:50% }
+  aside { position:fixed; top:0; left:0; width:44px; height:100vh; background:#00bfa5aa; }
+  .live aside { animation:slide 2s infinite alternate linear }
+  @keyframes slide { to {transform:translateX(calc(100vw - 44px))} }
+</style>
+<aside></aside>
+<canvas width="480" height="240"></canvas>
+<video muted playsinline></video>
+<main>
+  <strong id="state"></strong>
+  <p>Chọn cụm từ này để kiểm tra vị trí của Selection Pill và Smart Action.</p>
+  <a href="?grid">Lưới</a><a href="?alt">Sọc</a><a href="?live">Động</a>
+  <button hidden>Bật video mẫu</button><p id="status"></p>
+</main>
+<script>
+const live = location.search === '?live', alt = location.search === '?alt'
+const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d')
+const video = document.querySelector('video'), button = document.querySelector('button')
+document.body.className = live ? 'live' : alt ? 'alt' : ''
+document.querySelector('#state').textContent = live ? 'CSS · Canvas · Video' : alt ? '02 / Sọc' : '01 / Lưới'
+function draw(t) {
+  ctx.fillStyle = alt ? '#bd345a' : '#1e4586'
+  ctx.fillRect(0,0,480,240)
+  ctx.fillStyle = '#ffdd55'
+  for (let i = -1; i < 10; i++) ctx.fillRect(i * 48 + t / 12 % 48, 0, 14, 240)
+  if (live) requestAnimationFrame(draw)
+}
+draw(0)
+if (live) {
+  button.hidden = false
+  button.onclick = async () => {
+    try {
+      if (!video.srcObject) video.srcObject = canvas.captureStream(30)
+      await video.play()
+      document.querySelector('#status').textContent = 'Video từ canvas đang chạy'
+    } catch { document.querySelector('#status').textContent = 'Thiếu hỗ trợ video từ canvas' }
+  }
+} else {
+  video.hidden = true
+  canvas.style.width = '100%'
+}
+</script>
+</html>

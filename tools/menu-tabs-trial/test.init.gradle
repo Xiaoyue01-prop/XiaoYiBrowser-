@@ -1,0 +1,11 @@
+// Optional, local-only Robolectric checks. No changes to shipping dependencies.
+beforeProject { project ->
+    if (project.name != 'app' || project.findProperty('summitMenuTabsTrial') != 'true') return
+    project.plugins.withId('com.android.application') {
+        project.androidComponents.beforeVariants(project.androidComponents.selector().withBuildType("release")) { variant ->
+            variant.enableUnitTest = true
+        }
+        project.android.sourceSets.testRelease.java.srcDir(project.rootProject.file('tools/menu-tabs-trial/android'))
+        project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.16.1')
+    }
+}

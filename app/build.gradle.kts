@@ -24,7 +24,10 @@ val releaseKeystorePath = releaseSigningValue("SUMMIT_RELEASE_KEYSTORE_PATH")
 val releaseKeystorePassword = releaseSigningValue("SUMMIT_RELEASE_KEYSTORE_PASSWORD")
 val releaseKeyAlias = releaseSigningValue("SUMMIT_RELEASE_KEY_ALIAS")
 val releaseKeyPassword = releaseSigningValue("SUMMIT_RELEASE_KEY_PASSWORD")
-val releaseSigningConfigured = listOf(releaseKeystorePath, releaseKeystorePassword,
+// Explicit local opt-in only. Keep variant artifacts and signing separate.
+val menuTabsTrial = providers.gradleProperty("summitMenuTabsTrial").orNull == "true"
+if (menuTabsTrial) layout.buildDirectory.set(layout.projectDirectory.dir("build-menu-tabs-trial"))
+val releaseSigningConfigured = !menuTabsTrial && listOf(releaseKeystorePath, releaseKeystorePassword,
     releaseKeyAlias, releaseKeyPassword).all { it != null }
 
 abstract class GenerateReleaseEdgeScript : Exec() {
@@ -97,6 +100,7 @@ android {
 
     defaultConfig {
         applicationId = "com.example.webedge"
+        manifestPlaceholders["summitLabel"] = "Summit"
         minSdk = 36
         targetSdk = 36
         testInstrumentationRunner = "com.example.webedge.SecurityInstrumentation"
@@ -120,8 +124,20 @@ android {
         }
     }
 
+    sourceSets {
+        getByName("debug").java.srcDir("src/withoutMenuTabs/java")
+        getByName("release").java.srcDir(
+            if (menuTabsTrial) "src/menuTabsTrial/java" else "src/withoutMenuTabs/java"
+        )
+    }
+
     buildTypes {
         release {
+            if (menuTabsTrial) {
+                applicationIdSuffix = ".menutabstrial"
+                versionNameSuffix = "-V7-MenuTabs"
+                manifestPlaceholders["summitLabel"] = "Summit Đo Tab"
+            }
             if (summitReleaseAbi != "universal") {
                 ndk { abiFilters.add(summitReleaseAbi) }
             }
@@ -131,8 +147,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Keep trial builds installable when any release credential is missing.
-            signingConfig = signingConfigs.getByName(if (releaseSigningConfigured) "release" else "debug")
+            // Trial APKs are signed separately with a dedicated test key.
+            if (!menuTabsTrial) signingConfig = signingConfigs.getByName(if (releaseSigningConfigured) "release" else "debug")
         }
     }
 

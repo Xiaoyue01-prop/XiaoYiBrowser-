@@ -847,7 +847,7 @@ half4 main(float2 coord) {
 
     // Framework class metadata is process-scoped. Cache both success and absence.
     private val blurSyncMinRateField by lazy {
-        RenderingCounters.add(Event.BLUR_FIELD_LOOKUP)
+        if (DeveloperTools.ENABLED) RenderingCounters.add(Event.BLUR_FIELD_LOOKUP)
         runCatching {
             android.view.WindowManager.LayoutParams::class.java.getField("preferredMinDisplayRefreshRate")
         }.getOrNull()
@@ -885,14 +885,14 @@ half4 main(float2 coord) {
         fun invalidate(view: View) {
             if (invalidated.put(view, Unit) == null) {
                 view.invalidate()
-                RenderingCounters.add(Event.BLUR_INVALIDATE)
+                if (DeveloperTools.ENABLED) RenderingCounters.add(Event.BLUR_INVALIDATE)
             }
         }
 
         override fun doFrame(frameTimeNanos: Long) {
             posted = false
             dispatching = true
-            RenderingCounters.add(Event.BLUR_CALLBACK)
+            if (DeveloperTools.ENABLED) RenderingCounters.add(Event.BLUR_CALLBACK)
             try {
                 // Detach can remove an owner while this frame is being dispatched.
                 if (active.size > frameGenerations.size) {
@@ -938,14 +938,14 @@ half4 main(float2 coord) {
                 cancel()
                 return
             }
-            RenderingCounters.add(Event.BLUR_OWNER_FRAME)
+            if (DeveloperTools.ENABLED) RenderingCounters.add(Event.BLUR_OWNER_FRAME)
             BlurFrames.invalidate(target)
             if (running && generation == frameGeneration) also?.let(BlurFrames::invalidate)
         }
 
         fun hold(durationMs: Long) {
             if (durationMs <= 0L) return
-            RenderingCounters.add(Event.BLUR_HOLD)
+            if (DeveloperTools.ENABLED) RenderingCounters.add(Event.BLUR_HOLD)
             until = maxOf(until, SystemClock.uptimeMillis() + durationMs)
             if (!running) {
                 running = true
@@ -982,7 +982,7 @@ half4 main(float2 coord) {
         }
 
         private fun boost(on: Boolean) {
-            RenderingCounters.add(if (on) Event.BLUR_BOOST_START else Event.BLUR_BOOST_END)
+            if (DeveloperTools.ENABLED) RenderingCounters.add(if (on) Event.BLUR_BOOST_START else Event.BLUR_BOOST_END)
             if (on) {
                 AnimationSystem.boostFrameRate(target, refreshOwner)
                 also?.let { AnimationSystem.boostFrameRate(it, refreshOwner) }

@@ -82,6 +82,7 @@ internal class MenuController(
     private val store: Store,
     private val host: MenuHost,
     private val diagnostics: MenuDiagnostics,
+    private val menuTabsPanel: MenuTabsPanel? = null,
     private val createBrowserTools: () -> BrowserToolsController,
     private val createOrganizer: () -> SmartOrganizerController,
     private val onOrganizerApplied: () -> Unit,
@@ -2001,13 +2002,21 @@ internal class MenuController(
             store.landscapeDockPreference = if (enabled) LandscapeDockPreference.AUTO else LandscapeDockPreference.RIGHT
             host.onLandscapeDockChanged()
         }
-        // Keep diagnostics available in Debug only, not in the signed trial/release APK.
+        if (MenuTabsTrace.ENABLED && menuTabsPanel != null &&
+            !host.isPrivateMode && host.activeWebViewPrivate == false) {
+            addRow("Chẩn đoán MenuTabs", menuTabsPanel.status(), fg) {
+                close()
+                menuTabsPanel.show()
+            }
+        }
+        // Keep developer tools exclusive to Debug.
         if (DeveloperTools.ENABLED) {
             addRow("Test Live Update", "DEMO", fg) { showNotifyMeProbe() }
             addRow("Rotation Lab", if (diagnostics.rotationRecording()) "ĐANG ĐO" else "DEBUG", fg) { showRotationLab() }
             addRow("Smart Grip Lab", if (diagnostics.gripStatus().recording) "ĐANG ĐO" else "LAB", fg) { showSmartGripLab() }
             // Selection Lab is declared and compiled only in the debug source set.
             addRow("Selection Lab", "DEBUG", fg) { openSelectionLab() }
+            addRow("Rendering V7", "A/B", fg) { DeveloperTools.showBlurLab(blurTarget) { close() } }
         }
 
         val autofillLabel = autofillServiceLabel()

@@ -23,10 +23,13 @@ internal class TabDestinationPreview(
     private var waitForLoad = false
     private var visualRequested = false
     private val poll = Runnable { checkReady() }
-    private val timeout = Runnable { clear() }
+    private val timeout = Runnable { clear { "timeout" } }
+    private var trace: MenuTabsTrace? = null
+    internal val hasLayer get() = layer != null
+    internal val handoffTrace get() = if (web != null) trace else null
 
-    fun prepare(tab: TabManager.Tab) {
-        clear()
+    fun prepare(tab: TabManager.Tab, transition: MenuTabsTrace?) {
+        clear { "superseded" }
         val thumbnail = tab.thumbnail?.takeIf {
             !it.isRecycled && tab.thumbnailUrl == tab.url && tab.isPrivate == tabs.isPrivateMode
         } ?: return
@@ -44,34 +47,42 @@ internal class TabDestinationPreview(
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             isSaveEnabled = false
             // Do not send gestures through a cached image into a different live page.
-            setOnClickListener { if (web != null) clear() }
+            setOnClickListener { if (web != null) clear { "tap" } }
         }
+        trace = transition
         owner = tab
         layer = preview
         // Sibling of the web sampler, below browser chrome and MenuTabs: do not feed a
         // new page tone into the moving menu or the original Tab-button glass.
         previewHost.addView(preview, index + 1, FrameLayout.LayoutParams(params))
+        trace?.mark("thumbnail_added")
     }
 
     fun syncOwner() {
         val tab = owner ?: return
         val target = web
-        if (tab.isPrivate != tabs.isPrivateMode || tabs.getAll().none { it === tab } ||
-            (target != null && (tabs.getActive() !== tab || tab.webView !== target))) clear()
+        when {
+            tab.isPrivate != tabs.isPrivateMode -> clear { "mode_change" }
+            tabs.getAll().none { it === tab } -> clear { "tab_removed" }
+            target != null && tabs.getActive() !== tab -> clear { "tab_changed" }
+            target != null && tab.webView !== target -> clear { "webview_replaced" }
+        }
     }
 
     fun handoff(tab: TabManager.Tab, wasReady: Boolean) {
         if (owner !== tab || layer == null) return
         val target = tab.webView
-        if (tabs.getActive() !== tab || target == null || !target.isAttachedToWindow) {
-            clear()
-            return
+        when {
+            tabs.getActive() !== tab -> return clear { "tab_changed" }
+            target == null -> return clear { "no_webview" }
+            !target.isAttachedToWindow -> return clear { "detached" }
         }
         web = target
         waitForLoad = !wasReady
         val maxWait = if (wasReady) 1200L else 2500L
         deadline = SystemClock.uptimeMillis() + maxWait
         handler.postDelayed(timeout, maxWait)
+        trace?.mark("handoff wasReady=$wasReady maxWaitMs=$maxWait")
         // A recreated WebView may report a visual state for an empty page; wait for
         // navigation to settle first. Never leave an old thumbnail covering the page forever.
         handler.post(poll)
@@ -82,10 +93,8 @@ internal class TabDestinationPreview(
         val preview = layer ?: return
         syncOwner()
         if (layer !== preview) return
-        if (!target.isAttachedToWindow || SystemClock.uptimeMillis() >= deadline) {
-            clear()
-            return
-        }
+        if (!target.isAttachedToWindow) return clear { "detached" }
+        if (SystemClock.uptimeMillis() >= deadline) return clear { "deadline" }
         if (visualRequested) return
         if (target.width <= 0 || target.height <= 0 || target.alpha < .98f ||
             (waitForLoad && (target.url.isNullOrBlank() || target.progress < 100))) {
@@ -94,16 +103,24 @@ internal class TabDestinationPreview(
         }
         visualRequested = true
         val token = generation
+        val requestTrace = trace
+        requestTrace?.mark("visual_request")
         try {
             target.postVisualStateCallback(token, object : WebView.VisualStateCallback() {
                 override fun onComplete(requestId: Long) {
-                    if (generation != token || layer !== preview || web !== target) return
+                    if (generation != token || layer !== preview || web !== target) {
+                        requestTrace?.mark("visual_callback stale=true")
+                        return
+                    }
+                    requestTrace?.mark("visual_callback stale=false")
                     // The draw *after* this callback is the one guaranteed to include the state.
                     OneShotPreDrawListener.add(target) {
+                        requestTrace?.mark("visual_predraw")
                         target.postOnAnimation {
                             if (generation == token && layer === preview && web === target) {
+                                requestTrace?.mark("fade_start")
                                 preview.animate().alpha(0f).setDuration(90L).withEndAction {
-                                    if (generation == token) clear()
+                                    if (generation == token) clear { "fade_end" }
                                 }.start()
                             }
                         }
@@ -112,15 +129,20 @@ internal class TabDestinationPreview(
                 }
             })
         } catch (_: RuntimeException) {
-            clear()
+            clear { "visual_request_error" }
         }
     }
 
-    fun clear() {
+    // Inline at each call site so the ordinary Release never receives diagnostic labels.
+    internal inline fun clear(reason: () -> String) = removeLayer(if (MenuTabsTrace.ENABLED) reason() else "")
+
+    private fun removeLayer(reason: String) {
         generation++
         handler.removeCallbacks(poll)
         handler.removeCallbacks(timeout)
         val old = layer
+        val removedTrace = trace
+        trace = null
         layer = null
         owner = null
         web = null
@@ -129,6 +151,7 @@ internal class TabDestinationPreview(
             it.animate().cancel()
             it.setImageDrawable(null)
             (it.parent as? FrameLayout)?.removeView(it)
+            removedTrace?.mark("thumbnail_removed reason=$reason")
         }
         // Thumbnail ownership belongs to TabManager; never recycle it here.
     }

@@ -24,7 +24,6 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.webkit.WebView
 import eightbitlab.com.blurview.BlurTarget
-import eightbitlab.com.blurview.BlurView
 import eightbitlab.com.blurview.BlurViewFacade
 import eightbitlab.com.blurview.SummitBackdrop
 import kotlin.math.ceil
@@ -71,7 +70,7 @@ internal class MenuGlassBackdropView(
     private val crop = Rect()
     // Use the same managed hardware blur as the address pill. Its origin already
     // coincides with the target after applying targetToGlass to this child.
-    private val sampler = object : BlurView(context) {
+    private val sampler = object : AlignedBlurView(context) {
         override fun getLocationOnScreen(outLocation: IntArray) = target.getLocationOnScreen(outLocation)
     }
     private val texturePaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -216,7 +215,7 @@ internal class MenuGlassBackdropView(
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        RenderingCounters.add(Event.MENU_DRAW)
+        if (DeveloperTools.ENABLED) RenderingCounters.add(Event.MENU_DRAW)
         // A morph can update the card after our pre-draw listener ran.
         refreshAlignment(requestDraw = false)
         val texture = snapshot
@@ -321,7 +320,7 @@ internal class MenuGlassBackdropView(
     }
 
     private fun cancelCapture() {
-        if (pending) RenderingCounters.add(Event.MENU_CAPTURE_CANCELED)
+        if (DeveloperTools.ENABLED && pending) RenderingCounters.add(Event.MENU_CAPTURE_CANCELED)
         removeCallbacks(captureWhenSettled)
         removeCallbacks(captureTimeout)
         revision++
@@ -339,12 +338,12 @@ internal class MenuGlassBackdropView(
             pending = false
             return
         }
-        RenderingCounters.add(Event.MENU_CAPTURE_REQUEST)
+        if (DeveloperTools.ENABLED) RenderingCounters.add(Event.MENU_CAPTURE_REQUEST)
         try {
             web.postVisualStateCallback(token, object : WebView.VisualStateCallback() {
                 override fun onComplete(requestId: Long) {
                     if (!canCapture(web, token)) return
-                    RenderingCounters.add(Event.MENU_VISUAL_READY)
+                    if (DeveloperTools.ENABLED) RenderingCounters.add(Event.MENU_VISUAL_READY)
                     viewTreeObserver.registerFrameCommitCallback {
                         post {
                             if (canCapture(web, token)) capture(token)
@@ -377,7 +376,7 @@ internal class MenuGlassBackdropView(
         if (!crop.intersect(0, 0, target.width, target.height) || crop.isEmpty ||
             crop.width().toLong() * crop.height() * 4 > MAX_TEXTURE_BYTES) return
         captures++
-        RenderingCounters.add(Event.MENU_CAPTURE_ATTEMPT)
+        if (DeveloperTools.ENABLED) RenderingCounters.add(Event.MENU_CAPTURE_ATTEMPT)
         val start = android.os.SystemClock.uptimeMillis()
         android.os.Trace.beginSection("SummitMenuOverscanCapture")
         snapshot = try {
@@ -394,8 +393,8 @@ internal class MenuGlassBackdropView(
         }
         snapshot?.let {
             successfulCaptures++
-            RenderingCounters.add(Event.MENU_CAPTURE_COMPLETED)
-            RenderingCounters.add(Event.MENU_CAPTURE_BYTES, it.allocationByteCount.toLong())
+            if (DeveloperTools.ENABLED) RenderingCounters.add(Event.MENU_CAPTURE_COMPLETED)
+            if (DeveloperTools.ENABLED) RenderingCounters.add(Event.MENU_CAPTURE_BYTES, it.allocationByteCount.toLong())
             capturedBytes = it.allocationByteCount.toLong()
             invalidate()
         }

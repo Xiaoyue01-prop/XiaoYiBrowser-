@@ -37,7 +37,7 @@
     <application
         android:name=".SummitApplication"
         android:icon="@mipmap/ic_launcher"
-        android:label="Summit"
+        android:label="${summitLabel}"
         android:hardwareAccelerated="true"
         android:dataExtractionRules="@xml/summit_data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
@@ -84,7 +84,7 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
-            android:taskAffinity="com.example.webedge.notifyopen"
+            android:taskAffinity="${applicationId}.notifyopen"
             android:theme="@style/NotifyOpenTheme" />
 
         <!--
@@ -97,7 +97,7 @@
             android:name=".OverlayBrowserActivity"
             android:exported="true"
             android:theme="@style/OverlayTheme"
-            android:taskAffinity="com.example.webedge.overlay"
+            android:taskAffinity="${applicationId}.overlay"
             android:excludeFromRecents="true"
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">

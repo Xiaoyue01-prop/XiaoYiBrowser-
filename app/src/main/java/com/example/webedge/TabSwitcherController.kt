@@ -58,6 +58,11 @@ class TabSwitcherController(
     private var activeContainer: FrameLayout? = null
     private var activeBackdrop: TabBackdrop? = null
     private val destinationPreview = TabDestinationPreview(hostRoot, tabManager)
+    internal var activatingTrace: MenuTabsTrace? = null
+        private set
+    internal val toolbarTrace: MenuTabsTrace?
+        get() = activatingTrace ?: destinationPreview.handoffTrace
+
     internal fun syncBackdrop() {
         activeBackdrop?.syncOwner()
         destinationPreview.syncOwner()
@@ -74,7 +79,7 @@ class TabSwitcherController(
 
     fun destroy() {
         closedTabsSheet.dismiss(immediate = true)
-        destinationPreview.clear()
+        destinationPreview.clear { "destroy" }
         activeClose = null
         activeRotationDismiss = null
         modeControl = null
@@ -93,7 +98,7 @@ class TabSwitcherController(
     fun close() { activeClose?.invoke() }
 
     fun dismissForRotation() {
-        destinationPreview.clear()
+        destinationPreview.clear { "rotation" }
         activeRotationDismiss?.invoke()
     }
 
@@ -291,7 +296,7 @@ class TabSwitcherController(
     /** [origin] là nút Tab: bảng tab bung ra từ nút này và thu ngược về đúng nút khi đóng. */
     fun show(animate: Boolean = true, origin: View? = null) {
         if (isShowing) return
-        destinationPreview.clear()
+        destinationPreview.clear { "reopen" }
 
         onOverlayOpened()
         var overlayRestored = false
@@ -325,6 +330,7 @@ class TabSwitcherController(
         var onMoreClicked: () -> Unit = {}
         var morphAddButton: (Boolean) -> Unit = {}
 
+        var closingTrace: MenuTabsTrace? = null
         var afterDismiss: (() -> Unit)? = null
         fun finishDismiss() {
             if (activeContainer !== container) return
@@ -357,14 +363,19 @@ class TabSwitcherController(
             beforeDismiss()
 
             if (animate) {
-                LiquidMotionEngine.close(container) { finishDismiss() }
+                LiquidMotionEngine.close(container) {
+                    closingTrace?.mark("morph_end")
+                    finishDismiss()
+                }
             } else {
+                closingTrace?.mark("dismiss_immediate")
                 finishDismiss()
             }
         }
         activeContainer = container
         activeClose = { dismissAnimated() }
         activeRotationDismiss = {
+            closingTrace?.mark("dismiss_rotation")
             if (!closing) {
                 closing = true
                 beforeDismiss()
@@ -840,14 +851,26 @@ class TabSwitcherController(
                     } else {
                         // Destination pixels are already available; no WebView/tone mutation
                         // until the original MenuTabs morph has completed.
-                        destinationPreview.prepare(tab)
+                        val trace = if (MenuTabsTrace.ENABLED && !tab.isPrivate && !tabManager.isPrivateMode)
+                            MenuTabsTrace.begin() else null
+                        closingTrace = trace
+                        destinationPreview.prepare(tab, trace)
                         dismissAnimated {
                             if (tabManager.getAll().any { it === tab } &&
                                 tab.isPrivate == tabManager.isPrivateMode) {
                                 val wasReady = tab.webView?.let { !it.url.isNullOrBlank() && it.progress >= 100 } == true
-                                onActivateTab(tab)
+                                activatingTrace = trace
+                                try {
+                                    onActivateTab(tab)
+                                } finally {
+                                    activatingTrace = null
+                                }
+                                if (trace != null && !destinationPreview.hasLayer) trace.mark("handoff_no_preview")
                                 destinationPreview.handoff(tab, wasReady)
-                            } else destinationPreview.clear()
+                            } else {
+                                trace?.mark("activate_skipped")
+                                destinationPreview.clear { "selection_invalid" }
+                            }
                         }
                     }
                 }

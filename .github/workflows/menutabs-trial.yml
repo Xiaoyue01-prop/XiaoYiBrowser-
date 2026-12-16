@@ -1,0 +1,88 @@
+name: Build Summit Do Tab
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [summit-rebuild]
+    paths: [.github/workflows/menutabs-trial.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Prepare Welcome Nunito font
+        run: python3 tools/fetch-welcome-font.py
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "build-tools;36.0.0"
+
+      - name: Set up Gradle 9.7.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.7.0
+
+      - name: Generate verified Gradle Wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gradle-wrapper-bootstrap"
+          cd "$RUNNER_TEMP/gradle-wrapper-bootstrap"
+          touch build.gradle
+          gradle --no-daemon wrapper --gradle-version 9.7.0 --distribution-type bin
+          install -D -m 0755 gradlew "$GITHUB_WORKSPACE/gradlew"
+          install -D -m 0644 gradlew.bat "$GITHUB_WORKSPACE/gradlew.bat"
+          install -D -m 0644 gradle/wrapper/gradle-wrapper.jar "$GITHUB_WORKSPACE/gradle/wrapper/gradle-wrapper.jar"
+          install -D -m 0644 gradle/wrapper/gradle-wrapper.properties "$GITHUB_WORKSPACE/gradle/wrapper/gradle-wrapper.properties"
+          printf '\ndistributionSha256Sum=84fbba45c7f4c64abc77460e1c00f541e9f960e3c7ed2538f1ede19eacd873ae\n' >> "$GITHUB_WORKSPACE/gradle/wrapper/gradle-wrapper.properties"
+
+      - name: Verify Gradle Wrapper
+        run: ./gradlew --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build and sign Summit Do Tab
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon -PsummitMenuTabsTrial=true -PsummitReleaseAbi=arm64-v8a :app:assembleRelease
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          shopt -s nullglob
+          apks=(app/build-menu-tabs-trial/outputs/apk/release/*.apk)
+          [[ ${#apks[@]} == 1 ]]
+          keytool -genkeypair -keystore "$RUNNER_TEMP/trial.p12" -storepass android -keypass android -alias trial -dname 'CN=Summit MenuTabs Trial' -keyalg RSA -keysize 2048 -validity 365 -noprompt
+          "$bt/zipalign" -P 16 -f 4 "${apks[0]}" "$RUNNER_TEMP/aligned.apk"
+          mkdir -p out
+          apk=out/Summit-V7-MenuTabs-Trial-arm64.apk
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/trial.p12" --ks-pass pass:android --out "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" verify --verbose "$apk"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.example.webedge.menutabstrial'" "$RUNNER_TEMP/badging.txt"
+          grep -F "application-label:'Summit Đo Tab'" "$RUNNER_TEMP/badging.txt"
+          sha256sum "$apk" > out/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Summit-V7-MenuTabs-Trial-ARM64
+          path: out/
+          if-no-files-found: error

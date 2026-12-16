@@ -90,7 +90,7 @@ internal open class LiquidGlassBlurView(
 
     fun setFusionFrame(frame: RailFusionRenderer.Frame, rim: Int): Boolean {
         if (!railFusion || opticalFailed || !isHardwareAccelerated || width <= 0 || height <= 0) return false
-        if (program == null) RenderingCounters.add(Event.OPTICAL_SHADER_ATTEMPT)
+        if (DeveloperTools.ENABLED && program == null) RenderingCounters.add(Event.OPTICAL_SHADER_ATTEMPT)
         return try {
             val shader = program ?: RuntimeShader(RAIL_FUSION_AGSL).also {
                 program = it
@@ -157,7 +157,7 @@ internal open class LiquidGlassBlurView(
         if (!effectInstalled) return
         setRenderEffect(null)
         effectInstalled = false
-        RenderingCounters.add(Event.OPTICAL_EFFECT_CLEAR)
+        if (DeveloperTools.ENABLED) RenderingCounters.add(Event.OPTICAL_EFFECT_CLEAR)
     }
 
     private fun clearOpticalEffect() {
@@ -179,7 +179,7 @@ internal open class LiquidGlassBlurView(
             return
         }
         if (!force && opticalActive && effectWidth == width && effectHeight == height) return
-        if (program == null) RenderingCounters.add(Event.OPTICAL_SHADER_ATTEMPT)
+        if (DeveloperTools.ENABLED && program == null) RenderingCounters.add(Event.OPTICAL_SHADER_ATTEMPT)
         try {
             val program = program ?: RuntimeShader(REFRACTION_AGSL).also { shader ->
                 this.program = shader
@@ -214,7 +214,7 @@ internal open class LiquidGlassBlurView(
     private fun installOpticalEffect(shader: RuntimeShader) {
         setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "backdrop"))
         effectInstalled = true
-        RenderingCounters.add(Event.OPTICAL_EFFECT_INSTALL)
+        if (DeveloperTools.ENABLED) RenderingCounters.add(Event.OPTICAL_EFFECT_INSTALL)
         if (!opticalActive) {
             opticalActive = true
             setBlurRadius((localBackdropBlurDp ?: OPTICAL_BLUR_RADIUS_DP) * density)
