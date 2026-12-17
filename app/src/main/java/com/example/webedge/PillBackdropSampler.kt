@@ -25,6 +25,7 @@ internal class PillBackdropSampler(
     private val menuCard: () -> View?,
     private val onBackdropTrace: ((String) -> Unit)? = null,
     private val needsInitialTone: () -> Boolean = { false },
+    private val drawHost: View = pill,
     private val onToneChanged: (Boolean) -> Unit
 ) : ViewTreeObserver.OnDrawListener {
     private val main = Handler(Looper.getMainLooper())
@@ -58,7 +59,7 @@ internal class PillBackdropSampler(
     }
 
     init {
-        pill.viewTreeObserver.addOnDrawListener(this)
+        drawHost.viewTreeObserver.addOnDrawListener(this)
     }
 
     override fun onDraw() {
@@ -183,7 +184,7 @@ internal class PillBackdropSampler(
     fun destroy() {
         destroyed = true
         pause()
-        val observer = pill.viewTreeObserver
+        val observer = drawHost.viewTreeObserver
         if (observer.isAlive) observer.removeOnDrawListener(this)
         if (!copying) bitmap.recycle()
     }

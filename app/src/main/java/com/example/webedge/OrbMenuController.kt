@@ -8,6 +8,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.Window
+import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.dynamicanimation.animation.DynamicAnimation
@@ -84,13 +86,22 @@ class OrbMenuController internal constructor(
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
+    private val mainGlass = GlassSystem.createBlurView(
+        rootLayout.context, blurTarget, GlassSystem.Preset.ORB_BUTTON, d, isNight, liveAffine = true
+    )
+    private var backdropSampler: PillBackdropSampler? = null
+    private var backdropOwner: WebView? = null
+    private var backdropFrameExposed = false
+    private var fallbackDark = false
+    private var sampledDark: Boolean? = null
+
     private val mainBtn = FrameLayout(rootLayout.context).apply {
         isClickable = true
         isFocusable = true
         clipChildren = true
         clipToPadding = true
         contentDescription = "Mở điều hướng nhanh"
-        addView(createGlass(GlassSystem.Preset.ORB_BUTTON), FrameLayout.LayoutParams(-1, -1))
+        addView(mainGlass, FrameLayout.LayoutParams(-1, -1))
         addView(
             createIcon(null, ring = true).apply { setPadding(dp(10), dp(10), dp(10), dp(10)) },
             FrameLayout.LayoutParams(-1, -1)
@@ -438,12 +449,75 @@ class OrbMenuController internal constructor(
         backBtn.viewTreeObserver.addOnPreDrawListener(listener)
     }
 
+    internal fun bindTabBackdrop(window: Window, source: (WebView) -> View?, trace: ((String) -> Unit)?) {
+        backdropSampler = PillBackdropSampler(
+            window = window,
+            toolbar = rootLayout,
+            pill = mainBtn,
+            activePage = {
+                backdropOwner?.takeIf { dockSlot == null && backdropFrameExposed && isAvailable() && !isOpen }
+                    ?.let(source)
+            },
+            pillIsAbsorbed = { false },
+            menuCard = { null },
+            onBackdropTrace = trace,
+            needsInitialTone = { sampledDark == null },
+            // The orb itself can be detached and reattached around MenuTabs.
+            drawHost = rootLayout,
+            onToneChanged = { dark ->
+                if (sampledDark != dark) {
+                    sampledDark = dark
+                    updateTabBackdrop()
+                }
+            }
+        )
+    }
+
+    internal fun beginTabBackdrop(owner: WebView, dark: Boolean) {
+        backdropOwner = owner
+        fallbackDark = dark
+        backdropFrameExposed = false
+        sampledDark = null
+        backdropSampler?.reset()
+        updateTabBackdrop()
+    }
+
+    internal fun onTabFrameExposed(owner: WebView) {
+        if (backdropOwner !== owner) return
+        backdropFrameExposed = true
+        backdropSampler?.reset()
+    }
+
+    internal fun pauseBackdropSampling() {
+        backdropSampler?.pause()
+    }
+
+    private fun updateTabBackdrop() {
+        // In the side dock, the rail still owns the glass behind the orb.
+        val ownsBackdrop = dockSlot == null && backdropOwner != null
+        val sample = sampledDark.takeIf { ownsBackdrop }
+        val solid = ownsBackdrop && sample == null
+        GlassSystem.setOrbBackdropTone(mainGlass, sample)
+        GlassSystem.setOpaqueToolbarTone(mainBtn, if (ownsBackdrop) sample ?: fallbackDark else null)
+        mainBtn.background = if (solid) {
+            val tone = if (fallbackDark) Color.BLACK else Color.WHITE
+            roundedDrawable(GlassSystem.Preset.ORB_BUTTON.radiusDp * d, GlassSystem.pageSurfaceColor(tone))
+        } else null
+        mainGlass.visibility = when {
+            dockSlot != null -> View.GONE
+            solid -> View.INVISIBLE
+            else -> View.VISIBLE
+        }
+    }
+
     fun setDockSlot(slot: FrameLayout?) {
         if (slot === dockSlot) return
         dismissForRotation()
         dockSlot = slot
         (mainBtn.parent as? ViewGroup)?.removeView(mainBtn)
-        mainBtn.getChildAt(0)?.visibility = if (slot == null) View.VISIBLE else View.GONE
+        sampledDark = null
+        backdropSampler?.reset()
+        updateTabBackdrop()
         if (slot == null) {
             val index = subBtns.firstOrNull()?.let(rootLayout::indexOfChild) ?: -1
             rootLayout.addView(mainBtn, index, FrameLayout.LayoutParams(dp(BOTTOM_BAR_HEIGHT_DP), dp(BOTTOM_BAR_HEIGHT_DP)))
@@ -794,6 +868,11 @@ class OrbMenuController internal constructor(
     }
 
     fun destroy() {
+        backdropSampler?.destroy()
+        backdropSampler = null
+        backdropOwner = null
+        GlassSystem.setOrbBackdropTone(mainGlass, null)
+        GlassSystem.setOpaqueToolbarTone(mainBtn, null)
         dismissLiveCard(immediate = true)
         LiveEventHub.removeListener(liveListener)
         glyph.release()

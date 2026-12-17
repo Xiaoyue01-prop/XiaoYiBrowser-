@@ -88,16 +88,19 @@ class MenuTabsPillSamplingTest {
 @Implements(PixelCopy::class)
 class DelayedPillPixelCopy {
     companion object {
-        val requests = ArrayDeque<(Int) -> Unit>()
+        class Request(val rect: Rect, private val complete: (Int, Int) -> Unit) {
+            operator fun invoke(color: Int, status: Int = PixelCopy.SUCCESS) = complete(color, status)
+        }
+        val requests = ArrayDeque<Request>()
 
         @Implementation
         @JvmStatic
         @Suppress("UNUSED_PARAMETER")
         fun request(window: Window, rect: Rect?, bitmap: Bitmap, listener: PixelCopy.OnPixelCopyFinishedListener, handler: Handler) {
-            requests.addLast { color ->
+            requests.addLast(Request(Rect(requireNotNull(rect))) { color, status ->
                 bitmap.eraseColor(color)
-                listener.onPixelCopyFinished(PixelCopy.SUCCESS)
-            }
+                listener.onPixelCopyFinished(status)
+            })
         }
     }
 }

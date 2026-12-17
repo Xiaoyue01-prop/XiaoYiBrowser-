@@ -41,6 +41,7 @@ internal class OrbGlyphDrawable(color: Int) : Drawable(), AdaptiveForegroundDraw
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    internal val menuTabsPaintColor get() = ringPaint.color
     private val arcRect = RectF()
     private var baseAlpha = 255
 

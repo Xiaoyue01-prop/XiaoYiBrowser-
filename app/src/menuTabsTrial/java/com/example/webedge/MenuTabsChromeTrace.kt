@@ -40,6 +40,7 @@ internal class MenuTabsChromeTrace(
     private var previousTop: String? = null
     private var previousTopColor: Int? = null
     private var previousSample: String? = null
+    private var previousOrbSample: String? = null
 
     fun attach(web: SummitWebView) {
         if (closed || !trace.isActive || !isCurrent(web) || !web.isAttachedToWindow) {
@@ -168,6 +169,12 @@ internal class MenuTabsChromeTrace(
         if (!canRecord() || state == previousSample) return
         previousSample = state
         trace.mark("pill_backdrop state=$state")
+    }
+
+    fun orbSample(state: String) {
+        if (!canRecord() || state == previousOrbSample) return
+        previousOrbSample = state
+        trace.mark("orb_backdrop state=$state")
     }
 
     fun mark(event: String) {

@@ -1587,6 +1587,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onPagePresented = ::onTabPagePresented,
             onExposedFrame = { target ->
                 pillBackdropSampler?.reset()
+                orbController?.onTabFrameExposed(target)
                 if (tabGlassWaiting && ambientBottom.isShown) {
                     val dark = pageBackgrounds[target]?.color?.let { GlassSystem.isDarkPage(it) } ?: store.webDarkMode
                     finishTabGlassSample(dark)
@@ -2366,6 +2367,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun hasMenuTabsDocumentColors(view: WebView): Boolean = client.hasVisibleDocument(view)
 
     private fun beginTabPresentation(tab: TabManager.Tab, target: WebView, trace: MenuTabsTrace?) {
+        orbController?.beginTabBackdrop(target, store.webDarkMode)
         tabGlassWaiting = true
         toolbar.setTabGlassFallback(store.webDarkMode)
         pillBackdropSampler?.reset()
@@ -2454,6 +2456,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         if (previous !== target) {
             if (tabSwipe.isRunning) {
+                orbController?.beginTabBackdrop(target, store.webDarkMode)
                 toolbar.setTabGlassFallback(null)
                 tabGlassWaiting = false
                 tabPresentation.select(target, tab.readingPosition, trace, coverCold = false) {
@@ -3024,6 +3027,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::web.isInitialized) contextMenuController?.invalidateBridgeGesture(web)
         if (::pipController.isInitialized) pipController.trace("onPause")
         pillBackdropSampler?.pause()
+        orbController?.pauseBackdropSampling()
         downloadPromptController?.dismissAll()
         popup.dismissDownloadPrompts()
         if (::store.isInitialized) store.flush()
@@ -3300,6 +3304,18 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                     LiveKind.VIDEO, LiveKind.MUSIC -> currentWebMedia(event)?.let { runWebMediaAction(it, "reveal") }
                 }
             }
+        )
+        orbController?.bindTabBackdrop(
+            window = window,
+            source = { owner ->
+                owner.takeIf {
+                    it === web && it.parent === blurTarget && tabPresentation.canSample(it) &&
+                        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                        !isLockUiActive() && overlaysIdle() && contextMenuController?.isShowing != true &&
+                        !pageTransition.isRunning && !tabSwipe.isRunning
+                }?.let { ambientBottom.takeIf(View::isShown) ?: it }
+            },
+            trace = if (MenuTabsTrace.ENABLED) { state -> chromeTrace?.orbSample(state) } else null
         )
         orbController?.alignWith(backBtn)
         // Menu ba chấm mở: orb thu vào viên thuốc trước, rồi viên thuốc mới bị menu hút vào.

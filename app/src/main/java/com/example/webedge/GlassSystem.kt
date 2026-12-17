@@ -73,6 +73,7 @@ object GlassSystem {
 
     // Value indicates whether the BlurView's direct parent owns its foreground.
     private val blurSurfaces = java.util.WeakHashMap<BlurView, Boolean>()
+    private val orbBackdropTones = java.util.WeakHashMap<BlurView, Boolean>()
     private val extraGlassHosts = java.util.WeakHashMap<View, Unit>()
     private val animatedForegroundViews = java.util.WeakHashMap<View, Unit>()
     private val explicitGlassText = java.util.WeakHashMap<TextView, Boolean>()
@@ -466,11 +467,27 @@ object GlassSystem {
         return drawable
     }
 
+    internal fun setOrbBackdropTone(view: BlurView, dark: Boolean?) {
+        if (dark == null) orbBackdropTones.remove(view) else orbBackdropTones[view] = dark
+        applyBlurTint(view)
+    }
+
     private fun applyBlurTint(view: BlurView) {
+        val orbTone = orbBackdropTones[view]
+        val overlay = when (orbTone) {
+            true -> DARK_GLASS_TINT
+            false -> LIGHT_GLASS_TINT
+            null -> currentOverlayColor
+        }
+        val progress = when (orbTone) {
+            true -> 1f
+            false -> 0f
+            null -> materialProgress
+        }
         if (view is LiquidGlassBlurView) view.setMaterialTint(
-            currentOverlayColor, GlassTonePalette.blend(0x00606060, 0x00DCDCDC, materialProgress)
+            overlay, GlassTonePalette.blend(0x00606060, 0x00DCDCDC, progress)
         )
-        else view.setOverlayColor(currentOverlayColor)
+        else view.setOverlayColor(overlay)
     }
 
     private fun registerBlurSurface(view: BlurView, ownsForeground: Boolean = true): BlurView {

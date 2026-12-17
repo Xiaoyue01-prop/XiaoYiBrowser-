@@ -32,6 +32,7 @@ internal class MenuTabsChromeTrace(
     fun observeBottomPills(back: android.view.ViewGroup, addressText: android.widget.TextView, menu: android.view.ViewGroup) = Unit
     fun snapshot(source: String) = Unit
     fun sample(state: String) = Unit
+    fun orbSample(state: String) = Unit
     fun mark(event: String) = Unit
     fun close() = Unit
 }

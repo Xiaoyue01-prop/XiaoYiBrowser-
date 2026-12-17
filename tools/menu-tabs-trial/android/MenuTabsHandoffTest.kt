@@ -3,10 +3,12 @@ package com.example.webedge
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ValueCallback
@@ -16,6 +18,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import eightbitlab.com.blurview.BlurTarget
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -25,16 +28,18 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], manifest = Config.NONE)
+@Config(sdk = [36], manifest = Config.NONE, shadows = [DelayedPillPixelCopy::class])
 class MenuTabsHandoffTest {
     private val activityController = Robolectric.buildActivity(ComponentActivity::class.java).setup()
     private val activity = activityController.get()
     private val main = shadowOf(Looper.getMainLooper())
     private val root = FrameLayout(activity)
-    private val pageHost = FrameLayout(activity)
+    private val pageHost = BlurTarget(activity)
     private val surface = TabLoadingSurface(activity)
     private val tabs = TabManager()
     private var active: Page? = null
@@ -45,6 +50,9 @@ class MenuTabsHandoffTest {
     private val presented = mutableListOf<WebView>()
     private val eligible = mutableListOf<WebView>()
     private lateinit var menu: TabSwitcherController
+    private var orb: OrbMenuController? = null
+    private var darkTheme = false
+    private val orbSampleStates = mutableListOf<String>()
     private val lifecycle = TabWebViewLifecycleController(
         createWebView = { Page().also(created::add) }, configureWebView = { _, _ -> }
     )
@@ -53,7 +61,10 @@ class MenuTabsHandoffTest {
         { menu.isShowing }, { value, retry ->
             state = value
             surface.show(value, false, retry)
-        }, presented::add, eligible::add,
+        }, presented::add, { web ->
+            eligible.add(web)
+            orb?.onTabFrameExposed(web)
+        },
         awaitFrame = { _, submit ->
             frames.addLast(submit)
             // A compositor completion can still arrive after cancellation.
@@ -94,7 +105,12 @@ class MenuTabsHandoffTest {
         menu = TabSwitcherController(
             activity, tabs, Store.get(activity), root, { GlassSystem.isDarkPage() }, Color.BLUE,
             captureActiveTab = {}, onActivateTab = ::activate, onCloseTab = { tabs.close(it.id) },
-            onCreateTab = {}, shortUrl = { it }, onOverlayClosed = { root.post { handoff.overlayClosed() } }
+            onCreateTab = {}, shortUrl = { it },
+            onOverlayOpened = { orb?.setTemporarilyHidden(true) },
+            onOverlayClosed = {
+                orb?.setTemporarilyHidden(false)
+                root.post { handoff.overlayClosed() }
+            }
         )
         MenuTabsTrace.start()
         main.idleFor(Duration.ofMillis(32))
@@ -102,6 +118,10 @@ class MenuTabsHandoffTest {
 
     @After fun cleanup() {
         handoff.cancel()
+        orb?.destroy()
+        orb = null
+        val requests = DelayedPillPixelCopy.requests
+        while (requests.isNotEmpty()) requests.removeFirst()(Color.WHITE)
         menu.destroy()
         lifecycle.destroyAll(tabs)
         MenuTabsTrace.reset()
@@ -116,6 +136,7 @@ class MenuTabsHandoffTest {
         tabs.switchTo(tab.id)
         web.right = 250
         web.bottom = 250
+        orb?.beginTabBackdrop(web, darkTheme)
         handoff.select(web, tab.readingPosition, menu.activatingTrace) { web.loadUrl(tab.url) }
         if (web.url.isNullOrBlank()) web.loadUrl(tab.url)
     }
@@ -160,7 +181,7 @@ class MenuTabsHandoffTest {
     private fun tapPage() {
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
             val now = SystemClock.uptimeMillis()
-            val event = MotionEvent.obtain(now, now, action, 16f, 16f, 0)
+            val event = MotionEvent.obtain(now, now, action, 120f, 120f, 0)
             root.dispatchTouchEvent(event)
             event.recycle()
         }
@@ -200,14 +221,113 @@ class MenuTabsHandoffTest {
         assertSame(web, eligible.last())
     }
 
+    private fun installOrb(): FrameLayout {
+        val anchor = View(activity)
+        root.addView(anchor, FrameLayout.LayoutParams(46, 46).apply {
+            leftMargin = 26
+            topMargin = 180
+        })
+        orb = OrbMenuController(root, pageHost, 1f, false, 46, {}, {}, {}, { _, _ -> }, {}, LiveRailCover {}).also {
+            it.alignWith(anchor)
+            it.bindTabBackdrop(activity.window, { owner ->
+                owner.takeIf { it === active && handoff.canSample(it) && !menu.isShowing }
+            }, orbSampleStates::add)
+        }
+        activityController.windowFocusChanged(true)
+        // Robolectric's window session has no system app-visibility callback.
+        val viewRoot = ReflectionHelpers.callInstanceMethod<Any>(root, "getViewRootImpl")
+        ReflectionHelpers.callInstanceMethod<Void>(viewRoot, "dispatchAppVisibility",
+            ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
+        main.idleFor(Duration.ofMillis(32))
+        return descendants(root).filterIsInstance<FrameLayout>().single {
+            it.contentDescription == "Mở điều hướng nhanh"
+        }
+    }
+
+    private fun assertOrbSolid(button: FrameLayout, dark: Boolean) {
+        assertEquals(View.INVISIBLE, button.getChildAt(0).visibility)
+        val expected = GlassSystem.pageSurfaceColor(if (dark) Color.BLACK else Color.WHITE)
+        assertEquals(expected, (button.background as? GradientDrawable)?.color?.defaultColor)
+        assertEquals(dark, GlassTonePalette.brightness(orbInk(button)) > 0.5f)
+    }
+
+    private fun orbInk(button: FrameLayout): Int =
+        ((button.getChildAt(1) as ImageView).drawable as OrbGlyphDrawable).menuTabsPaintColor
+
+    private fun nextOrbCopy(button: FrameLayout): DelayedPillPixelCopy.Companion.Request {
+        root.viewTreeObserver.dispatchOnDraw()
+        main.idleFor(Duration.ofMillis(150))
+        val requests = DelayedPillPixelCopy.requests
+        val web = active!!
+        val info = "samples=$orbSampleStates orb(shown=${button.isShown}, focus=${button.hasWindowFocus()}, " +
+            "window=${button.windowVisibility}, alpha=${button.alpha}, bounds=${button.width}x${button.height}) " +
+            "web(shown=${web.isShown}, alpha=${web.alpha}, eligible=${handoff.canSample(web)}) menu=${menu.isShowing}"
+        assertEquals(info, 1, requests.size)
+        return requests.removeFirst().also { request ->
+            val location = IntArray(2)
+            button.getLocationInWindow(location)
+            assertTrue(request.rect.left >= location[0] && request.rect.right <= location[0] + button.width)
+            assertTrue(request.rect.bottom <= location[1] || request.rect.top >= location[1] + button.height)
+        }
+    }
+
+    private fun confirmOrb(button: FrameLayout, dark: Boolean) {
+        val source = if (dark) Color.BLACK else Color.WHITE
+        nextOrbCopy(button)(source)
+        assertOrbSolid(button, darkTheme)
+        nextOrbCopy(button)(source)
+        assertEquals(View.VISIBLE, button.getChildAt(0).visibility)
+        assertNull(button.background)
+        assertEquals(dark, GlassTonePalette.brightness(orbInk(button)) > 0.5f)
+    }
+
+    @Test fun coldActiveRestoreKeepsOrbGlassOutOfTheUnreadyWindow() {
+        val button = installOrb()
+        restart()
+        assertFalse(handoff.canSample(active!!))
+        assertOrbSolid(button, dark = false)
+        root.viewTreeObserver.dispatchOnDraw()
+        main.idleFor(Duration.ofMillis(150))
+        assertTrue(DelayedPillPixelCopy.requests.isEmpty())
+        finishCold(active!!, tabs.getActive()?.readingPosition)
+        assertOrbSolid(button, dark = false)
+        nextOrbCopy(button)(Color.WHITE, PixelCopy.ERROR_SOURCE_NO_DATA)
+        assertOrbSolid(button, dark = false)
+        main.idleFor(Duration.ofSeconds(1))
+        confirmOrb(button, dark = false)
+    }
+
+    @Test fun coldMenuCardKeepsOrbGlassOutOfTheUnreadyWindow() {
+        val button = installOrb()
+        val restored = restart()
+        finishCold(active!!, restored.first().readingPosition)
+        confirmOrb(button, dark = false)
+        val oldCopy = nextOrbCopy(button)
+        darkTheme = true
+        openCard(restored[1], dark = true)
+        assertFalse(handoff.canSample(active!!))
+        assertOrbSolid(button, dark = true)
+        finishCold(active!!, restored[1].readingPosition)
+        oldCopy(Color.WHITE)
+        assertEquals("sample_old_generation", orbSampleStates.last())
+        assertOrbSolid(button, dark = true)
+        main.idleFor(Duration.ofMillis(400)) // Allow the ordinary orb reattach animation to finish.
+        confirmOrb(button, dark = true)
+    }
+
     @Test fun fourRestoredTabsLoadOnDemandThenSwitchImmediatelyWhenWarm() {
+        val button = installOrb()
         val restored = restart()
         assertEquals(1, created.size)
         finishCold(active!!, restored.first().readingPosition)
+        confirmOrb(button, dark = false)
         for (i in 1..3) {
             openCard(restored[i], dark = i % 2 == 1)
             assertEquals(i + 1, created.size)
+            assertOrbSolid(button, dark = false)
             finishCold(active!!, restored[i].readingPosition)
+            main.idleFor(Duration.ofMillis(400))
+            confirmOrb(button, dark = i % 2 == 1)
         }
         restored.reversed().drop(1).forEachIndexed { i, tab ->
             openCard(tab, dark = i % 2 == 0)
@@ -216,7 +336,16 @@ class MenuTabsHandoffTest {
             assertSame(web, presented.last())
             assertTrue(web.visual.isEmpty())
             assertEquals(1, web.loads.size)
+            assertOrbSolid(button, dark = false)
             frames.removeFirst().invoke()
+            main.idleFor(Duration.ofMillis(400))
+            val dark = restored.indexOf(tab) % 2 == 1
+            confirmOrb(button, dark)
+            val glass = button.getChildAt(0) as LiquidGlassBlurView
+            val ownTint = glass.menuTabsOverlayColor
+            GlassSystem.setPillBackdropTone(!dark, animate = false)
+            assertEquals(ownTint, glass.menuTabsOverlayColor)
+            assertEquals(dark, GlassTonePalette.brightness(orbInk(button)) > 0.5f)
         }
         assertEquals(4, created.size)
         assertEquals(listOf(false, true, true, true, true, true, true), menuAtActivation)
