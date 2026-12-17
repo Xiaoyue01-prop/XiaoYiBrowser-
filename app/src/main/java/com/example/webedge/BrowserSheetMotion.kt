@@ -7,10 +7,8 @@ import android.graphics.drawable.ColorDrawable
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
-import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
-import androidx.core.graphics.Insets
 import androidx.core.view.WindowCompat
 import androidx.dynamicanimation.animation.DynamicAnimation
 
@@ -18,7 +16,6 @@ import androidx.dynamicanimation.animation.DynamicAnimation
 internal object BrowserSheetMotion {
     const val SCRIM_ALPHA = 0.5f
     const val HEADER_HEIGHT_DP = 69 // tay nắm (13dp) + thanh tiêu đề (56dp)
-    const val TOP_MARGIN_DP = 10
     private const val CLOSE_FALLBACK_MS = 900L
     private const val DISMISS_DISTANCE_DP = 120
     private const val EXIT_OFFSET_DP = 40
@@ -26,7 +23,7 @@ internal object BrowserSheetMotion {
     /**
      * Các nấc chiều cao của sheet, tính theo tỉ lệ phần sheet lộ ra trên màn hình (1 = cao hết cỡ).
      * Sheet luôn được layout ở chiều cao đầy đủ; nấc thấp hơn chỉ là dịch xuống translationY kèm
-     * padding đáy bù lại, nên nội dung vẫn cuộn tới sát đáy màn hình.
+     * padding đáy bù lại, nên nội dung vẫn cuộn tới mép dưới của khung nổi.
      */
     private val DETENT_FRACTIONS = floatArrayOf(0.5f, 0.75f, 1f)
     private val SHORT_LANDSCAPE_DETENTS = floatArrayOf(0.64f, 0.80f, 1f)
@@ -37,62 +34,77 @@ internal object BrowserSheetMotion {
 
     /** Quản lý các nấc chiều cao + vị trí nghỉ của một sheet (dùng chung cho popup, overlay và sheet công cụ). */
     class SheetDetents(
-        private val sheet: View,
+        private val surface: View,
+        private val content: View,
         private val scrim: View,
-        private val dp: (Int) -> Int
+        private val dp: (Int) -> Int,
+        private val isClosing: () -> Boolean
     ) {
-        private var imeBottom = 0
+        private var imeVisible = false
         private var index = DEFAULT_DETENT
         private var restOffset = 0f
         private var shown = false
+        private var dragging = false
 
-        private fun fullHeight(): Float {
-            if (sheet.height > 0) return sheet.height.toFloat()
-            val top = (sheet.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin ?: 0
-            return (sheet.resources.displayMetrics.heightPixels - top).coerceAtLeast(1).toFloat()
+        init {
+            surface.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if (shown && !dragging && !isClosing() && bottom - top != oldBottom - oldTop) {
+                    val offset = offsetOf(index)
+                    if (offset != restOffset) {
+                        applyPadding(offset)
+                        moveTo(index, 0f)
+                    }
+                }
+            }
         }
+
+        private fun fullHeight() = surface.height.coerceAtLeast(1).toFloat()
 
         private fun offsetOf(i: Int): Float {
             val height = fullHeight()
-            val landscape = sheet.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val landscape = surface.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val fractions = if (landscape && height < dp(420)) SHORT_LANDSCAPE_DETENTS else DETENT_FRACTIONS
             return height * (1f - fractions[i])
         }
 
         private fun applyPadding(offset: Float) {
-            sheet.setPadding(0, 0, 0, imeBottom + offset.toInt())
+            val bottom = offset.toInt()
+            if (content.paddingBottom != bottom) content.setPadding(0, 0, 0, bottom)
         }
 
-        /** Gọi từ listener insets của cửa sổ thay cho `sheet.setPadding(0, 0, 0, ime.bottom)`. */
-        fun onInsets(ime: Int) {
-            imeBottom = ime
-            applyPadding(restOffset)
+        fun onInsets(ime: Boolean) {
+            imeVisible = ime
             // Bàn phím hiện: bung hết cỡ để ô nhập không bị che.
-            if (ime > 0 && shown && index != FULL_DETENT) moveTo(FULL_DETENT, 0f)
+            if (ime && shown && !dragging && !isClosing() && index != FULL_DETENT) {
+                applyPadding(0f)
+                moveTo(FULL_DETENT, 0f)
+            }
         }
 
         /** Hiện sheet ở nấc mặc định (thấp hơn một chút so với hết cỡ). */
         fun show() {
             val run = {
                 shown = true
-                index = if (imeBottom > 0) FULL_DETENT else DEFAULT_DETENT
+                index = if (imeVisible) FULL_DETENT else DEFAULT_DETENT
                 restOffset = offsetOf(index)
                 applyPadding(restOffset)
-                AnimationSystem.spring(sheet, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS)
+                AnimationSystem.spring(surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS)
                 AnimationSystem.fade(scrim, SCRIM_ALPHA, AnimationSystem.SETTLE)
             }
-            if (sheet.height > 0) run()
-            else sheet.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            if (surface.height > 0) run()
+            else surface.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
                 override fun onLayoutChange(
                     v: View, left: Int, top: Int, right: Int, bottom: Int,
                     oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int
                 ) {
                     if (v.height <= 0) return
                     v.removeOnLayoutChangeListener(this)
-                    run()
+                    if (!isClosing()) run()
                 }
             })
         }
+
+        internal fun hold() { dragging = true }
 
         /** Bắt đầu kéo: bỏ phần padding bù để nội dung không hụt đáy khi sheet đang bung lên. */
         internal fun beginDrag() = applyPadding(0f)
@@ -108,13 +120,14 @@ internal object BrowserSheetMotion {
             index = i
             restOffset = offsetOf(i)
             AnimationSystem.spring(
-                sheet, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS, velocity
+                surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS, velocity
             ) { applyPadding(restOffset) }
             AnimationSystem.fade(scrim, SCRIM_ALPHA, AnimationSystem.SETTLE)
         }
 
         /** Thả tay: đóng nếu kéo/vuốt đủ xa dưới nấc thấp nhất, ngược lại bám vào nấc gần nhất theo đà vuốt. */
         internal fun settle(translation: Float, velocity: Float, canDismiss: Boolean, onDismiss: (Float) -> Unit) {
+            dragging = false
             val projected = translation + velocity * FLING_PROJECTION_S
             if (canDismiss && projected > offsetOf(0) + dp(DISMISS_DISTANCE_DP)) {
                 onDismiss(velocity.coerceAtLeast(0f))
@@ -150,6 +163,7 @@ internal object BrowserSheetMotion {
                     dragging = false
                     tracker?.recycle()
                     tracker = VelocityTracker.obtain().also { it.addMovement(event) }
+                    detents.hold()
                     AnimationSystem.cancel(sheet)
                     true
                 }
@@ -205,15 +219,6 @@ internal object BrowserSheetMotion {
         ) { if (dialog.isShowing) dialog.dismiss() }
         // Fallback nếu view rời cửa sổ hoặc spring bị hủy giữa chừng.
         scrim.postDelayed({ if (dialog.isShowing) dialog.dismiss() }, CLOSE_FALLBACK_MS)
-    }
-
-    /** Keep the whole sheet centered in the window, even with a one-sided cutout/nav bar. */
-    fun applyCenteredSafeMargins(lp: ViewGroup.MarginLayoutParams, bars: Insets, topGap: Int) {
-        val side = maxOf(bars.left, bars.right)
-        lp.topMargin = bars.top + topGap
-        lp.leftMargin = side
-        lp.rightMargin = side
-        lp.bottomMargin = 0
     }
 
     /** Cấu hình trong suốt/edge-to-edge giống nhau cho mọi cửa sổ sheet của Summit. */

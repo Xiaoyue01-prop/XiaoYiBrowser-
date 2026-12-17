@@ -1,0 +1,262 @@
+package com.example.webedge
+
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+import java.util.WeakHashMap
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], manifest = Config.NONE, qualifiers = "w420dp-h880dp-port-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class FloatingSheetTest {
+    private val main = shadowOf(Looper.getMainLooper())
+    private val insetsListeners = WeakHashMap<View, View.OnApplyWindowInsetsListener>()
+
+    @After fun clearTone() {
+        GlassSystem.overrideTone(null)
+        GlassSystem.setPageBackground(null, animate = false)
+    }
+
+    @Test fun downloadsOpensAndClosesFromTheSideGapInBothPalettes() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val tools = BrowserToolsController(activity, Store.get(activity), { error("No page needed") },
+                { emptyList() }, { "" }, CookieManager::getInstance, WebStorage::getInstance,
+                { false }, 1f, GlassSystem::isDarkPage, Color.BLACK, Color.BLUE, {})
+            for (tone in listOf(Color.WHITE, Color.BLACK)) {
+                GlassSystem.setPageBackground(tone, animate = false)
+                tools.showDownloads()
+                val frame = latestFrame()
+                layout(frame, 420, 880, insets(nav = 24, gestures = 28))
+                assertEquals(10, frame.left)
+                assertEquals(410, frame.right)
+                assertEquals(842, frame.bottom)
+                assertOutline(frame, .5f)
+                assertEquals(GlassSystem.pageSurfaceColor(tone),
+                    (frame.surface.background as GradientDrawable).color!!.defaultColor)
+                assertTrue(descendants(frame).filterIsInstance<TextView>().any { it.text.toString() == "Tải xuống" })
+                val root = sheetRoot(frame)
+                val down = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(down, down, action, 5f, (frame.bottom - 30).toFloat(), 0)
+                    root.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                main.idleFor(Duration.ofMillis(1100))
+                assertFalse(ShadowDialog.getLatestDialog().isShowing)
+            }
+        }
+    }
+
+    @Test fun scrollAndSearchStayInsideTheFrameWhenTheKeyboardOpens() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val page = FrameLayout(activity)
+            val scroll = ScrollView(activity).apply { isSmoothScrollingEnabled = false }
+            val items = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            repeat(40) { index ->
+                items.addView(TextView(activity).apply { text = "Row $index" },
+                    LinearLayout.LayoutParams(-1, 52))
+            }
+            scroll.addView(items)
+            page.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+            val owner = BrowserBottomSheet(activity, 1f, { false }, Color.BLACK, Color.BLUE)
+            owner.show("Tools", page)
+            val frame = latestFrame()
+            layout(frame, 420, 880, insets(nav = 48))
+            assertOutline(frame, .5f)
+            assertTrue(scroll.canScrollVertically(1))
+            scroll.fullScroll(View.FOCUS_DOWN)
+            assertTrue(scroll.scrollY > 0)
+            assertFalse(scroll.canScrollVertically(1))
+            assertEquals(0, scroll.paddingBottom)
+
+            owner.choosePage("Languages", listOf("Vietnamese", "English"), 0) {}
+            main.idleFor(Duration.ofMillis(400))
+            val search = descendants(frame).filterIsInstance<EditText>().single()
+            assertTrue(search.requestFocus())
+            layout(frame, 420, 880, insets(nav = 48, ime = 310))
+            assertOutline(frame, 1f)
+            assertEquals(560, frame.bottom)
+            assertTrue(search.isFocused)
+            search.setText("English")
+            assertTrue(descendants(frame).filterIsInstance<TextView>().any { it.text.toString() == "English" })
+            layout(frame, 420, 880, insets(nav = 48))
+            assertEquals(822, frame.bottom)
+            assertOutline(frame, 1f)
+            assertTrue(descendants(frame).any { it.contentDescription == "Quay lại" && it.performClick() })
+            main.idleFor(Duration.ofMillis(400))
+            assertTrue(descendants(frame).none { it is EditText })
+            assertTrue(scroll.isShown)
+            owner.dismiss(immediate = true)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h350dp-land-mdpi")
+    fun landscapeCentersAcrossTheCutoutAndKeepsTheThreeDragDetents() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val owner = BrowserBottomSheet(activity, 1f, { false }, Color.BLACK, Color.BLUE)
+            lateinit var chrome: BrowserBottomSheet.Chrome
+            owner.show("Tools", FrameLayout(activity), onChromeReady = { chrome = it })
+            val frame = latestFrame()
+            layout(frame, 800, 350, insets(nav = 24, side = 54))
+            assertEquals(64, frame.left)
+            assertEquals(736, frame.right)
+            assertOutline(frame, .64f)
+            val dragZone = chrome.header.parent as View
+            drag(dragZone, -frame.surface.height * .15f) { assertOutline(frame, .79f) }
+            layout(frame, 800, 350, insets(nav = 24, side = 54))
+            assertOutline(frame, .8f)
+            drag(dragZone, -frame.surface.height * .2f)
+            layout(frame, 800, 350, insets(nav = 24, side = 54))
+            assertOutline(frame, 1f)
+            drag(dragZone, 300f)
+            main.idleFor(Duration.ofMillis(1100))
+            assertFalse(owner.isShowing)
+        }
+    }
+
+    @Test fun websitePopupUsesItsRealWindowOpenPathAndOpaqueSurface() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val opener = WebView(activity)
+            val owner = PopupWindowController(activity, { opener }, { WebChromeClient() },
+                { _, _, _ -> false }, {}, attachDownloads = { _, _, _ -> })
+            val transport = opener.WebViewTransport()
+            assertTrue(owner.create(Handler(Looper.getMainLooper()).obtainMessage(1, transport), opener, true))
+            val popup = checkNotNull(transport.webView)
+            val url = "https://example.org/"
+            popup.webViewClient.onPageCommitVisible(popup, url)
+            val frame = latestFrame()
+            layout(frame, 420, 880, insets(nav = 24))
+            assertOutline(frame, .5f)
+            assertTrue(descendants(frame).any { it === popup })
+            assertEquals(GlassSystem.pageSurfaceColor(Color.WHITE), (frame.surface.background as ColorDrawable).color)
+            GlassSystem.setPageBackground(Color.BLACK, animate = false)
+            assertEquals(GlassSystem.pageSurfaceColor(Color.BLACK), (frame.surface.background as ColorDrawable).color)
+            assertTrue(owner.closeWindow(popup))
+            main.idleFor(Duration.ofMillis(1100))
+            assertFalse(owner.isShowing)
+            opener.destroy()
+        }
+    }
+
+    @Test fun externalLinkUsesItsActualIntentAndKeepsWebViewAndCloseAction() {
+        val url = "https://example.org/article"
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        Robolectric.buildActivity(OverlayBrowserActivity::class.java, intent).setup().use { controller ->
+            val activity = controller.get()
+            val frame = descendants(activity.window.decorView).filterIsInstance<FloatingSheetFrame>().single()
+            layout(frame, 420, 880, insets(nav = 24))
+            assertOutline(frame, .5f)
+            val web = descendants(frame).filterIsInstance<WebView>().single()
+            assertEquals(url, shadowOf(web).lastLoadedUrl)
+            assertEquals(GlassSystem.pageSurfaceColor(Color.WHITE), (frame.surface.background as ColorDrawable).color)
+            val close = descendants(frame).single { it.contentDescription == "Đóng" }
+            assertTrue(close.performClick())
+            main.idleFor(Duration.ofMillis(1100))
+            assertTrue(activity.isFinishing)
+        }
+    }
+
+    private fun latestFrame() = descendants(ShadowDialog.getLatestDialog().window!!.decorView)
+        .filterIsInstance<FloatingSheetFrame>().single()
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))
+    }
+
+    private fun sheetRoot(frame: FloatingSheetFrame) = frame.parent.parent as View
+
+    private fun layout(frame: FloatingSheetFrame, width: Int, height: Int, insets: WindowInsetsCompat) {
+        val root = sheetRoot(frame)
+        // Keep ViewRoot's asynchronous insets dispatch on the same synthetic configuration.
+        val listener = insetsListeners.getOrPut(root) {
+            val info = ReflectionHelpers.getField<Any>(root, "mListenerInfo")
+            ReflectionHelpers.getField(info, "mOnApplyWindowInsetsListener")
+        }
+        root.setOnApplyWindowInsetsListener { view, _ -> listener.onApplyWindowInsets(view, insets.toWindowInsets()!!) }
+        ViewCompat.dispatchApplyWindowInsets(root, insets)
+        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, width, height)
+        main.idleFor(Duration.ofMillis(950))
+    }
+
+    private fun insets(nav: Int, gestures: Int = 0, side: Int = 0, ime: Int = 0) = WindowInsetsCompat.Builder()
+        .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+        .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, nav))
+        .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(side, 0, 0, 0))
+        .setInsets(WindowInsetsCompat.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, gestures))
+        .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, ime))
+        .setVisible(WindowInsetsCompat.Type.ime(), ime > 0)
+        .build()
+
+    private fun assertOutline(frame: FloatingSheetFrame, fraction: Float) {
+        val surface = frame.surface
+        val outline = Outline()
+        surface.outlineProvider.getOutline(surface, outline)
+        val rect = Rect()
+        assertTrue("Empty outline: height=${surface.height}, translation=${surface.translationY}, frame=${frame.height}",
+            outline.getRect(rect))
+        assertTrue(surface.clipToOutline)
+        assertEquals(36f, outline.radius, 0f)
+        assertEquals(0, rect.top)
+        assertEquals(surface.width, rect.right)
+        assertEquals(surface.height * fraction, rect.height().toFloat(), 2f)
+        assertEquals(frame.bottom.toFloat(), surface.y + rect.bottom, 1f)
+    }
+
+    private fun drag(view: View, offset: Float, duringDrag: () -> Unit = {}) {
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, dt: Long, y: Float) {
+            val event = MotionEvent.obtain(down, down + dt, action, view.width / 2f, y, 0)
+            assertTrue(view.dispatchTouchEvent(event))
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 0, 4f)
+        send(MotionEvent.ACTION_MOVE, 160, 4f + offset)
+        duringDrag()
+        send(MotionEvent.ACTION_MOVE, 400, 4f + offset)
+        send(MotionEvent.ACTION_MOVE, 440, 4f + offset)
+        send(MotionEvent.ACTION_UP, 460, 4f + offset)
+    }
+}

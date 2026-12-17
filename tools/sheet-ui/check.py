@@ -53,8 +53,8 @@ class SheetUI(unittest.TestCase):
             self.assertNotIn(token,s)
     def test_popup_fade_between_page_and_header(self):
         s=read('PopupWindowController')
-        self.assertIn('GlassSystem.createTopFade(activity, night)',s)
-        self.assertIn('topFade.background = GlassSystem.topFadeGradient(dark)',s)
+        self.assertIn('GlassSystem.createTopFade(activity, night, sheetColor)',s)
+        self.assertIn('topFade.background = GlassSystem.topFadeGradient(dark, GlassSystem.pageSurfaceColor(color))',s)
         self.assertLess(s.index('pageHost.addView(popup,'),s.index('pageHost.addView(topFade,'))
         self.assertLess(s.index('pageHost.addView(topFade,'),s.index('pageHost.addView(dragZone,'))
         self.assertNotIn('GlassSystem.installTopFade(',s)
@@ -63,7 +63,8 @@ class SheetUI(unittest.TestCase):
         s=read('BrowserBottomSheet')
         self.assertIn('background = GradientDrawable().apply { setColor(GlassSystem.pageSurfaceColor()) }',s)
         self.assertNotIn('createSheetTint',s)
-        self.assertIn('setColor(GlassSystem.pageSurfaceColor(color))',s)
+        self.assertIn('val surfaceColor = GlassSystem.pageSurfaceColor(color)',s)
+        self.assertIn('(surface.background as? GradientDrawable)?.setColor(surfaceColor)',s)
         self.assertIn('dragZone.setBackgroundColor(GlassSystem.pageSurfaceColor(color))',s)
         for f in ROOT.rglob('*.kt'):
             self.assertNotIn('opaqueSurface =',f.read_text(),str(f))
@@ -74,10 +75,13 @@ class SheetUI(unittest.TestCase):
             self.assertIn('background = ColorDrawable(sheetColor)',s)
             self.assertIn('GlassSystem.pageSurfaceColor(',s)
             self.assertIn('ColorDrawable(GlassSystem.pageSurfaceColor(color))',s)
-        self.assertIn('if (isDarkPage(color)) Color.rgb(30, 31, 36) else Color.WHITE',read('GlassSystem'))
+        self.assertIn('if (isDarkPage(color)) Color.rgb(42, 42, 44) else Color.rgb(242, 242, 244)',read('GlassSystem'))
     def test_primary_state(self):
         s=read('NotifyMeSheetController')
-        for token in ('preserveForegroundPalette(this)','backgroundTintList = null','StateListDrawable()', 'addState(disabledState, disabledFill)','addState(normalState, enabledFill)','ColorStateList(arrayOf(disabledState, normalState)'):
+        for token in ('preserveForegroundPalette(this)', 'backgroundTintList = null',
+                      'val states = arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf())',
+                      'background = GlassSystem.localControlBackground(density, PILL_RADIUS_DP, fill)',
+                      'setTextColor(ColorStateList(states,'):
             self.assertIn(token,s)
         self.assertNotIn('save.alpha',s)
     def test_primary_palette_contrast(self):
@@ -89,23 +93,21 @@ class SheetUI(unittest.TestCase):
             x,y=sorted((lum(a),lum(b)))
             self.assertGreater((y+.05)/(x+.05),4.5)
     def test_centered_safe_margins_shared(self):
-        motion=read('BrowserSheetMotion')
-        self.assertIn('val side = maxOf(bars.left, bars.right)',motion)
-        self.assertIn('lp.leftMargin = side',motion)
-        self.assertIn('lp.rightMargin = side',motion)
-        self.assertIn('lp.bottomMargin = 0',motion)
-        self.assertIn('LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS',motion)
+        frame=read('FloatingSheetFrame')
+        self.assertIn('maxOf(bars.left, bars.right, gestures.left, gestures.right, ime.left, ime.right) + dp(GAP_DP)',frame)
+        self.assertIn('maxOf(bars.bottom, gestures.bottom, ime.bottom) + dp(GAP_DP)',frame)
+        self.assertIn('lp.setMargins(side, 0, side, bottom)',frame)
+        self.assertIn('LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS',read('BrowserSheetMotion'))
         for name in ('BrowserBottomSheet','PopupWindowController','OverlayBrowserActivity'):
             source=read(name)
-            self.assertIn('BrowserSheetMotion.applyCenteredSafeMargins(sheetLp, bars, dp(BrowserSheetMotion.TOP_MARGIN_DP))',source)
-            self.assertNotIn('sheetLp.leftMargin = bars.left',source)
-            self.assertNotIn('sheetLp.rightMargin = bars.right',source)
+            self.assertIn('detents.onInsets(floating.applyInsets(insets))',source)
     def test_centered_safe_margin_geometry(self):
         for width,left,right in ((1536,0,77),(1536,77,0),(800,0,0),(2560,48,24),(1080,0,0),(1920,70,70)):
-            side=max(left,right)
+            gap=10
+            side=max(left,right)+gap
             sheet_left,sheet_right=side,width-side
             self.assertGreater(sheet_right,sheet_left)
             self.assertEqual(sheet_left+sheet_right,width)
-            self.assertGreaterEqual(sheet_left,left)
-            self.assertLessEqual(sheet_right,width-right)
+            self.assertGreaterEqual(sheet_left,left+gap)
+            self.assertLessEqual(sheet_right,width-right-gap)
 if __name__=='__main__': unittest.main(verbosity=2)

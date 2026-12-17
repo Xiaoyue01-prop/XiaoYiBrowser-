@@ -6,7 +6,6 @@ import android.app.Dialog
 import androidx.activity.ComponentDialog
 import androidx.activity.addCallback
 import android.graphics.Bitmap
-import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -19,7 +18,6 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -31,7 +29,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import eightbitlab.com.blurview.BlurTarget
@@ -168,23 +165,14 @@ class PopupWindowController(
         }
         blurTarget.addView(scrimView, FrameLayout.LayoutParams(-1, -1))
 
-        val corner = dp(36)
+        val floating = FloatingSheetFrame(activity, ::dp)
+        val surface = floating.surface.apply { background = ColorDrawable(sheetColor) }
         val sheetView = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = ColorDrawable(sheetColor)
-            // Chỉ bo hai góc trên: đáy được kéo dài ra ngoài khung nên góc dưới không bị bo.
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height + corner, corner.toFloat())
-                }
-            }
-            clipToOutline = true
             isClickable = true
-            // Xuất phát dưới màn hình; spring kéo lên sau khi hộp thoại hiện.
-            translationY = activity.resources.displayMetrics.heightPixels.toFloat()
         }
-        val sheetLp = FrameLayout.LayoutParams(-1, -1)
-        blurTarget.addView(sheetView, sheetLp)
+        surface.addView(sheetView, FrameLayout.LayoutParams(-1, -1))
+        blurTarget.addView(floating)
 
         // --- Tay nắm + thanh tiêu đề (vùng kéo để đóng) ---
         val dragZone = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -242,9 +230,11 @@ class PopupWindowController(
 
         // Đẩy nội dung trang xuống dưới tiêu đề lúc nghỉ (WebView không có padding nội dung):
         // thêm padding-top cho <html>, quy đổi dp -> px CSS theo tỉ lệ viewport hiện tại.
-        val widthDp = (activity.resources.displayMetrics.widthPixels / activity.resources.displayMetrics.density).toInt()
         val headerDp = BrowserSheetMotion.HEADER_HEIGHT_DP
         fun injectHeaderSpace(view: WebView) {
+            val metrics = activity.resources.displayMetrics
+            val width = view.width.takeIf { it > 0 } ?: (metrics.widthPixels - dp(2 * FloatingSheetFrame.GAP_DP))
+            val widthDp = (width / metrics.density).coerceAtLeast(1f)
             view.evaluateJavascript(
                 "(function(){var p=Math.round($headerDp*window.innerWidth/$widthDp);" +
                     "var s=document.getElementById('summit-hdr');" +
@@ -252,6 +242,9 @@ class PopupWindowController(
                     "s.textContent='html{padding-top:'+p+'px !important;box-sizing:border-box !important;}';})();",
                 null
             )
+        }
+        popup.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft && popup === webView && popup.url != null) injectHeaderSpace(popup)
         }
 
         // Tên trang trên thanh tiêu đề: tiêu đề nếu có, không thì tên miền.
@@ -295,17 +288,12 @@ class PopupWindowController(
         }
 
         // --- Kéo xuống để đóng ---
-        val detents = BrowserSheetMotion.SheetDetents(sheetView, scrimView, ::dp)
-        BrowserSheetMotion.bindDragZone(dragZone, sheetView, scrimView, detents, ::animateClose)
+        val detents = BrowserSheetMotion.SheetDetents(surface, sheetView, scrimView, ::dp) { closing }
+        BrowserSheetMotion.bindDragZone(dragZone, surface, scrimView, detents, ::animateClose)
 
         // --- Cửa sổ: trong suốt, toàn màn hình, tự lo vùng thanh hệ thống và bàn phím ---
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            BrowserSheetMotion.applyCenteredSafeMargins(sheetLp, bars, dp(BrowserSheetMotion.TOP_MARGIN_DP))
-            sheetView.layoutParams = sheetLp
-            // Edge-to-edge: trang tràn xuống sát đáy, chỉ nhường chỗ khi bàn phím hiện (ime.bottom đã gồm cả thanh điều hướng).
-            detents.onInsets(ime.bottom)
+            detents.onInsets(floating.applyInsets(insets))
             insets
         }
         val dlg = ComponentDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
@@ -364,7 +352,7 @@ class PopupWindowController(
         }
         webView = popup
         dialog = dlg
-        sheet = sheetView
+        sheet = surface
         scrim = scrimView
         closing = false
         (activity as? BiometricBrowserActivity)?.registerBrowserWindow(dlg) { close(immediate = true) }
@@ -381,13 +369,13 @@ class PopupWindowController(
             GlassSystem.observePageTone(root) { color ->
                 val dark = GlassSystem.isDarkPage(color)
                 val foregroundColor = GlassSystem.pagePrimaryText(color)
-                sheetView.background = ColorDrawable(GlassSystem.pageSurfaceColor(color))
+                surface.background = ColorDrawable(GlassSystem.pageSurfaceColor(color))
                 topFade.background = GlassSystem.topFadeGradient(dark, GlassSystem.pageSurfaceColor(color))
                 titleView.setTextColor(foregroundColor)
                 closeBtn.setImageDrawable(PathIcon(Icons.CLOSE, foregroundColor))
                 (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))
                 dlg.window?.let { BrowserSheetMotion.configureWindow(it, root, dark) }
-                sheetView.invalidate()
+                surface.invalidate()
             }
             dlg.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             // Dialog decor có thể phát insets sau show; đồng bộ cùng sheet công cụ.

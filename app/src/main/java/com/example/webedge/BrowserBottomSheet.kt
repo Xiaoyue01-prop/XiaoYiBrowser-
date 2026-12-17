@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.Dialog
 import androidx.activity.ComponentDialog
 import androidx.activity.addCallback
-import android.graphics.Outline
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -14,7 +13,6 @@ import eightbitlab.com.blurview.SummitBackdrop
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -23,7 +21,6 @@ import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import eightbitlab.com.blurview.BlurTarget
 
 /** Khung sheet lớn dùng chung cho các công cụ trong menu, đồng bộ với sheet popup của website. */
@@ -122,20 +119,14 @@ class BrowserBottomSheet(
         }
         root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
 
-        val corner = dp(36)
-        val sheet = FrameLayout(activity).apply {
+        val floating = FloatingSheetFrame(activity, ::dp)
+        val surface = floating.surface.apply {
             background = GradientDrawable().apply { setColor(GlassSystem.pageSurfaceColor()) }
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height + corner, corner.toFloat())
-                }
-            }
-            clipToOutline = true
-            isClickable = true
-            translationY = activity.resources.displayMetrics.heightPixels.toFloat()
         }
-        val sheetLp = FrameLayout.LayoutParams(-1, -1)
-        root.addView(sheet, sheetLp)
+        val sheet = FrameLayout(activity).apply {
+            isClickable = true
+        }
+        root.addView(floating)
 
         // The sheet owns its own local glass layer. Header controls still sample only contentTarget.
         // Never point the new glass at the dialog's blurTarget (which contains the sheet).
@@ -143,7 +134,7 @@ class BrowserBottomSheet(
         val source = if (!secureContent) browser?.toolSheetBackdropTarget() else null
         val tint = ColorDrawable(Color.TRANSPARENT)
         val surfaceGlass = source?.let { target ->
-            LiquidGlassBlurView(activity, density, corner.toFloat()).apply {
+            LiquidGlassBlurView(activity, density, dp(FloatingSheetFrame.CORNER_RADIUS_DP).toFloat()).apply {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 isClickable = false
                 isFocusable = false
@@ -155,8 +146,9 @@ class BrowserBottomSheet(
                 configureLocalBackdropBlur(10f)
                 setMaterialTint(Color.TRANSPARENT)
                 setBlurEnabled(false)
-            }.also { sheet.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+            }.also { surface.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         }
+        surface.addView(sheet, FrameLayout.LayoutParams(-1, -1))
 
         // Header remains on its own layer and keeps the original top fade.
         // Chỉ dùng header đặc dự phòng nếu nội dung không có vùng cuộn chính (ScrollView/ListView).
@@ -267,41 +259,21 @@ class BrowserBottomSheet(
             if (useLiveChrome) contentTarget else content, header, titleView, closeButton, headerPx)
         onChromeReady?.invoke(Chrome(sheet, header, titleView, closeButton, contentTarget))
 
-        // Nội dung phải tràn tới sát đáy màn hình (xuyên qua thanh điều hướng) như popup website:
-        // bỏ khoảng đệm đáy của trang, chuyển nó xuống phần tử cuối (thường là ScrollView) để
-        // nội dung cuộn xuyên đáy thay vì bị cắt thành một dải trắng phía trên thanh điều hướng.
+        // Keep the page's bottom padding inside its last child so it can scroll with the content.
+        // The floating frame already clears the system navigation area.
         val lastChild = (content as? ViewGroup)?.let { g -> g.getChildAt(g.childCount - 1) }
-        val pageBottomPad = content.paddingBottom
-        val lastBasePad = lastChild?.paddingBottom ?: 0
         if (lastChild != null) {
+            lastChild.setPadding(lastChild.paddingLeft, lastChild.paddingTop, lastChild.paddingRight,
+                lastChild.paddingBottom + content.paddingBottom)
             content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, 0)
             (lastChild as? ViewGroup)?.clipToPadding = false
         }
 
-        val detents = BrowserSheetMotion.SheetDetents(sheet, scrim, ::dp)
-        BrowserSheetMotion.bindDragZone(dragZone, sheet, scrim, detents, ::animateClose)
+        val detents = BrowserSheetMotion.SheetDetents(surface, sheet, scrim, ::dp) { closing }
+        BrowserSheetMotion.bindDragZone(dragZone, surface, scrim, detents, ::animateClose)
 
         ViewCompat.setOnApplyWindowInsetsListener(windowRoot) { _, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-
-            // Đồng bộ chính xác với PopupWindowController (PopupWindowController.kt):
-            // scrim phủ toàn cửa sổ, sheet bắt đầu ngay dưới status bar một khoảng
-            // nhỏ, còn phần đáy kéo xuyên qua navigation bar như popup Summit.
-            BrowserSheetMotion.applyCenteredSafeMargins(sheetLp, bars, dp(BrowserSheetMotion.TOP_MARGIN_DP))
-            sheet.layoutParams = sheetLp
-            // Chỉ nhường vùng bàn phím; không đẩy nội dung lên khỏi navigation bar.
-            detents.onInsets(ime.bottom)
-            navigation.onInsets(bars.bottom, ime.bottom)
-            // ime.bottom đã gồm thanh điều hướng khi bàn phím mở; khi đóng thì dùng bars.bottom.
-            lastChild?.let {
-                it.setPadding(
-                    it.paddingLeft, it.paddingTop, it.paddingRight,
-                    lastBasePad + pageBottomPad + if (ime.bottom > 0) 0 else bars.bottom
-                )
-            }
+            detents.onInsets(floating.applyInsets(insets))
             insets
         }
 
@@ -326,10 +298,10 @@ class BrowserBottomSheet(
             android.util.Log.d("SummitSheetGlass", "opaque fallback: no permitted browser source")
         }
         fun refreshSheetSurface(color: Int? = GlassSystem.currentPageBackground()) {
-            val surface = GlassSystem.pageSurfaceColor(color)
-            (sheet.background as? GradientDrawable)?.setColor(surface)
+            val surfaceColor = GlassSystem.pageSurfaceColor(color)
+            (surface.background as? GradientDrawable)?.setColor(surfaceColor)
             // Fixed local graphite tint, independent of the global optical tint animation.
-            tint.color = (surface and 0x00ffffff) or 0xA6000000.toInt()
+            tint.color = (surfaceColor and 0x00ffffff) or 0xA6000000.toInt()
         }
         fun updateSurfaceGlass() {
             val glass = surfaceGlass ?: return
@@ -381,7 +353,7 @@ class BrowserBottomSheet(
             dialogObserver = null
             surfaceGlass?.setBlurEnabled(false)
             surfaceGlass?.visibility = View.INVISIBLE
-            surfaceGlass?.let { sheet.removeView(it) }
+            surfaceGlass?.let { surface.removeView(it) }
         }
         var secureOwnedByDialog = false
         val gd = GlassDialogController(
@@ -437,7 +409,7 @@ class BrowserBottomSheet(
         glassDialog = gd
         releaseNow = release
         dialog = dlg
-        sheetView = sheet
+        sheetView = surface
         scrimView = scrim
         closing = false
         (activity as? BiometricBrowserActivity)?.registerBrowserWindow(dlg) { dismiss(immediate = true) }
@@ -460,7 +432,7 @@ class BrowserBottomSheet(
             dlg.window?.let { BrowserSheetMotion.configureWindow(it, windowRoot, dark) }
             if (!navigation.hasPage && !subtitle.isNullOrBlank()) titleView.text = headerText(color)
             onPageToneChanged?.invoke(color)
-            sheet.invalidate()
+            surface.invalidate()
         }
         dlg.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         // Dialog decor đôi khi chỉ phát insets sau show(); yêu cầu dispatch lại để

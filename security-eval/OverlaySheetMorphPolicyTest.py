@@ -17,7 +17,8 @@ class OverlaySheetMorphPolicyTest(unittest.TestCase):
         self.assertIn('clipToPadding = false', drag)
         self.assertLess(self.s.index('sheetView.addView(dragZone,'), self.s.index('sheetView.addView(view,'))
         self.assertIn('moreBtn.bringToFront()', self.s)
-        self.assertIn('clipToOutline = true', self.s)
+        self.assertIn('val surface = floating.surface.apply', self.s)
+        self.assertIn('clipToOutline = true', SRC.with_name('FloatingSheetFrame.kt').read_text())
 
     def test_anchor_uses_rest_bounds_and_single_animation_owner(self):
         self.assertIn('LiquidMotionEngine.boundsOnScreen(anchor)', self.show)

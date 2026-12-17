@@ -33,16 +33,12 @@ internal class SheetChoiceNavigation(
     private fun dp(n: Int) = (n * density + .5f).toInt()
     private val choiceMenu = AnchoredChoiceMenu(root, target, density, surface = sheet)
     private var page: LinearLayout? = null
-    private var pageScroll: ScrollView? = null
     private var search: EditText? = null
     private var backButton: TextView? = null
     private var animation: ValueAnimator? = null
     private var baseTitle: CharSequence = title.text
     private var baseTitleSize = title.textSize
     private var baseMaxLines = title.maxLines
-    private var bottomInset = 0
-    private var lastIme = 0
-    private var lastBarsBottom = 0
     private var disposed = false
     val hasPage: Boolean get() = page != null
 
@@ -74,7 +70,7 @@ internal class SheetChoiceNavigation(
         val rows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(activity).apply {
             clipToPadding = false
-            setPadding(0, 0, 0, bottomInset + dp(12))
+            setPadding(0, 0, 0, dp(12))
             addView(rows, ViewGroup.LayoutParams(-1, -2))
         }
         val field = EditText(activity).apply {
@@ -104,7 +100,7 @@ internal class SheetChoiceNavigation(
         })
         child.addView(field, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(8) })
         child.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        page = child; pageScroll = scroll; search = field
+        page = child; search = field
         filter("")
         val back = TextView(activity).apply {
             text = "‹"; textSize = 32f; gravity = Gravity.CENTER; colorText(this)
@@ -183,21 +179,13 @@ internal class SheetChoiceNavigation(
     }
     private fun clearPage() {
         page?.let { GlassSystem.removePageToneObserver(it); sheet.removeView(it) }
-        page = null; pageScroll = null; search = null
+        page = null; search = null
         backButton?.let { header.removeView(it) }; backButton = null
         closeButton.visibility = View.VISIBLE
         parentContent.visibility = View.VISIBLE; parentContent.translationX = 0f; parentContent.alpha = 1f
         parentContent.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         title.alpha = 1f; title.text = baseTitle; title.maxLines = baseMaxLines
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, baseTitleSize)
-    }
-    fun onInsets(barsBottom: Int, imeBottom: Int) {
-        val changed = lastBarsBottom != barsBottom || lastIme != imeBottom
-        lastBarsBottom = barsBottom; lastIme = imeBottom
-        bottomInset = if (imeBottom > 0) 0 else barsBottom
-        pageScroll?.setPadding(0, 0, 0, bottomInset + dp(12))
-        // Avoid stale menu geometry if a keyboard/inset changes while open.
-        if (changed) choiceMenu.dismiss()
     }
     fun handleBack(): Boolean {
         if (choiceMenu.handleBack()) return true

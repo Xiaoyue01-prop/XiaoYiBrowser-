@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -17,7 +16,6 @@ import android.view.ActionMode
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -171,22 +169,14 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         }
         target.addView(scrimView, FrameLayout.LayoutParams(-1, -1))
 
-        val corner = dp(36)
+        val floating = FloatingSheetFrame(this, ::dp)
+        val surface = floating.surface.apply { background = ColorDrawable(sheetColor) }
         val sheetView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = ColorDrawable(sheetColor)
-            // Chỉ bo hai góc trên: đáy kéo dài ra ngoài khung nên góc dưới không bị bo.
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height + corner, corner.toFloat())
-                }
-            }
-            clipToOutline = true
             isClickable = true
-            translationY = resources.displayMetrics.heightPixels.toFloat()
         }
-        val sheetLp = FrameLayout.LayoutParams(-1, -1)
-        target.addView(sheetView, sheetLp)
+        surface.addView(sheetView, FrameLayout.LayoutParams(-1, -1))
+        target.addView(floating)
 
         // --- WebView ---
         val view = object : WebView(webViewContext(store.webDarkMode)) {
@@ -350,13 +340,12 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         // The sheet uses translationY + compensating bottom padding for its detents. Track the
         // actual visible WebView rectangle rather than the raw sheet bottom or screen dimensions.
         // Pre-draw follows drag/spring/inset changes without another animation or WebView resize.
-        var bottomSafeInset = 0
         val backPosition = ViewTreeObserver.OnPreDrawListener {
-            val pageTop = sheetView.y + view.top
-            val pageBottom = minOf(sheetView.y + view.bottom, (root.height - bottomSafeInset).toFloat())
-            val x = sheetView.left + dp(16).toFloat()
+            val pageTop = surface.y + view.top
+            val pageBottom = minOf(surface.y + view.bottom, floating.bottom.toFloat())
+            val x = floating.left + dp(16).toFloat()
             val y = pageBottom - dp(12) - backSize
-            val fits = view.height > 0 && y >= pageTop + dp(8) && x + backSize <= sheetView.right - dp(16)
+            val fits = view.height > 0 && y >= pageTop + dp(8) && x + backSize <= floating.right - dp(16)
             if (fits) {
                 if (backBtn.x != x) backBtn.x = x
                 if (backBtn.y != y) backBtn.y = y
@@ -374,7 +363,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
             darkTone = dark
             GlassSystem.overrideTone(color)
             val fg = GlassSystem.pagePrimaryText(color)
-            sheetView.background = ColorDrawable(GlassSystem.pageSurfaceColor(color))
+            surface.background = ColorDrawable(GlassSystem.pageSurfaceColor(color))
             title.setTextColor(fg)
             host.setTextColor(GlassSystem.pageSecondaryText(color))
             closeBtn.setImageDrawable(PathIcon(Icons.CLOSE, fg))
@@ -481,17 +470,12 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         view.setDownloadListener { url, _, _, _, _ -> openInSummit(url) }
 
         // --- Kéo xuống để đóng ---
-        val detents = BrowserSheetMotion.SheetDetents(sheetView, scrimView, ::dp)
-        BrowserSheetMotion.bindDragZone(dragZone, sheetView, scrimView, detents, ::animateClose)
+        val detents = BrowserSheetMotion.SheetDetents(surface, sheetView, scrimView, ::dp) { closing }
+        BrowserSheetMotion.bindDragZone(dragZone, surface, scrimView, detents, ::animateClose)
 
         // --- Cửa sổ trong suốt, tự lo vùng thanh hệ thống và bàn phím ---
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            bottomSafeInset = maxOf(bars.bottom, ime.bottom)
-            BrowserSheetMotion.applyCenteredSafeMargins(sheetLp, bars, dp(BrowserSheetMotion.TOP_MARGIN_DP))
-            sheetView.layoutParams = sheetLp
-            detents.onInsets(ime.bottom)
+            detents.onInsets(floating.applyInsets(insets))
             insets
         }
         // Register for the attached root lifetime only.
@@ -508,7 +492,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
 
         contentRoot = root
         web = view
-        sheet = sheetView
+        sheet = surface
         scrim = scrimView
         ViewCompat.requestApplyInsets(root)
         root.post {
