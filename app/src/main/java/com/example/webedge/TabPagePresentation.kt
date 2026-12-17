@@ -17,7 +17,7 @@ internal class TabPagePresentation(
     private val onExposedFrame: (WebView) -> Unit,
     private val awaitFrame: (WebView, () -> Unit) -> (() -> Unit) = ::awaitWebViewFrame
 ) {
-    enum class Surface { NONE, LOADING, SLOW, FAILED }
+    enum class Surface { NONE, LOADING, FAILED }
 
     private class Selection(
         val view: WebView,
@@ -36,7 +36,6 @@ internal class TabPagePresentation(
         var appliedScroll: Pair<Int, Int>? = null
         var probe: Runnable? = null
         var attachProbe: Runnable? = null
-        var deadline: Runnable? = null
         val accessibility = view.importantForAccessibility
     }
 
@@ -58,7 +57,6 @@ internal class TabPagePresentation(
         if (selection.covered) {
             view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             showSurface(Surface.LOADING, null)
-            startDeadline(selection)
         } else if (!cold) {
             onPagePresented(view)
             overlayClosed()
@@ -101,27 +99,13 @@ internal class TabPagePresentation(
 
     fun failed(view: WebView) {
         val selection = active?.takeIf { it.view === view && it.covered && isCurrent(view) } ?: return
-        showRecovery(selection, Surface.FAILED)
-    }
-
-    private fun startDeadline(selection: Selection) {
-        selection.deadline?.let(handler::removeCallbacks)
-        selection.deadline = Runnable {
-            if (current(selection, selection.document) && selection.covered) showRecovery(selection, Surface.SLOW)
-        }.also { handler.postDelayed(it, 2_500L) }
-    }
-
-    private fun showRecovery(selection: Selection, surface: Surface) {
         selection.recovery = true
-        selection.trace?.mark(if (surface == Surface.SLOW) "page_wait_slow" else "page_wait_failed")
-        selection.deadline?.let(handler::removeCallbacks)
-        selection.deadline = null
-        showSurface(surface) {
-            if (active === selection && selection.covered && isCurrent(selection.view)) {
+        selection.trace?.mark("page_wait_failed")
+        showSurface(Surface.FAILED) {
+            if (active === selection && selection.covered && selection.recovery && isCurrent(selection.view)) {
                 invalidateDocument(selection)
                 selection.recovery = false
                 showSurface(Surface.LOADING, null)
-                startDeadline(selection)
                 selection.retry()
             }
         }
@@ -214,8 +198,6 @@ internal class TabPagePresentation(
 
     private fun present(selection: Selection) {
         readyViews[selection.view] = Unit
-        selection.deadline?.let(handler::removeCallbacks)
-        selection.deadline = null
         if (selection.covered) {
             selection.covered = false
             selection.view.importantForAccessibility = selection.accessibility
@@ -271,7 +253,6 @@ internal class TabPagePresentation(
         val selection = active ?: return
         active = null
         invalidateDocument(selection)
-        selection.deadline?.let(handler::removeCallbacks)
         if (selection.covered) {
             selection.view.importantForAccessibility = selection.accessibility
             showSurface(Surface.NONE, null)

@@ -1,18 +1,25 @@
 package com.example.webedge
 
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Choreographer
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ValueCallback
+import android.webkit.TrialWebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -30,6 +37,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.lang.reflect.Proxy
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -51,6 +59,18 @@ class MenuTabsHandoffTest {
     private val eligible = mutableListOf<WebView>()
     private lateinit var menu: TabSwitcherController
     private var orb: OrbMenuController? = null
+    private var toolbar: ToolbarController? = null
+    private var animationScale: Float? = 0f
+    private var glassFrameCallback: Choreographer.FrameCallback? = null
+    private var glassFrameNanos = 0L
+    private val tabGlassFade = TabGlassFade(
+        animationScale = { animationScale ?: ValueAnimator.getDurationScale() },
+        postFrameCallback = {
+            check(glassFrameCallback == null)
+            glassFrameCallback = it
+        },
+        removeFrameCallback = { if (glassFrameCallback === it) glassFrameCallback = null }
+    )
     private var darkTheme = false
     private val orbSampleStates = mutableListOf<String>()
     private val lifecycle = TabWebViewLifecycleController(
@@ -60,7 +80,7 @@ class MenuTabsHandoffTest {
         Handler(Looper.getMainLooper()), { it === active && tabs.getActive()?.webView === it },
         { menu.isShowing }, { value, retry ->
             state = value
-            surface.show(value, false, retry)
+            surface.show(value, darkTheme, retry)
         }, presented::add, { web ->
             eligible.add(web)
             orb?.onTabFrameExposed(web)
@@ -120,6 +140,8 @@ class MenuTabsHandoffTest {
         handoff.cancel()
         orb?.destroy()
         orb = null
+        toolbar?.setTabGlassFallback(null)
+        toolbar?.dispose()
         val requests = DelayedPillPixelCopy.requests
         while (requests.isNotEmpty()) requests.removeFirst()(Color.WHITE)
         menu.destroy()
@@ -137,6 +159,7 @@ class MenuTabsHandoffTest {
         web.right = 250
         web.bottom = 250
         orb?.beginTabBackdrop(web, darkTheme)
+        toolbar?.setTabGlassFallback(darkTheme)
         handoff.select(web, tab.readingPosition, menu.activatingTrace) { web.loadUrl(tab.url) }
         if (web.url.isNullOrBlank()) web.loadUrl(tab.url)
     }
@@ -227,7 +250,8 @@ class MenuTabsHandoffTest {
             leftMargin = 26
             topMargin = 180
         })
-        orb = OrbMenuController(root, pageHost, 1f, false, 46, {}, {}, {}, { _, _ -> }, {}, LiveRailCover {}).also {
+        orb = OrbMenuController(root, pageHost, 1f, false, 46, {}, {}, {}, { _, _ -> }, {}, LiveRailCover {},
+            tabGlassFade = tabGlassFade).also {
             it.alignWith(anchor)
             it.bindTabBackdrop(activity.window, { owner ->
                 owner.takeIf { it === active && handoff.canSample(it) && !menu.isShowing }
@@ -375,17 +399,197 @@ class MenuTabsHandoffTest {
         finishCold(third, restored[2].readingPosition)
     }
 
-    @Test fun slowAndFailedPageOfferRetryAndCanStillPresentValidContent() {
-        restart()
+    private fun retryButton(): Button = descendants(surface).filterIsInstance<Button>().single()
+
+    @Test fun slowRestoreAndColdCardKeepThemedSurfaceAndRevealWithoutRetry() {
+        val restored = restart()
+        for (i in 0..1) {
+            darkTheme = i == 1
+            if (i > 0) openCard(restored[i], dark = true)
+            val web = active!!
+            // A main document can report an incomplete DOM well beyond the old deadline.
+            commit(web, domReady = false)
+            main.idleFor(Duration.ofMillis(6_000))
+            assertEquals(TabPagePresentation.Surface.LOADING, state)
+            assertFalse(retryButton().isShown)
+            val tone = if (darkTheme) Color.BLACK else Color.WHITE
+            assertEquals(GlassSystem.pageSurfaceColor(tone), (surface.background as ColorDrawable).color)
+            web.dom.removeFirst().onReceiveValue("true")
+            web.visual.removeFirst().invoke()
+            frames.removeFirst().invoke()
+            if (state != TabPagePresentation.Surface.NONE) frames.removeFirst().invoke()
+            assertEquals(TabPagePresentation.Surface.NONE, state)
+            assertFalse(handoff.canSample(web))
+            tapPage()
+            assertEquals(2, web.touches)
+            frames.removeFirst().invoke()
+            assertTrue(handoff.canSample(web))
+        }
+    }
+
+    @Test fun onlyRealMainFrameErrorOffersRetry() {
+        val restored = restart()
+        openCard(restored[1], dark = true)
         val web = active!!
-        main.idleFor(Duration.ofMillis(2500))
-        assertEquals(TabPagePresentation.Surface.SLOW, state)
-        assertTrue(handoff.waitsForPage(web))
-        handoff.failed(web)
+        val host = Proxy.newProxyInstance(BrowserWebViewHost::class.java.classLoader,
+            arrayOf(BrowserWebViewHost::class.java)) { _, method, args ->
+            when (method.name) {
+                "isMounted" -> args!!.single() === active
+                "isDestroyed" -> false
+                "onActiveMainFrameError" -> handoff.failed(args!!.single() as WebView)
+                else -> error(method.name)
+            }
+        } as BrowserWebViewHost
+        val navigation = Proxy.newProxyInstance(BrowserNavigationHost::class.java.classLoader,
+            arrayOf(BrowserNavigationHost::class.java)) { _, method, _ -> error(method.name) } as BrowserNavigationHost
+        val client = BrowserWebViewClient(host, navigation)
+        fun error(mainFrame: Boolean, description: String) {
+            client.onReceivedError(web, object : WebResourceRequest {
+                override fun getUrl() = Uri.parse(if (mainFrame) web.url else "https://example.invalid/image.png")
+                override fun isForMainFrame() = mainFrame
+                override fun isRedirect() = false
+                override fun hasGesture() = false
+                override fun getMethod() = "GET"
+                override fun getRequestHeaders() = emptyMap<String, String>()
+            }, TrialWebResourceError(WebViewClient.ERROR_HOST_LOOKUP, description))
+        }
+        error(mainFrame = false, "ERR_NAME_NOT_RESOLVED")
+        error(mainFrame = true, "ERR_ABORTED")
+        assertEquals(TabPagePresentation.Surface.LOADING, state)
+        assertFalse(retryButton().isShown)
+        error(mainFrame = true, "ERR_NAME_NOT_RESOLVED")
+        main.idle()
         assertEquals(TabPagePresentation.Surface.FAILED, state)
-        assertTrue(descendants(surface).filterIsInstance<Button>().single().performClick())
+        assertTrue(retryButton().isShown)
+        assertTrue(retryButton().performClick())
         assertEquals(2, web.loads.size)
-        finishCold(web, checkNotNull(tabs.getActive()).readingPosition)
+        assertFalse(retryButton().isShown)
+        finishCold(web, restored[1].readingPosition)
+    }
+
+    private fun installToolbar(): ToolbarController {
+        val bottomFade = View(activity)
+        val host = Proxy.newProxyInstance(ToolbarHost::class.java.classLoader, arrayOf(ToolbarHost::class.java)) { _, method, _ ->
+            when (method.name) {
+                "getBlurTarget" -> pageHost
+                "getDensity" -> 1f
+                "getForeground" -> Color.rgb(28, 28, 32)
+                "getCurrentUrl" -> active?.url.orEmpty()
+                "getRootView" -> root
+                "getBottomFade" -> bottomFade
+                "getImeBottom" -> 0
+                else -> when (method.returnType) {
+                    Boolean::class.javaPrimitiveType -> false
+                    Void.TYPE -> null
+                    else -> error(method.name)
+                }
+            }
+        } as ToolbarHost
+        root.isFocusableInTouchMode = true
+        root.requestFocus()
+        return ToolbarController(activity, host, 46, Color.BLUE, tabGlassFade).also {
+            toolbar = it
+            it.createToolbar()
+            it.addGlassLayer(it.backBtn, GlassSystem.Preset.TOOLBAR_BUTTON)
+            it.addGlassLayer(it.menuBtn, GlassSystem.Preset.ORB_BUTTON)
+            it.addGlassLayer(it.urlPillFrame, GlassSystem.Preset.ADDRESS_BAR)
+            root.addView(it.bar, FrameLayout.LayoutParams(-1, 46, Gravity.BOTTOM))
+            main.idleFor(Duration.ofMillis(32))
+        }
+    }
+
+    private fun cover(control: FrameLayout): GradientDrawable? {
+        val overlay = control.getChildAt(0).overlay
+        val overlayView = ReflectionHelpers.getField<Any>(overlay, "mOverlayViewGroup")
+        return ReflectionHelpers.getField<List<GradientDrawable>?>(overlayView, "mDrawables")?.singleOrNull()
+    }
+
+    private fun confirmGlassAndPill(orbButton: FrameLayout, toolbar: ToolbarController, dark: Boolean) {
+        val source = if (dark) Color.BLACK else Color.WHITE
+        nextOrbCopy(orbButton)(source)
+        nextOrbCopy(orbButton)(source)
+        GlassSystem.setPillBackdropTone(dark, animate = false)
+        toolbar.revealTabGlass(dark)
+    }
+
+    private fun glassFrameAfter(ms: Long) {
+        val callback = checkNotNull(glassFrameCallback)
+        glassFrameCallback = null
+        glassFrameNanos += ms * 1_000_000L
+        callback.doFrame(glassFrameNanos)
+    }
+
+    @Test fun readyOrbAndPillsFadeTogetherAndRapidSwitchCutsOffTheOldFade() {
+        animationScale = 1f
+        val button = installOrb()
+        val toolbar = installToolbar()
+        toolbar.urlBar.setText("example.invalid")
+        val controls = listOf(button, toolbar.backBtn, toolbar.urlPillFrame, toolbar.menuBtn)
+        val restored = restart()
+        finishCold(active!!, restored.first().readingPosition)
+        confirmGlassAndPill(button, toolbar, dark = true)
+        val originalSizes = controls.map { it.width to it.height }
+        assertTrue(controls.all { it.getChildAt(0).visibility == View.VISIBLE && cover(it)?.alpha == 255 })
+        assertTrue(GlassTonePalette.brightness(orbInk(button)) < 0.2f)
+        assertTrue(GlassTonePalette.brightness(toolbar.urlBar.currentTextColor) < 0.2f)
+        glassFrameAfter(0L)
+        glassFrameAfter(160L)
+        val partial = controls.map { cover(it)?.alpha }
+        assertEquals(partial.toString(), 1, partial.distinct().size)
+        assertTrue(partial.toString(), (partial.first() ?: 0) in 1..254)
+        assertTrue(GlassTonePalette.brightness(orbInk(button)) > 0.8f)
+        assertTrue(GlassTonePalette.brightness(toolbar.urlBar.currentTextColor) > 0.8f)
+        assertEquals(originalSizes, controls.map { it.width to it.height })
+
+        // A new selection must replace the old opacity and cancel its pending completion.
+        darkTheme = true
+        openCard(restored[1], dark = true)
+        assertTrue(controls.all { cover(it) == null && it.getChildAt(0).visibility == View.INVISIBLE })
+        assertNull(glassFrameCallback)
+        main.idleFor(Duration.ofMillis(400))
+        assertTrue(controls.all { it.getChildAt(0).visibility == View.INVISIBLE })
+        finishCold(active!!, restored[1].readingPosition)
+        confirmGlassAndPill(button, toolbar, dark = false)
+        assertTrue(GlassTonePalette.brightness(orbInk(button)) > 0.8f)
+        glassFrameAfter(0L)
+        glassFrameAfter(230L)
+        assertTrue(controls.all { cover(it) == null && it.getChildAt(0).visibility == View.VISIBLE })
+        assertTrue(GlassTonePalette.brightness(orbInk(button)) < 0.2f)
+        assertTrue(GlassTonePalette.brightness(toolbar.urlBar.currentTextColor) < 0.2f)
+
+        openCard(restored[0], dark = false)
+        assertEquals(TabPagePresentation.Surface.NONE, state)
+        assertEquals(1, active!!.loads.size)
+        frames.removeFirst().invoke()
+        main.idleFor(Duration.ofMillis(400))
+        confirmGlassAndPill(button, toolbar, dark = true)
+        assertTrue(controls.all { it.getChildAt(0).visibility == View.VISIBLE && cover(it)?.alpha == 255 })
+        glassFrameAfter(0L)
+        glassFrameAfter(110L)
+        assertTrue(controls.all { (cover(it)?.alpha ?: 0) in 1..254 })
+        glassFrameAfter(120L)
+        assertTrue(controls.all { cover(it) == null })
+    }
+
+    @Test fun systemAnimationScaleZeroInstallsReadyGlassImmediately() {
+        val previousScale = ValueAnimator.getDurationScale()
+        fun setScale(scale: Float) = ReflectionHelpers.callStaticMethod<Void>(ValueAnimator::class.java,
+            "setDurationScale", ClassParameter.from(Float::class.javaPrimitiveType!!, scale))
+        try {
+            setScale(0f)
+            animationScale = null
+            val button = installOrb()
+            val toolbar = installToolbar()
+            val restored = restart()
+            finishCold(active!!, restored.first().readingPosition)
+            confirmGlassAndPill(button, toolbar, dark = true)
+            assertTrue(listOf(button, toolbar.backBtn, toolbar.urlPillFrame, toolbar.menuBtn).all {
+                cover(it) == null && it.getChildAt(0).visibility == View.VISIBLE
+            })
+            assertTrue(GlassTonePalette.brightness(orbInk(button)) > 0.8f)
+        } finally {
+            setScale(previousScale)
+        }
     }
 
     @Test fun readingPositionSchemaAcceptsOldRecordsAndRejectsAnotherDocumentsOffset() {

@@ -30,7 +30,8 @@ class OrbMenuController internal constructor(
     private val onOpenLive: (LiveEvent) -> Unit,
     private val liveRailCover: LiveRailCover,
     private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM },
-    private val dockInsets: () -> DockLayout.Insets = { DockLayout.Insets(0, 0, 0, 0) }
+    private val dockInsets: () -> DockLayout.Insets = { DockLayout.Insets(0, 0, 0, 0) },
+    tabGlassFade: TabGlassFade = TabGlassFade()
 ) {
     private val iconColor = if (isNight) Color.WHITE else Color.rgb(28, 28, 32)
 
@@ -109,6 +110,7 @@ class OrbMenuController internal constructor(
         elevation = dp(3).toFloat()
     }
 
+    private val tabGlassCover = TabGlassCover(tabGlassFade, mainBtn, mainGlass, GlassSystem.Preset.ORB_BUTTON.radiusDp * d)
     private val subBtns = mutableListOf<FrameLayout>()
 
     /**
@@ -496,27 +498,23 @@ class OrbMenuController internal constructor(
         // In the side dock, the rail still owns the glass behind the orb.
         val ownsBackdrop = dockSlot == null && backdropOwner != null
         val sample = sampledDark.takeIf { ownsBackdrop }
-        val solid = ownsBackdrop && sample == null
         GlassSystem.setOrbBackdropTone(mainGlass, sample)
-        GlassSystem.setOpaqueToolbarTone(mainBtn, if (ownsBackdrop) sample ?: fallbackDark else null)
-        mainBtn.background = if (solid) {
-            val tone = if (fallbackDark) Color.BLACK else Color.WHITE
-            roundedDrawable(GlassSystem.Preset.ORB_BUTTON.radiusDp * d, GlassSystem.pageSurfaceColor(tone))
-        } else null
-        mainGlass.visibility = when {
-            dockSlot != null -> View.GONE
-            solid -> View.INVISIBLE
-            else -> View.VISIBLE
+        when {
+            !ownsBackdrop -> tabGlassCover.clear()
+            sample == null -> tabGlassCover.hold(fallbackDark)
+            else -> tabGlassCover.reveal(sample, keepTone = true)
         }
     }
 
     fun setDockSlot(slot: FrameLayout?) {
         if (slot === dockSlot) return
         dismissForRotation()
+        tabGlassCover.clear()
         dockSlot = slot
         (mainBtn.parent as? ViewGroup)?.removeView(mainBtn)
         sampledDark = null
         backdropSampler?.reset()
+        mainGlass.visibility = if (slot == null) View.VISIBLE else View.GONE
         updateTabBackdrop()
         if (slot == null) {
             val index = subBtns.firstOrNull()?.let(rootLayout::indexOfChild) ?: -1
@@ -872,7 +870,7 @@ class OrbMenuController internal constructor(
         backdropSampler = null
         backdropOwner = null
         GlassSystem.setOrbBackdropTone(mainGlass, null)
-        GlassSystem.setOpaqueToolbarTone(mainBtn, null)
+        tabGlassCover.clear()
         dismissLiveCard(immediate = true)
         LiveEventHub.removeListener(liveListener)
         glyph.release()

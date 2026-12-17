@@ -75,7 +75,8 @@ internal class ToolbarController(
     private val activity: ComponentActivity,
     private val host: ToolbarHost,
     private val bottomBarHeightDp: Int,
-    private val accent: Int
+    private val accent: Int,
+    private val tabGlassFade: TabGlassFade
 ) {
     lateinit var bar: LinearLayout
         private set
@@ -1021,33 +1022,25 @@ internal class ToolbarController(
         )
     }
 
-    private data class HandoffPill(val host: FrameLayout, val backdrop: View,
-        val background: android.graphics.drawable.Drawable?, val visibility: Int)
-    private var handoffPills: List<HandoffPill> = emptyList()
+    private var tabGlassCovers: List<TabGlassCover> = emptyList()
 
     fun setTabGlassFallback(dark: Boolean?) {
         if (dark == null) {
-            handoffPills.forEach { pill ->
-                pill.host.background = pill.background
-                pill.backdrop.visibility = pill.visibility
-                GlassSystem.setOpaqueToolbarTone(pill.host, null)
-            }
-            handoffPills = emptyList()
+            tabGlassCovers.forEach { it.clear() }
             return
         }
-        if (handoffPills.isEmpty()) {
-            handoffPills = listOf(backBtn, urlPillFrame, menuBtn).mapNotNull { host ->
-                val backdrop = host.getChildAt(0) as? LiquidGlassBlurView ?: return@mapNotNull null
-                HandoffPill(host, backdrop, host.background, backdrop.visibility)
+        if (tabGlassCovers.isEmpty()) {
+            val radius = GlassSystem.Preset.ADDRESS_BAR.radiusDp * host.density
+            tabGlassCovers = listOf(backBtn, urlPillFrame, menuBtn).mapNotNull { frame ->
+                val glass = frame.getChildAt(0) as? LiquidGlassBlurView ?: return@mapNotNull null
+                TabGlassCover(tabGlassFade, frame, glass, radius)
             }
         }
-        val color = GlassSystem.pageSurfaceColor(if (dark) Color.BLACK else Color.WHITE)
-        val radius = dp(GlassSystem.Preset.ADDRESS_BAR.radiusDp).toFloat()
-        handoffPills.forEach { pill ->
-            pill.host.background = roundedDrawable(radius, color)
-            pill.backdrop.visibility = View.INVISIBLE
-            GlassSystem.setOpaqueToolbarTone(pill.host, dark)
-        }
+        tabGlassCovers.forEach { it.hold(dark) }
+    }
+
+    fun revealTabGlass(dark: Boolean) {
+        tabGlassCovers.forEach { it.reveal(dark) }
     }
 
     /** Nút Hủy của chế độ tìm kiếm dùng cùng lớp kính blur như Back / ba chấm. */

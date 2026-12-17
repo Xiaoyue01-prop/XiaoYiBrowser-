@@ -1164,11 +1164,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun dismissAddressMenu() { contextMenuController?.dismiss() }
     }
 
+    private val tabGlassFade = TabGlassFade()
     private val toolbar: ToolbarController = ToolbarController(
         activity = this,
         host = toolbarHost,
         bottomBarHeightDp = BOTTOM_BAR_HEIGHT_DP,
-        accent = accent
+        accent = accent,
+        tabGlassFade = tabGlassFade
     )
 
     private fun setBarHidden(hide: Boolean) {
@@ -2382,7 +2384,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun finishTabGlassSample(dark: Boolean) {
         GlassSystem.setPillBackdropTone(dark, animate = false)
-        toolbar.setTabGlassFallback(null)
+        toolbar.revealTabGlass(dark)
         tabGlassWaiting = false
     }
 
@@ -2515,7 +2517,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         textZoom.apply(target, currentUrl)
         target.post { YouTubeAdBlocker.sync(target, target.url ?: tab.url, store.youtubeAdBlockEnabled) }
         target.alpha = 1f
-        pillProgress.progress = 0f
+        val loadingProgress = target.progress
+        pillProgress.progress = if (holdsMenuTabsChrome(target) && loadingProgress in 1..99) loadingProgress / 100f else 0f
         applyInsets()
         if (target.url.isNullOrBlank()) {
             if (MenuTabsTrace.ENABLED) pendingLoadTrace = trace
@@ -3293,6 +3296,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onHome = { load(store.homeUrl) },
             onLiveMediaAction = ::onLiveMediaAction,
             liveRailCover = toolbar.liveRailCover,
+            tabGlassFade = tabGlassFade,
             dockEdge = { dockEdge },
             dockInsets = ::dockInsets,
             onOpenLive = { event ->

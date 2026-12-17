@@ -11,7 +11,10 @@ import android.widget.TextView
 
 /** An opaque, touch-blocking sheet over the page while real content is being prepared. */
 internal class TabLoadingSurface(context: Context) : FrameLayout(context) {
-    private val message = TextView(context).apply { gravity = Gravity.CENTER }
+    private val message = TextView(context).apply {
+        gravity = Gravity.CENTER
+        text = "Không tải được trang"
+    }
     private val retry = Button(context).apply { text = "Thử lại" }
     private val actions = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -36,13 +39,8 @@ internal class TabLoadingSurface(context: Context) : FrameLayout(context) {
         val tone = if (dark) Color.BLACK else Color.WHITE
         setBackgroundColor(GlassSystem.pageSurfaceColor(tone))
         message.setTextColor(GlassSystem.pagePrimaryText(tone))
-        message.text = when (state) {
-            TabPagePresentation.Surface.SLOW -> "Trang đang mất nhiều thời gian để tải"
-            TabPagePresentation.Surface.FAILED -> "Không tải được trang"
-            else -> ""
-        }
-        actions.visibility = if (onRetry == null) View.GONE else View.VISIBLE
-        retry.setOnClickListener { onRetry?.invoke() }
+        actions.visibility = if (state == TabPagePresentation.Surface.FAILED) View.VISIBLE else View.GONE
+        retry.setOnClickListener(onRetry?.let { action -> View.OnClickListener { action() } })
         visibility = View.VISIBLE
     }
 }
