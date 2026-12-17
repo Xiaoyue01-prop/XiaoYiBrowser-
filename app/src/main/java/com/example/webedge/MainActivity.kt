@@ -2340,11 +2340,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
         pillBackdropSampler?.reset()
         val canvas = pageBackgrounds[target]?.color ?: initialPageTone(target.url)
-        if (canvas != null) {
-            GlassSystem.setPageBackground(canvas, window.decorView, resetPillSample = true)
-        }
-        // An unknown canvas keeps the previous tint until the destination reports a
-        // canvas or the pill samples the uncovered window. Never sample through the cover.
+        GlassSystem.revealMenuTabsPillPalette(canvas, window.decorView)
         if (::ambientBottom.isInitialized && ambientBottom.visibility == View.VISIBLE) {
             GlassSystem.setPillBackdropTone(canvas?.let { GlassSystem.isDarkPage(it) } ?: store.webDarkMode)
         }
@@ -2371,7 +2367,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                             candidate === web && !tabManager.isPrivateMode &&
                             tabManager.getActive() === tab && tab.webView === candidate
                     }
-                ).also { it.snapshot("before_activate") }
+                ).also {
+                    it.observeBottomPills(backBtn, urlBar, menuBtn)
+                    it.snapshot("before_activate")
+                }
             }
         }
         if (smartGripDelegate.isInitialized()) {

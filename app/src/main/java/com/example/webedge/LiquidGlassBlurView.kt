@@ -66,6 +66,9 @@ internal open class LiquidGlassBlurView(
     private var movingGain = 1f
     protected val hasMovingContour get() = movingContour != null
     protected val hasOpticalEffect get() = opticalActive
+    internal val menuTabsUsesOptics get() = opticalActive
+    internal var menuTabsOverlayColor = Color.TRANSPARENT
+        private set
 
     // Match menu optics. Only the non-optical fallback needs extra text contrast.
     fun useTransientFallback() {
@@ -133,7 +136,9 @@ internal open class LiquidGlassBlurView(
         }
         val rgb = if (opticalActive) opticalRgb else tint and 0x00ffffff
         val material = rgb or (materialAlpha shl 24)
-        setOverlayColor(sourceColor?.let { GlassTonePalette.blend(material, it, sourceWeight) } ?: material)
+        val overlay = sourceColor?.let { GlassTonePalette.blend(material, it, sourceWeight) } ?: material
+        if (MenuTabsTrace.ENABLED) menuTabsOverlayColor = overlay
+        setOverlayColor(overlay)
     }
 
     override fun onAttachedToWindow() {

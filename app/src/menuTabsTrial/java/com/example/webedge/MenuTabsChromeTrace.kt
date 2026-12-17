@@ -6,7 +6,10 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.ImageView
+import android.widget.TextView
 import kotlin.math.roundToInt
 
 /** Observes the existing traversal. Neither forces a draw nor waits on one. */
@@ -32,6 +35,8 @@ internal class MenuTabsChromeTrace(
     private var commitCallback: Runnable? = null
     private var frame = 0
     private var previousPill: String? = null
+    private var previousBottom: String? = null
+    private var bottomLayers: (() -> String)? = null
     private var previousTop: String? = null
     private var previousTopColor: Int? = null
     private var previousSample: String? = null
@@ -96,12 +101,43 @@ internal class MenuTabsChromeTrace(
         }
     }
 
+    fun observeBottomPills(back: ViewGroup, addressText: TextView, menu: ViewGroup) {
+        val address = pill as? ViewGroup ?: return
+        bottomLayers = {
+            "preview=${coverState(coverAlpha())} glassSource=web_target " +
+                "back[${layerState(back, back.getChildAt(1))}] " +
+                "address[${layerState(address, addressText)}] " +
+                "menu[${layerState(menu, menu.getChildAt(1))}]"
+        }
+    }
+
+    private fun layerState(host: ViewGroup, ink: View?): String {
+        val glass = host.getChildAt(0) as? LiquidGlassBlurView
+        val inkColor = when (ink) {
+            is TextView -> ink.currentTextColor
+            is ImageView -> (ink.drawable as? PathIcon)?.menuTabsPaintColor
+            else -> null
+        }
+        val inkAlpha = if (ink?.isShown == true) ink.alpha * (inkColor?.let(Color::alpha) ?: 0) / 255f else 0f
+        val glassAlpha = if (glass?.isShown == true) glass.alpha else 0f
+        return "shown=${host.isShown},hostAlphaStep=${step(host.alpha)}," +
+            "glassAlphaStep=${step(glassAlpha)},optical=${glass?.menuTabsUsesOptics}," +
+            "tintLumaStep=${colorStep(glass?.menuTabsOverlayColor)}," +
+            "tintAlphaStep=${step((glass?.menuTabsOverlayColor?.let(Color::alpha) ?: 0) / 255f)}," +
+            "inkLumaStep=${colorStep(inkColor)},inkAlphaStep=${step(inkAlpha)}"
+    }
+
     fun snapshot(source: String) {
         if (!canRecord()) return
         val pillState = "${GlassSystem.pillTraceState()} shown=${pill.isShown} alphaStep=${step(pill.alpha)}"
         if (pillState != previousPill) {
             trace.mark("pill_material source=$source frame=$frame $pillState")
             previousPill = pillState
+        }
+        val bottomState = bottomLayers?.invoke()
+        if (bottomState != null && bottomState != previousBottom) {
+            trace.mark("bottom_glass source=$source frame=$frame $bottomState")
+            previousBottom = bottomState
         }
         val background = topFade.background
         val color = when (background) {
@@ -159,6 +195,8 @@ internal class MenuTabsChromeTrace(
     }
 
     private fun step(alpha: Float) = (alpha * 8).roundToInt().coerceIn(0, 8)
+
+    private fun colorStep(color: Int?) = color?.let { step(GlassTonePalette.brightness(it)) } ?: -1
 
     private fun tone(color: Int?): String = when {
         color == null -> "none"

@@ -7,8 +7,10 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Looper
-import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import eightbitlab.com.blurview.BlurTarget
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -26,7 +28,7 @@ class MenuTabsChromeTraceTest {
     private val controller = Robolectric.buildActivity(Activity::class.java).setup()
     private val activity = controller.get()
     private val root = FrameLayout(activity)
-    private val pill = View(activity)
+    private val pill = FrameLayout(activity)
     private val web = SummitWebView(activity)
     private val fade = TopFadeController(
         activity, { root }, { true }, { 24 }, { Color.WHITE },
@@ -53,6 +55,7 @@ class MenuTabsChromeTraceTest {
         probe?.close()
         MenuTabsTrace.reset()
         GlassSystem.setPageBackground(null, animate = false, resetPillSample = true)
+        GlassSystem.unbindForegroundRoot(root)
         controller.pause().stop().destroy()
     }
 
@@ -88,6 +91,43 @@ class MenuTabsChromeTraceTest {
         // Only the pill reacted to the sample. Top Fade still followed the page canvas.
         assertEquals(listOf(false, true, true, false), fadeRows.map { "tone=dark" in it })
         assertTrue(fadeRows[2].contains("alphaStep=4"))
+    }
+
+    @Test fun recordsPaintAndVisibilityForEachBottomPill() {
+        val target = BlurTarget(activity)
+        fun addGlass(host: FrameLayout) {
+            host.addView(GlassSystem.createBlurView(
+                activity, target, GlassSystem.Preset.ADDRESS_BAR, 1f, false
+            ), 64, 24)
+        }
+        fun button(icon: String) = FrameLayout(activity).apply {
+            addGlass(this)
+            addView(ImageView(activity).apply { setImageDrawable(PathIcon(icon, Color.BLACK)) })
+            root.addView(this, 24, 24)
+        }
+        val back = button(Icons.ARROW_BACK)
+        val menu = button(Icons.MORE_HORIZ)
+        val address = TextView(activity).apply { setTextColor(Color.BLACK) }
+        root.addView(target, 64, 64)
+        addGlass(pill)
+        pill.addView(address, 64, 24)
+        begin()
+        probe!!.observeBottomPills(back, address, menu)
+        GlassSystem.setPageBackground(Color.WHITE, root, animate = false, resetPillSample = true)
+        probe!!.snapshot("light")
+        GlassSystem.setPageBackground(Color.BLACK, root, animate = false, resetPillSample = true)
+        menu.alpha = 0.5f
+        cover = null
+        probe!!.snapshot("dark")
+        probe!!.snapshot("duplicate")
+        MenuTabsTrace.stop()
+        val rows = MenuTabsTrace.report()!!.lines().filter { "bottom_glass " in it }
+        assertEquals(2, rows.size)
+        assertEquals(3, Regex("inkLumaStep=0").findAll(rows[0]).count())
+        assertEquals(3, Regex("inkLumaStep=8").findAll(rows[1]).count())
+        assertTrue(rows[0].contains("preview=covered glassSource=web_target"))
+        assertTrue(rows[1].contains("preview=none glassSource=web_target"))
+        assertTrue(rows[1].contains("menu[shown=true,hostAlphaStep=4,"))
     }
 
     @Test fun topFadeRetainsCurrentDrawableWhileCoveredAndAppliesReportedWhiteOnRelease() {

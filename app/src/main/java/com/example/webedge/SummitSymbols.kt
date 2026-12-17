@@ -111,6 +111,7 @@ open class PathIcon(pathData: String, color: Int) : Drawable(), AdaptiveForegrou
     }
     private var currentColor = color
     private var drawAlpha = 255
+    internal val menuTabsPaintColor get() = paint.color
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color
         val width = Icons.strokeWidth(pathData)

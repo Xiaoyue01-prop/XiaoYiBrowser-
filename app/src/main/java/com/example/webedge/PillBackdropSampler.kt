@@ -147,6 +147,8 @@ internal class PillBackdropSampler(
                         )
                         if (status != PixelCopy.SUCCESS) backOff()
                     }
+                } else if (MenuTabsTrace.ENABLED) {
+                    onBackdropTrace?.invoke("sample_old_generation")
                 }
                 if (framePending || detector.candidate != null) schedule()
             }, main)

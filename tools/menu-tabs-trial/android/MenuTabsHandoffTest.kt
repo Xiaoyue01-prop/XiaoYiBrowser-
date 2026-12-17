@@ -1,13 +1,17 @@
 package com.example.webedge
 
-import android.app.Activity
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.HttpAuthHandler
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.activity.ComponentActivity
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -22,7 +26,7 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], manifest = Config.NONE)
 class MenuTabsHandoffTest {
-    private val controller = Robolectric.buildActivity(Activity::class.java).setup()
+    private val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
     private val activity = controller.get()
     private val root = FrameLayout(activity)
     private val host = FrameLayout(activity)
@@ -31,6 +35,7 @@ class MenuTabsHandoffTest {
     private val tab = tabs.addNew("https://secret.invalid/", "sensitive title")
     private val revealed = mutableListOf<WebView>()
     private var coverAtReveal: Float? = null
+    private var onRevealPalette: (() -> Unit)? = null
     private val client = BrowserWebViewClient(TestHost(), object : BrowserNavigationHost {
         override fun handleSpecialUrl(url: String, view: WebView, hasGesture: Boolean) = false
         override fun preparePageNavigation(view: WebView, url: String, isRedirect: Boolean): String? = null
@@ -43,6 +48,7 @@ class MenuTabsHandoffTest {
     private fun recordReveal(view: WebView) {
         coverAtReveal = preview.coverAlpha
         revealed.add(view)
+        onRevealPalette?.invoke()
     }
     private val callbacks = mutableListOf<() -> Unit>()
     private var loadProgress = 0
@@ -137,6 +143,8 @@ class MenuTabsHandoffTest {
     }
 
     @After fun cleanup() {
+        GlassSystem.setPageBackground(null, animate = false, resetPillSample = true)
+        GlassSystem.unbindForegroundRoot(root)
         controller.pause().stop().destroy()
         if (MenuTabsTrace.count == 0) return
         events().forEach {
@@ -231,6 +239,96 @@ class MenuTabsHandoffTest {
         waitMs(300)
         assertEquals(1, revealed.size)
         assertTrue(events().any { it.endsWith("reason=timeout") })
+    }
+
+    @Test fun coldCardSelectionLetsLateLightCanvasReplaceOutgoingDarkSample() {
+        val outgoingTab = tabs.addNew("https://outgoing.invalid/", "Outgoing")
+        val outgoing = WebView(activity)
+        host.removeView(web)
+        host.addView(outgoing, 64, 64)
+        outgoing.right = 64
+        outgoing.bottom = 64
+        outgoingTab.webView = outgoing
+        tab.webView = null
+        GlassSystem.setPageBackground(Color.BLACK, animate = false, resetPillSample = true)
+        GlassSystem.setPillBackdropTone(true)
+        val menu = TabSwitcherController(
+            activity, tabs, Store.get(activity), root, { true }, Color.BLUE,
+            captureActiveTab = {},
+            onActivateTab = { selected ->
+                assertSame(tab, selected)
+                host.removeView(outgoing)
+                host.addView(web, 64, 64)
+                selected.webView = web
+                tabs.switchTo(selected.id)
+            },
+            onCloseTab = {}, onCreateTab = {}, shortUrl = { it },
+            hasVisibleDocument = client::hasVisibleDocument,
+            onRevealChrome = { GlassSystem.revealMenuTabsPillPalette(null, root) }
+        )
+        try {
+            menu.show(animate = false)
+            fun findTitle(view: View): TextView? {
+                if (view is TextView && view.text.toString() == tab.title) return view
+                if (view is ViewGroup) for (i in 0 until view.childCount) {
+                    findTitle(view.getChildAt(i))?.let { return it }
+                }
+                return null
+            }
+            assertTrue((checkNotNull(findTitle(root)).parent as View).performClick())
+            assertTrue(menu.holdsChrome(web))
+            assertTrue(GlassSystem.isDarkPage())
+            waitMs(2_500L)
+            assertNull(menu.previewCoverAlpha)
+            // Without a clear sample band, the canvas is the only fresh tone.
+            assertTrue(GlassSystem.isDarkPage())
+            GlassSystem.setPageBackground(Color.WHITE, animate = false)
+            assertFalse("outgoing dark sample masked the light destination", GlassSystem.isDarkPage())
+        } finally {
+            menu.destroy()
+        }
+    }
+
+    @Test fun warmRevealLetsLateDarkCanvasReplaceOutgoingLightSample() {
+        GlassSystem.setPageBackground(Color.WHITE, animate = false, resetPillSample = true)
+        GlassSystem.setPillBackdropTone(false)
+        onRevealPalette = { GlassSystem.revealMenuTabsPillPalette(null, root) }
+        begin()
+        callbacks.single()()
+        web.viewTreeObserver.dispatchOnPreDraw()
+        waitMs(300)
+        assertFalse(GlassSystem.isDarkPage())
+        GlassSystem.setPageBackground(null, animate = false)
+        assertFalse(GlassSystem.isDarkPage())
+        GlassSystem.setPageBackground(Color.BLACK, animate = false)
+        assertTrue("outgoing light sample masked the dark destination", GlassSystem.isDarkPage())
+    }
+
+    @Test fun freshDestinationSampleKeepsPriorityEvenWhenItAgreesWithOutgoingTone() {
+        GlassSystem.setPageBackground(Color.BLACK, animate = false, resetPillSample = true)
+        GlassSystem.setPillBackdropTone(true)
+        onRevealPalette = { GlassSystem.revealMenuTabsPillPalette(null, root) }
+        begin()
+        callbacks.single()()
+        web.viewTreeObserver.dispatchOnPreDraw()
+        waitMs(300)
+        // A fresh sample at the bottom can legitimately disagree with the canvas.
+        GlassSystem.setPillBackdropTone(true)
+        GlassSystem.setPageBackground(Color.WHITE, animate = false)
+        assertTrue(GlassSystem.isDarkPage())
+    }
+
+    @Test fun missingCanvasDoesNotDiscardOutgoingCanvasFallback() {
+        GlassSystem.setPageBackground(Color.BLACK, animate = false, resetPillSample = true)
+        onRevealPalette = { GlassSystem.revealMenuTabsPillPalette(null, root) }
+        begin()
+        callbacks.single()()
+        web.viewTreeObserver.dispatchOnPreDraw()
+        waitMs(300)
+        GlassSystem.setPageBackground(null, animate = false)
+        assertTrue(GlassSystem.isDarkPage())
+        GlassSystem.setPillBackdropTone(false)
+        assertFalse(GlassSystem.isDarkPage())
     }
 
     @Test fun navigationInvalidatesOldVisualCallbackBeforeNextDocumentCommits() {

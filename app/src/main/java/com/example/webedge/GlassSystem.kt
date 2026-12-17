@@ -94,6 +94,7 @@ object GlassSystem {
 
     private var pageBackgroundColor: Int? = null
     private var pillBackdropDark: Boolean? = null
+    private var menuTabsFallbackColor: Int? = null
     private var currentOverlayColor: Int = LIGHT_GLASS_TINT
     private var materialProgress = 0f
     private var materialTarget = 0f
@@ -112,8 +113,15 @@ object GlassSystem {
     internal fun pillTraceState(): String {
         val backdrop = pillBackdropDark?.let { if (it) "dark" else "light" } ?: "none"
         val canvas = requestedPageBackground?.let { if (isDarkPage(it)) "dark" else "light" } ?: "none"
+        val toneSource = when {
+            toneOverride != null -> "override"
+            menuTabsFallbackColor != null -> "previous_tab"
+            pillBackdropDark != null -> "backdrop"
+            requestedPageBackground != null -> "canvas"
+            else -> "default"
+        }
         return "backdrop=$backdrop canvas=$canvas effectiveDark=${isDarkPage()} " +
-            "blendStep=${(materialProgress * 8).roundToInt()}"
+            "blendStep=${(materialProgress * 8).roundToInt()} toneSource=$toneSource"
     }
 
     /** Opaque surface for native sheets/windows. This is intentionally NOT a BlurView surface. */
@@ -167,6 +175,7 @@ object GlassSystem {
     ) {
         requestedPageBackground = color
         if (resetPillSample) pillBackdropDark = null
+        if (resetPillSample || color != null) menuTabsFallbackColor = null
         if (foregroundRoot != null) {
             foregroundRoots[foregroundRoot] = Unit
             observeForegroundChanges(foregroundRoot)
@@ -174,15 +183,28 @@ object GlassSystem {
         updateResolvedTone(animate)
     }
 
+    internal fun revealMenuTabsPillPalette(canvas: Int?, foregroundRoot: View) {
+        if (canvas != null) {
+            setPageBackground(canvas, foregroundRoot, resetPillSample = true)
+        } else {
+            // Keep the outgoing tint until the destination has a canvas or sample.
+            menuTabsFallbackColor = resolvedPillTone()
+            pillBackdropDark = null
+        }
+    }
+
     internal fun setPillBackdropTone(dark: Boolean?) {
-        if (pillBackdropDark == dark) return
+        if (pillBackdropDark == dark && menuTabsFallbackColor == null) return
+        menuTabsFallbackColor = null
         pillBackdropDark = dark
         updateResolvedTone(animate = true)
     }
 
+    private fun resolvedPillTone(): Int? = pillBackdropDark?.let { if (it) Color.BLACK else Color.WHITE }
+        ?: menuTabsFallbackColor ?: requestedPageBackground
+
     private fun updateResolvedTone(animate: Boolean) {
-        val tone = toneOverride ?: pillBackdropDark?.let { if (it) Color.BLACK else Color.WHITE }
-            ?: requestedPageBackground
+        val tone = toneOverride ?: resolvedPillTone()
         val pageToneChanged = pageBackgroundColor != tone
         pageBackgroundColor = tone
         if (pageToneChanged) {
