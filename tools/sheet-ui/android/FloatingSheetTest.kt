@@ -1,6 +1,8 @@
 package com.example.webedge
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Rect
@@ -13,6 +15,9 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebStorage
@@ -26,6 +31,7 @@ import androidx.activity.ComponentActivity
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import eightbitlab.com.blurview.BlurView
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -92,7 +98,7 @@ class FloatingSheetTest {
                 { false }, 1f, GlassSystem::isDarkPage, Color.BLACK, Color.BLUE, {})
             tools.showDownloads()
             val frame = latestFrame()
-            val gestureInsets = insets(nav = 24, gestures = 28)
+            val gestureInsets = insets(nav = 24, gestures = 28, tappable = 22, backGesture = 22)
             layout(frame, 420, 880, gestureInsets)
             val body = frame.surface.getChildAt(0)
             val openingTop = frame.surface.y
@@ -109,6 +115,7 @@ class FloatingSheetTest {
             assertOutline(frame, .44f)
             assertContentAboveGestures(frame, body)
             assertEquals(880, frame.bottom)
+            assertInWindow(ShadowDialog.getLatestDialog().window!!, frame, 420, 880)
             drag(handle, 155f)
             main.idleFor(Duration.ofMillis(1100))
             assertFalse(ShadowDialog.getLatestDialog().isShowing)
@@ -120,6 +127,74 @@ class FloatingSheetTest {
             assertTrue(descendants(openedAgain).single { it.contentDescription == "Đóng" }.performClick())
             main.idleFor(Duration.ofMillis(1100))
             assertFalse(ShadowDialog.getLatestDialog().isShowing)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h680dp-port-mdpi")
+    fun linguaSenseModelListBlendsIntoTheSurfaceAndCanScrollToTheLastButton() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            GlassSystem.setPageBackground(Color.BLACK, animate = false)
+            val owner = LinguaSenseSheetController(activity, 1f, GlassSystem::isDarkPage,
+                Color.WHITE, Color.BLUE) { false }
+            owner.showModels()
+            val frame = latestFrame()
+            val gestureInsets = insets(nav = 28, gestures = 28, tappable = 18, backGesture = 22)
+            layout(frame, 420, 680, gestureInsets)
+            val heading = descendants(frame).filterIsInstance<TextView>().single { it.text == "LinguaSense" }
+            val scroll = descendants(frame).filterIsInstance<ScrollView>().single()
+            val refresh = descendants(scroll).filterIsInstance<TextView>()
+                .single { it.text == "Làm mới danh sách" }
+            scroll.isSmoothScrollingEnabled = false
+            assertOutline(frame, .48f)
+            drag(heading.parent.parent as View, 65f)
+            layout(frame, 420, 680, gestureInsets)
+            assertOutline(frame, .44f)
+            val body = frame.surface.getChildAt(0)
+            assertContentAboveGestures(frame, body)
+            assertInWindow(ShadowDialog.getLatestDialog().window!!, frame, 420, 680)
+
+            // Put the last button across the same viewport boundary seen in the Honor photo.
+            val button = Rect(0, 0, refresh.width, refresh.height)
+            scroll.offsetDescendantRectToMyCoords(refresh, button)
+            scroll.scrollTo(0, button.centerY() - scroll.height)
+            assertTrue(scroll.canScrollVertically(1))
+            val root = sheetRoot(frame)
+            val pixels = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            // Sample the card gutter, away from button borders and lettering.
+            val cardX = 32
+            val safeEdge = frame.contentBottom
+            val surface = GlassSystem.pageSurfaceColor(Color.BLACK)
+            val card = SenseSheetStyle.cardColor(Color.BLACK)
+            // A software bitmap has no RenderScript driver for the header control's
+            // blur. The content, its clipping, and the fallback surface still draw.
+            descendants(frame).filterIsInstance<BlurView>().forEach { it.setBlurEnabled(false) }
+            val contentTarget = scroll.parent.parent as View
+            contentTarget.isVerticalFadingEdgeEnabled = false
+            root.draw(Canvas(pixels))
+            assertEquals(card, pixels.getPixel(cardX, safeEdge - 2))
+            assertEquals(surface, pixels.getPixel(cardX, safeEdge + 1))
+
+            pixels.eraseColor(Color.TRANSPARENT)
+            contentTarget.isVerticalFadingEdgeEnabled = true
+            root.draw(Canvas(pixels))
+            assertEquals(surface, pixels.getPixel(210, 678))
+            assertEquals(surface, pixels.getPixel(cardX, safeEdge + 1))
+            assertEquals(card, pixels.getPixel(cardX, safeEdge - 22))
+            val transition = Color.red(pixels.getPixel(cardX, safeEdge - 9))
+            assertTrue("Expected a blend between the card and the sheet, got $transition",
+                transition in (Color.red(surface) + 1) until Color.red(card))
+            pixels.recycle()
+
+            scroll.fullScroll(View.FOCUS_DOWN)
+            assertFalse(scroll.canScrollVertically(1))
+            val visible = Rect()
+            assertTrue(refresh.getGlobalVisibleRect(visible))
+            // getGlobalVisibleRect rounds the translated top and bottom independently.
+            assertEquals(refresh.height.toFloat(), visible.height().toFloat(), 1f)
+            assertTrue(visible.bottom <= frame.contentBottom)
+            owner.dismiss()
         }
     }
 
@@ -275,12 +350,20 @@ class FloatingSheetTest {
         main.idleFor(Duration.ofMillis(950))
     }
 
-    private fun insets(nav: Int, gestures: Int = 0, side: Int = 0, ime: Int = 0) = WindowInsetsCompat.Builder()
+    private fun insets(
+        nav: Int,
+        gestures: Int = 0,
+        side: Int = 0,
+        ime: Int = 0,
+        tappable: Int = if (gestures == 0) nav else 0,
+        backGesture: Int = 0
+    ) = WindowInsetsCompat.Builder()
         .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
         .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, nav))
         .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(side, 0, 0, 0))
         .setInsets(WindowInsetsCompat.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, gestures))
-        .setInsets(WindowInsetsCompat.Type.tappableElement(), Insets.of(0, 0, 0, if (gestures == 0) nav else 0))
+        .setInsets(WindowInsetsCompat.Type.tappableElement(), Insets.of(0, 0, 0, tappable))
+        .setInsets(WindowInsetsCompat.Type.systemGestures(), Insets.of(backGesture, 0, backGesture, gestures))
         .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, ime))
         .setVisible(WindowInsetsCompat.Type.ime(), ime > 0)
         .build()
@@ -303,6 +386,42 @@ class FloatingSheetTest {
     private fun assertContentAboveGestures(frame: FloatingSheetFrame, content: View) {
         val clip = checkNotNull(content.clipBounds)
         assertEquals(frame.contentBottom.toFloat(), frame.surface.y + clip.bottom, 1f)
+    }
+
+    private fun assertInWindow(window: Window, frame: FloatingSheetFrame, width: Int, height: Int) {
+        val display = Rect(0, 0, width, height)
+        val stateType = Class.forName("android.view.InsetsState")
+        val state = stateType.getConstructor().newInstance()
+        stateType.getMethod("setDisplayFrame", Rect::class.java).invoke(state, display)
+        val sourceType = Class.forName("android.view.InsetsSource")
+        val navigation = sourceType.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .newInstance(42, WindowInsets.Type.navigationBars())
+        sourceType.getMethod("setFrame", Rect::class.java).invoke(navigation, Rect(0, height - 28, width, height))
+        sourceType.getMethod("updateSideHint", Rect::class.java).invoke(navigation, display)
+        sourceType.getMethod("setVisible", Boolean::class.javaPrimitiveType).invoke(navigation, true)
+        stateType.getMethod("addSource", sourceType).invoke(state, navigation)
+
+        fun platformFrame(attrs: WindowManager.LayoutParams): Rect {
+            val layoutType = Class.forName("android.view.WindowLayout")
+            val framesType = Class.forName("android.window.ClientWindowFrames")
+            val frames = framesType.getConstructor().newInstance()
+            val int = Int::class.javaPrimitiveType
+            val method = layoutType.getMethod("computeFrames", WindowManager.LayoutParams::class.java, stateType,
+                Rect::class.java, Rect::class.java, int, int, int, int, Float::class.javaPrimitiveType, framesType)
+            // Fullscreen windowing mode on a simulated physical display.
+            method.invoke(layoutType.getConstructor().newInstance(), attrs, state, display, display,
+                1, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f, frames)
+            return framesType.getField("frame").get(frames) as Rect
+        }
+
+        val fitted = WindowManager.LayoutParams().apply {
+            copyFrom(window.attributes)
+            fitInsetsTypes = WindowInsets.Type.systemBars()
+            fitInsetsSides = WindowInsets.Side.all()
+        }
+        assertEquals(height - 28, platformFrame(fitted).bottom)
+        assertEquals(display, platformFrame(window.attributes))
+        assertEquals(display.bottom, frame.bottom)
     }
 
     private fun drag(view: View, offset: Float, fast: Boolean = false, duringDrag: () -> Unit = {}) {

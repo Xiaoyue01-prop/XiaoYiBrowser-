@@ -246,9 +246,13 @@ internal object BrowserSheetMotion {
         window.setWindowAnimations(0)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        // Measure the root against the full window rather than a one-sided cutout letterbox.
+        // Decor fitting controls the content inside the window. The WindowManager must
+        // also lay out the window itself behind the system bars, including for dialogs.
         val attrs = window.attributes
-        if (attrs.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
+        if (attrs.fitInsetsTypes != 0 ||
+            attrs.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        ) {
+            attrs.setFitInsetsTypes(0)
             attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             window.attributes = attrs
         }

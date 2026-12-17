@@ -20,7 +20,8 @@ class SheetUI(unittest.TestCase):
         self.assertNotIn('GlassSystem.applyTopFade(',s)
         self.assertLess(s.index('sheet.addView(content, contentLp)'), s.index('sheet.addView(it, FrameLayout.LayoutParams(-1, headerPx + fadeExtraPx, Gravity.TOP))'))
         self.assertLess(s.index('sheet.addView(it, FrameLayout.LayoutParams(-1, headerPx + fadeExtraPx, Gravity.TOP))'), s.index('sheet.addView(dragZone,'))
-        self.assertIn('v.clipBounds = Rect(0, 0, w, h)',s)
+        self.assertNotIn('clipBounds',s)
+        self.assertIn('child.clipBounds = contentClip',read('FloatingSheetFrame'))
         self.assertLess(s.index('sheet.addView(content, contentLp)'), s.index('sheet.addView(dragZone,'))
         self.assertIn('const val TOP_FADE_EXTRA_DP = 16',read('GlassSystem'))
     def test_header_padding_covers_gradient_at_rest(self):
@@ -95,11 +96,12 @@ class SheetUI(unittest.TestCase):
     def test_centered_safe_margins_shared(self):
         frame=read('FloatingSheetFrame')
         self.assertIn('maxOf(bars.left, bars.right, gestures.left, gestures.right, ime.left, ime.right) + dp(GAP_DP)',frame)
-        self.assertIn('WindowInsetsCompat.Type.tappableElement() or WindowInsetsCompat.Type.displayCutout()',frame)
+        self.assertIn('val navigationButtons = if (hasBackGesture) 0 else tappable.bottom',frame)
         self.assertIn('val bottom = if (systemControls > 0) systemControls + dp(GAP_DP) else 0',frame)
         self.assertIn('maxOf(bars.bottom, gestures.bottom) + dp(GAP_DP) - bottom',frame)
         self.assertIn('lp.setMargins(side, 0, side, bottom)',frame)
         self.assertIn('LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS',read('BrowserSheetMotion'))
+        self.assertIn('attrs.setFitInsetsTypes(0)',read('BrowserSheetMotion'))
         for name in ('BrowserBottomSheet','PopupWindowController','OverlayBrowserActivity'):
             source=read(name)
             self.assertIn('BrowserSheetMotion.SheetDetents(floating,',source)

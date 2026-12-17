@@ -85,9 +85,16 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         val gestures = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-        val reserved = insets.getInsets(WindowInsetsCompat.Type.tappableElement() or WindowInsetsCompat.Type.displayCutout())
+        val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+        val tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement())
+        val systemGestures = insets.getInsets(WindowInsetsCompat.Type.systemGestures())
+        // Insets can report a tappable bottom on gesture navigation too. The Back
+        // gesture zones extend past any bar/cutout/mandatory inset on at least one side.
+        val hasBackGesture = systemGestures.left > maxOf(bars.left, gestures.left) ||
+            systemGestures.right > maxOf(bars.right, gestures.right)
         val side = maxOf(bars.left, bars.right, gestures.left, gestures.right, ime.left, ime.right) + dp(GAP_DP)
-        val systemControls = maxOf(reserved.bottom, ime.bottom)
+        val navigationButtons = if (hasBackGesture) 0 else tappable.bottom
+        val systemControls = maxOf(cutout.bottom, navigationButtons, ime.bottom)
         val bottom = if (systemControls > 0) systemControls + dp(GAP_DP) else 0
         contentBottomInset = (maxOf(bars.bottom, gestures.bottom) + dp(GAP_DP) - bottom).coerceAtLeast(0)
         updateContentClip()

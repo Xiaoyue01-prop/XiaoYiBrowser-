@@ -5,7 +5,6 @@ import android.app.Dialog
 import androidx.activity.ComponentDialog
 import androidx.activity.addCallback
 import android.graphics.Color
-import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.ColorDrawable
 import android.view.ViewTreeObserver
@@ -104,8 +103,21 @@ class BrowserBottomSheet(
         val textColor = GlassSystem.pagePrimaryText(Color.WHITE)
         val grabberColor = GlassSystem.pageSheetGrabberColor()
 
-        // Nội dung cuộn là target riêng, nằm cạnh header để nút kính không tự lấy mẫu chính nó.
-        val contentTarget = BlurTarget(activity)
+        val primaryScroll = (content as? ViewGroup)?.getChildAt(0)
+            ?.takeIf { it is ScrollView || it is ListView } as? ViewGroup
+        val floating = FloatingSheetFrame(activity, ::dp)
+
+        // The controls sample a separate content target. Fade only the overflowing
+        // content at the safe bottom so its cutoff blends into the same sheet surface.
+        val contentTarget = if (primaryScroll == null) BlurTarget(activity) else object : BlurTarget(activity) {
+            override fun getTopFadingEdgeStrength() = 0f
+            override fun getBottomFadingEdgeStrength() =
+                if (floating.contentBottomInset > 0 && primaryScroll.canScrollVertically(1)) 1f else 0f
+        }.apply {
+            setWillNotDraw(false)
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(18))
+        }
 
         // Cửa sổ của sheet: BlurTarget chứa lớp tối + sheet; hộp thoại kính nằm cạnh nó để blur lấy đúng nền.
         val windowRoot = FrameLayout(activity).apply { isForceDarkAllowed = false }
@@ -119,7 +131,6 @@ class BrowserBottomSheet(
         }
         root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
 
-        val floating = FloatingSheetFrame(activity, ::dp)
         val surface = floating.surface.apply {
             background = GradientDrawable().apply { setColor(GlassSystem.pageSurfaceColor()) }
         }
@@ -152,8 +163,6 @@ class BrowserBottomSheet(
 
         // Header remains on its own layer and keeps the original top fade.
         // Chỉ dùng header đặc dự phòng nếu nội dung không có vùng cuộn chính (ScrollView/ListView).
-        val primaryScroll = (content as? ViewGroup)?.getChildAt(0)
-            ?.takeIf { it is ScrollView || it is ListView } as? ViewGroup
         val headerPx = dp(8) + dp(5) + dp(56)
         val fadeExtraPx = (GlassSystem.TOP_FADE_EXTRA_DP * density).toInt()
         val dragZone = LinearLayout(activity).apply {
@@ -235,13 +244,9 @@ class BrowserBottomSheet(
                 scroll.paddingRight, scroll.paddingBottom
             )
             content.setPadding(content.paddingLeft, 0, content.paddingRight, content.paddingBottom)
+            // The sheet body clips against the safe edge in window space. A second clip
+            // on the scrolling view can move with its canvas and cut the rows off early.
             scroll.clipToPadding = false
-            // Keep the original scroll clipping, without a shader on the content.
-            scroll.addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
-                val w = right - left
-                val h = bottom - top
-                if (w > 0 && h > 0) v.clipBounds = Rect(0, 0, w, h)
-            }
         }
         if (useLiveChrome) {
             contentTarget.addView(content, FrameLayout.LayoutParams(-1, -1))
