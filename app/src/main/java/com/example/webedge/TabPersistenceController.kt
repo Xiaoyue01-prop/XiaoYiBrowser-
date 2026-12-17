@@ -32,14 +32,14 @@ class TabPersistenceController(
         handler.postDelayed(saveRunnable, Constants.SAVE_TABS_DEBOUNCE_MS)
     }
 
-    fun captureActiveTab(webView: WebView, withThumbnail: Boolean = true) {
-        tabManager.saveState(webView, withThumbnail)
+    fun captureActiveTab(webView: WebView, withThumbnail: Boolean = true, captureContent: Boolean = true) {
+        tabManager.saveState(webView, withThumbnail, captureContent)
     }
 
     /** Flushes the UI debounce. Durability follows on the writer, independent of this Activity. */
-    fun enqueueActiveTabSave(webView: WebView) {
+    fun enqueueActiveTabSave(webView: WebView, captureContent: Boolean = true) {
         if (closed) return
-        captureActiveTab(webView)
+        captureActiveTab(webView, captureContent = captureContent)
         handler.removeCallbacks(saveRunnable)
         submitSnapshot()
     }

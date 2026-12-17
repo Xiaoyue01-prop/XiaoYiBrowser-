@@ -90,11 +90,16 @@ object GlassSystem {
     private val imageTintStates = java.util.WeakHashMap<ImageView, ForegroundColorState>()
     private val foregroundRoots = java.util.WeakHashMap<View, Unit>()
     private val fixedForegroundRoots = java.util.WeakHashMap<View, Unit>()
+    private val opaqueToolbarTones = java.util.WeakHashMap<View, Boolean>()
+
+    internal fun setOpaqueToolbarTone(host: View, dark: Boolean?) {
+        if (dark == null) opaqueToolbarTones.remove(host) else opaqueToolbarTones[host] = dark
+        applyForegroundContrast(host, pageBackgroundColor)
+    }
     private val foregroundObservers = java.util.WeakHashMap<View, ViewTreeObserver.OnGlobalLayoutListener>()
 
     private var pageBackgroundColor: Int? = null
     private var pillBackdropDark: Boolean? = null
-    private var menuTabsFallbackColor: Int? = null
     private var currentOverlayColor: Int = LIGHT_GLASS_TINT
     private var materialProgress = 0f
     private var materialTarget = 0f
@@ -115,7 +120,6 @@ object GlassSystem {
         val canvas = requestedPageBackground?.let { if (isDarkPage(it)) "dark" else "light" } ?: "none"
         val toneSource = when {
             toneOverride != null -> "override"
-            menuTabsFallbackColor != null -> "previous_tab"
             pillBackdropDark != null -> "backdrop"
             requestedPageBackground != null -> "canvas"
             else -> "default"
@@ -175,7 +179,6 @@ object GlassSystem {
     ) {
         requestedPageBackground = color
         if (resetPillSample) pillBackdropDark = null
-        if (resetPillSample || color != null) menuTabsFallbackColor = null
         if (foregroundRoot != null) {
             foregroundRoots[foregroundRoot] = Unit
             observeForegroundChanges(foregroundRoot)
@@ -183,28 +186,15 @@ object GlassSystem {
         updateResolvedTone(animate)
     }
 
-    internal fun revealMenuTabsPillPalette(canvas: Int?, foregroundRoot: View) {
-        if (canvas != null) {
-            setPageBackground(canvas, foregroundRoot, resetPillSample = true)
-        } else {
-            // Keep the outgoing tint until the destination has a canvas or sample.
-            menuTabsFallbackColor = resolvedPillTone()
-            pillBackdropDark = null
-        }
-    }
-
-    internal fun setPillBackdropTone(dark: Boolean?) {
-        if (pillBackdropDark == dark && menuTabsFallbackColor == null) return
-        menuTabsFallbackColor = null
+    internal fun setPillBackdropTone(dark: Boolean?, animate: Boolean = true) {
+        if (pillBackdropDark == dark && animate) return
         pillBackdropDark = dark
-        updateResolvedTone(animate = true)
+        updateResolvedTone(animate)
     }
-
-    private fun resolvedPillTone(): Int? = pillBackdropDark?.let { if (it) Color.BLACK else Color.WHITE }
-        ?: menuTabsFallbackColor ?: requestedPageBackground
 
     private fun updateResolvedTone(animate: Boolean) {
-        val tone = toneOverride ?: resolvedPillTone()
+        val tone = toneOverride ?: pillBackdropDark?.let { if (it) Color.BLACK else Color.WHITE }
+            ?: requestedPageBackground
         val pageToneChanged = pageBackgroundColor != tone
         pageBackgroundColor = tone
         if (pageToneChanged) {
@@ -344,25 +334,31 @@ object GlassSystem {
         val immediate = if (isDarkPage(pageColor)) 1f else 0f
         val animated = GlassTonePalette.foregroundProgress(materialProgress)
 
-        fun visit(view: View, inheritedGlass: Boolean) {
+        fun visit(view: View, inheritedGlass: Boolean, inheritedOpaqueTone: Boolean?) {
             // Fixed-palette overlays own their contrast, independent of the webpage.
             if (view is WebView || fixedForegroundRoots.containsKey(view)) return
             val fallback = (view.background as? GradientDrawable)?.let { fallbackSurfaces.containsKey(it) } == true
             val inGlass = inheritedGlass || extraGlassHosts.containsKey(view) || fallback || ownsGlassForeground(view)
+            val opaqueTone = opaqueToolbarTones[view] ?: inheritedOpaqueTone
             if (view is TextView || view is ImageView) {
-                val followsGlass = inGlass || (view is TextView && explicitGlassText.containsKey(view))
+                val followsGlass = opaqueTone == null && (inGlass || (view is TextView && explicitGlassText.containsKey(view)))
                 if (followsGlass) animatedForegroundViews[view] = Unit
                 else animatedForegroundViews.remove(view)
-                updateForegroundView(view, if (followsGlass) animated else immediate)
+                val progress = when (opaqueTone) {
+                    true -> 1f
+                    false -> 0f
+                    null -> if (followsGlass) animated else immediate
+                }
+                updateForegroundView(view, progress)
             }
             if (view is ViewGroup) {
                 for (index in 0 until view.childCount) {
                     val child = view.getChildAt(index) ?: continue
-                    visit(child, inGlass)
+                    visit(child, inGlass, opaqueTone)
                 }
             }
         }
-        visit(root, false)
+        visit(root, false, null)
     }
 
     private fun ownsGlassForeground(view: View): Boolean {

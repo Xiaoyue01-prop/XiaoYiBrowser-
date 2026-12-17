@@ -37,11 +37,12 @@ internal class PillToneDetector {
         private set
 
     /** Returns a tone only when it changes. A missing sample breaks the confirmation. */
-    fun update(brightness: Float?): Boolean? {
+    fun update(brightness: Float?, allowInitialNeutral: Boolean = false): Boolean? {
         val next = when {
             brightness == null -> null
             brightness <= 0.40f -> true
             brightness >= 0.58f -> false
+            allowInitialNeutral && dark == null -> brightness < 0.50f
             else -> null
         }?.takeUnless { it == dark }
         val confirmed = next != null && next == candidate

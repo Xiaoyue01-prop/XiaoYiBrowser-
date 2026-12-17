@@ -10,7 +10,6 @@ import android.net.Uri
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.webkit.WebView
 import android.view.ViewTreeObserver
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -49,9 +48,7 @@ class TabSwitcherController(
     private val onCloseTabs: (List<TabManager.Tab>) -> Unit = { tabs -> tabs.forEach(onCloseTab) },
     /** Hộp thoại kính dùng chung (đặt tên / xóa nhóm thẻ) và toast của Activity. */
     private val dialogs: GlassDialogController? = null,
-    private val toast: (String) -> Unit = {},
-    hasVisibleDocument: (WebView) -> Boolean = { false },
-    onRevealChrome: (WebView) -> Unit = {}
+    private val toast: (String) -> Unit = {}
 ) {
     private fun menuTabsSurfaceColor(dark: Boolean): Int =
         GlassSystem.pageSurfaceColor(if (dark) Color.BLACK else Color.WHITE)
@@ -59,21 +56,8 @@ class TabSwitcherController(
     // TextView hiển thị "N tab"; cập nhật khi đóng tab mà không dựng lại bảng.
     private var countLabel: TextView? = null
     private var activeContainer: FrameLayout? = null
-    private var activeBackdrop: TabBackdrop? = null
-    private val destinationPreview = TabDestinationPreview(hostRoot, tabManager, hasVisibleDocument, onRevealChrome)
     internal var activatingTrace: MenuTabsTrace? = null
         private set
-    internal val previewCoverAlpha get() = destinationPreview.coverAlpha
-    internal fun holdsChrome(target: WebView) = destinationPreview.holdsChrome(target)
-    internal fun previewDocumentStarted(target: WebView) = destinationPreview.documentStarted(target)
-    internal val toolbarTrace: MenuTabsTrace?
-        get() = activatingTrace ?: destinationPreview.handoffTrace
-
-    internal fun syncBackdrop() {
-        activeBackdrop?.syncOwner()
-        destinationPreview.syncOwner()
-    }
-
     internal var samplingTarget: BlurTarget? = null
         private set
     private var activeClose: (() -> Unit)? = null
@@ -85,7 +69,6 @@ class TabSwitcherController(
 
     fun destroy() {
         closedTabsSheet.dismiss(immediate = true)
-        destinationPreview.clear { "destroy" }
         activeClose = null
         activeRotationDismiss = null
         modeControl = null
@@ -104,7 +87,6 @@ class TabSwitcherController(
     fun close() { activeClose?.invoke() }
 
     fun dismissForRotation() {
-        destinationPreview.clear { "rotation" }
         activeRotationDismiss?.invoke()
     }
 
@@ -302,7 +284,6 @@ class TabSwitcherController(
     /** [origin] là nút Tab: bảng tab bung ra từ nút này và thu ngược về đúng nút khi đóng. */
     fun show(animate: Boolean = true, origin: View? = null) {
         if (isShowing) return
-        destinationPreview.clear { "reopen" }
 
         onOverlayOpened()
         var overlayRestored = false
@@ -313,10 +294,7 @@ class TabSwitcherController(
         }
 
         // Chụp lại tab hiện tại ngay lúc mở lưới, không để thumbnail của lần trước bị cũ.
-        val active = tabManager.getActive()
-        val previous = active?.thumbnailVersion
         captureActiveTab()
-        val fresh = active?.takeIf { it === tabManager.getActive() && it.thumbnailVersion != previous && it.isPrivate == tabManager.isPrivateMode }?.thumbnail
 
         val container = TouchWatchFrameLayout(activity).apply {
             clipChildren = false
@@ -359,14 +337,14 @@ class TabSwitcherController(
         }
 
         var beforeDismiss: () -> Unit = {}
-        fun dismissAnimated(after: (() -> Unit)? = null) {
+        fun dismissAnimated(beforeClose: (() -> Unit)? = null, after: (() -> Unit)? = null) {
             if (closing) return
             closing = true
             container.blockTouches = true
             afterDismiss = after
-            activeBackdrop?.freeze()
             GlassSystem.removePageToneObserver(container)
             beforeDismiss()
+            beforeClose?.invoke()
 
             if (animate) {
                 LiquidMotionEngine.close(container) {
@@ -397,9 +375,11 @@ class TabSwitcherController(
         val gridWidth = width - (safeWindow?.left ?: 0) - (safeWindow?.right ?: 0) - dp(24)
         val columnCount = TabGridPacking.columnCount((gridWidth / activity.resources.displayMetrics.density).toInt(), landscape)
 
-        val target = BlurTarget(activity).apply {
-            setBackgroundColor(menuTabsSurfaceColor(isNight()))
-        }
+        val target = BlurTarget(activity)
+        // BlurTarget records its children. The opaque sheet is also the source for
+        // the grid's glass controls, independent from the webpage behind the grid.
+        val sheet = View(activity)
+        target.addView(sheet, FrameLayout.LayoutParams(-1, -1))
         samplingTarget = target
         container.addView(target, FrameLayout.LayoutParams(-1, -1))
         val glassOverlay = FrameLayout(activity).apply {
@@ -407,22 +387,10 @@ class TabSwitcherController(
             clipToPadding = false
         }
         container.addView(glassOverlay, FrameLayout.LayoutParams(-1, -1))
-        val image = ImageView(activity).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0f
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        target.addView(image, FrameLayout.LayoutParams(-1,-1))
-        val backdrop = TabBackdrop(tabManager, image)
-        activeBackdrop = backdrop
         container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
-                backdrop.clear()
-                if (samplingTarget === target) {
-                    samplingTarget = null
-                    activeBackdrop = null
-                }
+                if (samplingTarget === target) samplingTarget = null
                 countLabel = null
                 restoreOverlayState()
             }
@@ -698,7 +666,6 @@ class TabSwitcherController(
             }
             closingIds.add(tab.id)
             onCloseTab(tab)
-            backdrop.syncOwner()
             refreshCards()
             animateCardExit(tab, card)
         }
@@ -706,7 +673,6 @@ class TabSwitcherController(
         lateinit var renderCards: () -> Unit
         renderCards = render@{
             if (closing) return@render
-            backdrop.syncOwner()
             gridColumns.forEach { it.removeAllViews() }
             finishedExits.values.forEach { releaseClosedThumbnail(it) }
             finishedExits.clear()
@@ -855,29 +821,21 @@ class TabSwitcherController(
                     if (tab.isActive) {
                         dismissAnimated()
                     } else {
-                        // Destination pixels are already available; no WebView/tone mutation
-                        // until the original MenuTabs morph has completed.
                         val trace = if (MenuTabsTrace.ENABLED && !tab.isPrivate && !tabManager.isPrivateMode)
                             MenuTabsTrace.begin() else null
                         closingTrace = trace
-                        destinationPreview.prepare(tab, trace)
-                        dismissAnimated {
-                            if (tabManager.getAll().any { it === tab } &&
-                                tab.isPrivate == tabManager.isPrivateMode) {
-                                val wasReady = tab.webView?.let { !it.url.isNullOrBlank() && it.progress >= 100 } == true
+                        dismissAnimated(beforeClose = {
+                            if (tabManager.getAll().any { it === tab } && tab.isPrivate == tabManager.isPrivateMode) {
                                 activatingTrace = trace
                                 try {
                                     onActivateTab(tab)
                                 } finally {
                                     activatingTrace = null
                                 }
-                                if (trace != null && !destinationPreview.hasLayer) trace.mark("handoff_no_preview")
-                                destinationPreview.handoff(tab, wasReady)
                             } else {
                                 trace?.mark("activate_skipped")
-                                destinationPreview.clear { "selection_invalid" }
                             }
-                        }
+                        })
                     }
                 }
                 AnimationSystem.press(card, Constants.PRESS_SCALE_CARD)
@@ -1718,7 +1676,6 @@ class TabSwitcherController(
             if (closing) return@createModePill false
             val changed = onModeChange(isPrivate)
             if (changed) {
-                backdrop.ensureModeSnapshot()
                 if (selection.active) exitSelectMode(animate = false)
                 dismissGroupMenu(false)
                 dismissPopup(false)
@@ -1762,8 +1719,7 @@ class TabSwitcherController(
             appliedDarkTone = dark
             val tone = if (dark) Color.BLACK else Color.WHITE
             val surface = menuTabsSurfaceColor(dark)
-            target.setBackgroundColor(surface)
-            image.setBackgroundColor(surface)
+            sheet.setBackgroundColor(surface)
 
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 .isAppearanceLightStatusBars = !dark

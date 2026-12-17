@@ -24,6 +24,7 @@ internal class PillBackdropSampler(
     private val pillIsAbsorbed: () -> Boolean,
     private val menuCard: () -> View?,
     private val onBackdropTrace: ((String) -> Unit)? = null,
+    private val needsInitialTone: () -> Boolean = { false },
     private val onToneChanged: (Boolean) -> Unit
 ) : ViewTreeObserver.OnDrawListener {
     private val main = Handler(Looper.getMainLooper())
@@ -133,7 +134,7 @@ internal class PillBackdropSampler(
                         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
                         var sum = 0f
                         for (pixel in pixels) sum += GlassTonePalette.brightness(pixel)
-                        val tone = detector.update(sum / pixels.size)
+                        val tone = detector.update(sum / pixels.size, needsInitialTone())
                         if (MenuTabsTrace.ENABLED) onBackdropTrace?.invoke(when (tone) {
                             true -> "confirmed_dark"
                             false -> "confirmed_light"

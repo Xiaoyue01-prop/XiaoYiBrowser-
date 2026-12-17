@@ -87,13 +87,18 @@ internal object RecordSchema {
                 }
                 "saved_tabs" -> {
                     fields(o, setOf("id", "url", "title", "active"),
-                        setOf("thumbnailUrl", "thumbnailVersion", "desktop", "group"))
+                        setOf("thumbnailUrl", "thumbnailVersion", "desktop", "group", "readingUrl", "scrollX", "scrollY"))
                     require(number(o, "id") > 0 && ids.add(number(o, "id")))
                     text(o, "url"); text(o, "title"); bool(o, "active")
                     if (o.has("thumbnailUrl")) text(o, "thumbnailUrl")
                     if (o.has("thumbnailVersion")) number(o, "thumbnailVersion")
                     if (o.has("desktop")) bool(o, "desktop")
                     if (o.has("group")) number(o, "group")
+                    if (o.has("readingUrl") || o.has("scrollX") || o.has("scrollY")) {
+                        require(text(o, "readingUrl") == text(o, "url"))
+                        require(number(o, "scrollX") in 0..Int.MAX_VALUE.toLong())
+                        require(number(o, "scrollY") in 0..Int.MAX_VALUE.toLong())
+                    }
                 }
                 "tab_groups" -> {
                     fields(o, setOf("id", "name"))

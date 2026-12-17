@@ -120,11 +120,14 @@ internal class MenuTabsChromeTrace(
         }
         val inkAlpha = if (ink?.isShown == true) ink.alpha * (inkColor?.let(Color::alpha) ?: 0) / 255f else 0f
         val glassAlpha = if (glass?.isShown == true) glass.alpha else 0f
+        val solidColor = if (glass?.visibility == View.INVISIBLE) {
+            (host.background as? GradientDrawable)?.color?.defaultColor
+        } else null
         return "shown=${host.isShown},hostAlphaStep=${step(host.alpha)}," +
             "glassAlphaStep=${step(glassAlpha)},optical=${glass?.menuTabsUsesOptics}," +
             "tintLumaStep=${colorStep(glass?.menuTabsOverlayColor)}," +
             "tintAlphaStep=${step((glass?.menuTabsOverlayColor?.let(Color::alpha) ?: 0) / 255f)}," +
-            "inkLumaStep=${colorStep(inkColor)},inkAlphaStep=${step(inkAlpha)}"
+            "inkLumaStep=${colorStep(inkColor)},inkAlphaStep=${step(inkAlpha)},solidLumaStep=${colorStep(solidColor)}"
     }
 
     fun snapshot(source: String) {

@@ -39,6 +39,7 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
         /** Nhóm của tab thường. Tab riêng tư không thuộc nhóm nào (luôn là nhóm mặc định, không dùng tới). */
         var groupId: Long = MAIN_GROUP_ID
     ) {
+        internal var readingPosition: TabReadingPosition? = null
         private var publishedPreview: WeakReference<Bitmap>? = null
 
         internal fun updatePageMetadata(nextUrl: String, nextTitle: String): Boolean {
@@ -259,7 +260,8 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
             thumbnailUrl = it.thumbnailUrl.orEmpty(),
             thumbnailVersion = it.thumbnailVersion,
             desktop = it.desktop,
-            groupId = it.groupId
+            groupId = it.groupId,
+            readingPosition = it.readingPosition?.takeIf { position -> position.url == (it.webView?.url ?: it.url) }
         )
 
     /** Khôi phục duy nhất vùng tab thường; phiên riêng tư luôn bắt đầu rỗng sau khi Activity khởi động lại. */
@@ -297,7 +299,10 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
                     desktop = item.desktop,
                     // Tab cũ chưa có nhóm, hoặc nhóm đã mất, rơi về nhóm mặc định.
                     groupId = item.groupId.takeIf { gid -> groups.any { it.id == gid } } ?: MAIN_GROUP_ID
-                ).also { if (sharedPreviews) it.sharePreview() }
+                ).also { tab ->
+                    tab.readingPosition = item.readingPosition?.takeIf { it.url == tab.url }
+                    if (sharedPreviews) tab.sharePreview()
+                }
             )
         }
         if (normalTabs.none { it.isActive }) {
@@ -376,11 +381,16 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
     }
 
     /** Lưu metadata và thumbnail của WebView trước khi rời tab. */
-    fun saveState(web: WebView, withThumbnail: Boolean = true) {
-        val tab = getForWebView(web) ?: getActive() ?: return
+    fun saveState(web: WebView, withThumbnail: Boolean = true, captureContent: Boolean = true) {
+        val tab = getForWebView(web) ?: return
         tab.url = web.url ?: tab.url
         tab.title = web.title ?: tab.title
-        if (withThumbnail) captureThumbnail(tab, web)
+        if (captureContent) {
+            if (tab.url.isNotBlank() && !tab.isPrivate) {
+                tab.readingPosition = TabReadingPosition(tab.url, web.scrollX.coerceAtLeast(0), web.scrollY.coerceAtLeast(0))
+            }
+            if (withThumbnail) captureThumbnail(tab, web)
+        }
         listener?.invoke()
     }
 

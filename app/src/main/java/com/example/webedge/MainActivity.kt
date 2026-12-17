@@ -114,6 +114,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private val urlPillFrame: FrameLayout get() = toolbar.urlPillFrame
     private lateinit var urlPillBlur: BlurView
     private var pillBackdropSampler: PillBackdropSampler? = null
+    private lateinit var tabPresentation: TabPagePresentation
+    private var tabGlassWaiting = false
     private lateinit var ambientBottom: AmbientBottomView
     private var legacyBottomFade: android.graphics.drawable.Drawable? = null
     private val adaptiveViewport by lazy { AdaptiveViewportController(this) { owner ->
@@ -160,7 +162,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (visible) {
             val dark = pageBackgrounds[web]?.color?.let { GlassSystem.isDarkPage(it) } ?: store.webDarkMode
             ambientBottom.setTone(dark)
-            if (!holdsMenuTabsChrome(web)) GlassSystem.setPillBackdropTone(dark)
+            if (!holdsMenuTabsChrome(web) && !tabGlassWaiting) GlassSystem.setPillBackdropTone(dark)
         }
         // Disable the old shadow over the solid adaptive region, not the existing toolbar animations.
         if (::bottomFade.isInitialized) {
@@ -641,11 +643,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             webMedia.reset()
             currentUrl = url
             menuTabsTrace?.mark("toolbar_model source=page_start")
-            if (!pageTransition.isRunning) AnimationSystem.fade(view, 0.6f, AnimationSystem.QUICK)
+            if (!pageTransition.isRunning && !holdsMenuTabsChrome(view)) AnimationSystem.fade(view, 0.6f, AnimationSystem.QUICK)
         }
         override fun updateActivePageHistory(url: String) {
             if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
             pageTransition.onHistoryChanged()
+            if (::tabPresentation.isInitialized) tabPresentation.locationChanged(web, url)
             currentUrl = url
             menuTabsTrace?.mark("toolbar_model source=history")
         }
@@ -657,9 +660,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 view.evaluateJavascript("window.__edgeForceTop?.();window.__edgePageBgRun?.()", null)
             }
         }
+        override fun onActiveDocumentAvailable(view: WebView, url: String, finished: Boolean) {
+            if (::tabPresentation.isInitialized) tabPresentation.documentAvailable(view, url, finished)
+        }
+        override fun onActiveMainFrameError(view: WebView) {
+            if (::tabPresentation.isInitialized) tabPresentation.failed(view)
+        }
         override fun revealActivePage(view: WebView) {
             pageEdge.injectInsets()
-            AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
+            if (!holdsMenuTabsChrome(view)) AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
             menuTabsTrace?.mark("webview_reveal_requested")
             if (MenuTabsTrace.ENABLED) pendingLoadTrace = null
             pageTransition.onPageReady()
@@ -680,7 +689,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun forgetPageBackground(view: WebView) {
             pageBackgrounds.remove(view)
             topFadeController.forgetColor(view)
-            if (::tabSwitcherController.isInitialized) tabSwitcherController.previewDocumentStarted(view)
+            if (::tabPresentation.isInitialized) tabPresentation.documentStarted(view)
             contextMenuController?.invalidateBridgeGesture(view)
             if (this@MainActivity::web.isInitialized && view === web) {
                 screenTranslate?.stop()
@@ -1181,7 +1190,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private val menuTabsTrace: MenuTabsTrace?
         get() = if (MenuTabsTrace.ENABLED && ::tabSwitcherController.isInitialized &&
             browserTabs?.tabs?.isPrivateMode == false) {
-            tabSwitcherController.toolbarTrace ?: pendingLoadTrace
+            tabSwitcherController.activatingTrace ?: pendingLoadTrace
         } else null
 
     private fun updateNav() {
@@ -1421,7 +1430,6 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                     closeChromeTrace()
                     MenuTabsTrace.stop()
                 }
-                if (::tabSwitcherController.isInitialized) tabSwitcherController.syncBackdrop()
                 tabPersistence.scheduleSave()
                 updateTabDescription()
             }
@@ -1567,6 +1575,25 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
         }
         addressMenuBackdrop.addView(blurTarget, FrameLayout.LayoutParams(-1, -1))
+        val loadingSurface = TabLoadingSurface(this)
+        addressMenuBackdrop.addView(loadingSurface, FrameLayout.LayoutParams(-1, -1))
+        tabPresentation = TabPagePresentation(
+            handler = handler,
+            isCurrent = { target ->
+                !isActivityDestroyed && web === target && tabManager.getActive()?.webView === target
+            },
+            overlayIsOpen = { ::tabSwitcherController.isInitialized && tabSwitcherController.isShowing },
+            showSurface = { surface, retry -> loadingSurface.show(surface, store.webDarkMode, retry) },
+            onPagePresented = ::onTabPagePresented,
+            onExposedFrame = { target ->
+                pillBackdropSampler?.reset()
+                if (tabGlassWaiting && ambientBottom.isShown) {
+                    val dark = pageBackgrounds[target]?.color?.let { GlassSystem.isDarkPage(it) } ?: store.webDarkMode
+                    finishTabGlassSample(dark)
+                }
+                target.postInvalidateOnAnimation()
+            }
+        )
         // Lớp chuyển trang nằm trong blurTarget, ngay trên/dưới WebView, để kính mờ lấy đúng nền khi trang đang trượt.
         pageTransition = PageTransitionController(blurTarget) { pageBg }
         // Trang chủ ở chế độ tối: nền dự phòng (khi chưa có ảnh chụp) là màu tối, không phải trắng.
@@ -1666,16 +1693,16 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                         readerModeController?.isActive != true && !findBarController.isShown &&
                         contextMenuController?.isShowing != true && orbController?.isLiveCardShowing != true &&
                         !(::glassDialog.isInitialized && glassDialog.isShowing) &&
-                        !(::tabSwitcherController.isInitialized &&
-                            (tabSwitcherController.isShowing || tabSwitcherController.previewCoverAlpha != null)) &&
-                        !pageTransition.isRunning && !tabSwipe.isRunning && it.parent === blurTarget
+                        !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing) &&
+                        tabPresentation.canSample(it) && !pageTransition.isRunning && !tabSwipe.isRunning && it.parent === blurTarget
                 }?.takeUnless { ambientBottom.visibility == View.VISIBLE }
             },
             pillIsAbsorbed = { ::menu.isInitialized && menu.isOpen && !menu.isPageMenu },
             menuCard = { if (::menu.isInitialized) menu.openCard else null },
             onBackdropTrace = if (MenuTabsTrace.ENABLED) { state -> chromeTrace?.sample(state) } else null,
+            needsInitialTone = { tabGlassWaiting },
             onToneChanged = { dark ->
-                GlassSystem.setPillBackdropTone(dark)
+                if (tabGlassWaiting) finishTabGlassSample(dark) else GlassSystem.setPillBackdropTone(dark)
                 if (MenuTabsTrace.ENABLED) chromeTrace?.snapshot("pill_sample")
             }
         )
@@ -1844,14 +1871,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onCreateTab = ::createBrowserTab,
             shortUrl = UrlUtils::shortUrl,
             onOverlayOpened = { orbController?.setTemporarilyHidden(true) },
-            onOverlayClosed = { syncOrbMenuVisibility() },
+            onOverlayClosed = {
+                root.post { tabPresentation.overlayClosed() }
+                syncOrbMenuVisibility()
+            },
             onModeChange = ::switchTabMode,
             onReopenClosedTab = ::reopenClosedTab,
             onCloseTabs = ::closeBrowserTabs,
             dialogs = glassDialog,
-            toast = { message -> toast(message) },
-            hasVisibleDocument = client::hasVisibleDocument,
-            onRevealChrome = ::revealMenuTabsChrome
+            toast = { message -> toast(message) }
         )
         menu.originView = menuBtn
         menu.pageOriginView = toolbar.pageMenuBtn
@@ -2082,14 +2110,16 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         // A notification tap is a new navigation even when Android restores an Activity.
         // A rejected/consumed OPEN must never fall through to generic ACTION_VIEW handling.
         if (isNotifyReleaseOpen(intent) && handleNotifyReleaseOpen(intent)) return
+        val active = tabManager.getActive() ?: return
+        val outsideLink = if (savedInstanceState == null) incomingLink(intent) else null
+        if (outsideLink == null) beginTabPresentation(active, web, null)
         if (savedInstanceState == null) {
             val activeTab = tabManager.getActive()
             val savedUrl = activeTab?.url.orEmpty()
             val startUrl = savedUrl.ifBlank { store.homeUrl }
             currentUrl = startUrl
             // Mở từ app khác (Summit là trình duyệt mặc định): mở link ở tab mới, khỏi tải trang chủ rồi bỏ.
-            val linkFromOtherApp = incomingLink(intent)
-            if (linkFromOtherApp != null) openLinkInNewTab(linkFromOtherApp) else web.loadUrl(startUrl)
+            if (outsideLink != null) openLinkInNewTab(outsideLink) else web.loadUrl(startUrl)
         } else {
             // Never restore WebView history from an Activity bundle into a private session.
             val isPrivateTab = tabManager.getForWebView(web)?.isPrivate == true
@@ -2323,30 +2353,45 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (store.webDarkMode && HomePage.isHome(url)) 0xFF141416.toInt() else null
 
     private fun captureActiveTab(withThumbnail: Boolean = true) {
-        if (::web.isInitialized) tabPersistence.captureActiveTab(web, withThumbnail)
+        if (::web.isInitialized) tabPersistence.captureActiveTab(web, withThumbnail, canCaptureTabContent())
     }
 
+    private fun canCaptureTabContent(): Boolean =
+        (!::tabPresentation.isInitialized || tabPresentation.canCapture(web)) &&
+            web.url?.let { !client.isErrorPage(web, it) } == true
+
     private fun holdsMenuTabsChrome(view: WebView): Boolean =
-        ::tabSwitcherController.isInitialized && tabSwitcherController.holdsChrome(view) &&
-            (!::tabSwipe.isInitialized || !tabSwipe.isRunning)
+        ::tabPresentation.isInitialized && tabPresentation.waitsForPage(view)
 
-    private fun hasMenuTabsDocumentColors(view: WebView): Boolean =
-        client.hasVisibleDocument(view) || (!view.url.isNullOrBlank() && view.progress >= 100)
+    private fun hasMenuTabsDocumentColors(view: WebView): Boolean = client.hasVisibleDocument(view)
 
-    private fun revealMenuTabsChrome(target: WebView) {
-        if (isActivityDestroyed || isLockUiActive() || target !== web) return
-        val tab = tabManager.getActive() ?: return
-        if (tab.webView !== target || tab.isPrivate != tabManager.isPrivateMode) return
-
+    private fun beginTabPresentation(tab: TabManager.Tab, target: WebView, trace: MenuTabsTrace?) {
+        tabGlassWaiting = true
+        toolbar.setTabGlassFallback(store.webDarkMode)
         pillBackdropSampler?.reset()
-        val canvas = pageBackgrounds[target]?.color ?: initialPageTone(target.url)
-        GlassSystem.revealMenuTabsPillPalette(canvas, window.decorView)
-        if (::ambientBottom.isInitialized && ambientBottom.visibility == View.VISIBLE) {
-            GlassSystem.setPillBackdropTone(canvas?.let { GlassSystem.isDarkPage(it) } ?: store.webDarkMode)
+        tabPresentation.select(target, tab.readingPosition, trace) {
+            target.stopLoading()
+            load(tab.url.ifBlank { store.homeUrl })
         }
+        if (client.hasVisibleDocument(target)) {
+            target.url?.let { tabPresentation.documentAvailable(target, it, finished = false) }
+        }
+    }
+
+    private fun finishTabGlassSample(dark: Boolean) {
+        GlassSystem.setPillBackdropTone(dark, animate = false)
+        toolbar.setTabGlassFallback(null)
+        tabGlassWaiting = false
+    }
+
+    private fun onTabPagePresented(target: WebView) {
+        if (isActivityDestroyed || target !== web) return
+        val canvas = pageBackgrounds[target]?.color ?: initialPageTone(target.url)
+        GlassSystem.setPageBackground(canvas, window.decorView, resetPillSample = true)
         topFadeController.solidTop = topFadeController.recordedColor(target)
         topFadeController.refreshPalette()
-        if (MenuTabsTrace.ENABLED) chromeTrace?.snapshot("preview_reveal")
+        if (canvas == null) target.evaluateJavascript("window.__edgeForceTop?.();window.__edgePageBgRun?.()", null)
+        if (MenuTabsTrace.ENABLED) chromeTrace?.snapshot("page_presented")
     }
 
     private fun activateTab(tab: TabManager.Tab) {
@@ -2361,7 +2406,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             if (trace != null && !tabManager.isPrivateMode && tabManager.getActive()?.isPrivate == false) {
                 chromeTrace = MenuTabsChromeTrace(
                     trace, urlPillFrame, topFadeController.view,
-                    coverAlpha = { tabSwitcherController.previewCoverAlpha },
+                    coverAlpha = { if (tabPresentation.hasSurface) 1f else null },
                     isCurrent = { candidate ->
                         !isActivityDestroyed && !isLockUiActive() && ::web.isInitialized &&
                             candidate === web && !tabManager.isPrivateMode &&
@@ -2407,6 +2452,17 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (MenuTabsTrace.ENABLED) {
             if (target is SummitWebView) chromeTrace?.attach(target) else closeChromeTrace()
         }
+        if (previous !== target) {
+            if (tabSwipe.isRunning) {
+                toolbar.setTabGlassFallback(null)
+                tabGlassWaiting = false
+                tabPresentation.select(target, tab.readingPosition, trace, coverCold = false) {
+                    target.reload()
+                }
+            } else {
+                beginTabPresentation(tab, target, trace)
+            }
+        }
         LiveEventHub.setActiveTab(tab.id)
         // Nội dung riêng tư không được nằm lại trên notification/lock screen.
         if (tab.isPrivate) {
@@ -2431,9 +2487,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 View.IMPORTANT_FOR_AUTOFILL_AUTO
             }
         }
-        // MenuTabs applies the destination's two independent tones when the cover
-        // starts to fade (or reaches its existing fallback). Other activation paths
-        // still apply the palette immediately.
+        // Keep Top Fade on its existing page palette until a cold page is presented.
         if (holdsMenuTabsChrome(target)) {
             if (!hasMenuTabsDocumentColors(target)) {
                 topFadeController.forgetColor(target)
@@ -2974,7 +3028,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         popup.dismissDownloadPrompts()
         if (::store.isInitialized) store.flush()
         if (::web.isInitialized) {
-            tabPersistence.enqueueActiveTabSave(web)
+            tabPersistence.enqueueActiveTabSave(web, canCaptureTabContent())
         }
         super.onPause()
         // Reassert after the biometric gate conceals the content, before Recents takes its snapshot.
@@ -2983,8 +3037,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     override fun onSaveInstanceState(outState: Bundle) {
         if (::web.isInitialized) {
-            tabPersistence.enqueueActiveTabSave(web)
-            if (!BrowserLockPolicy.enabled(this) && tabManager.getForWebView(web)?.isPrivate != true) {
+            tabPersistence.enqueueActiveTabSave(web, canCaptureTabContent())
+            if (canCaptureTabContent() && !BrowserLockPolicy.enabled(this) && tabManager.getForWebView(web)?.isPrivate != true) {
                 web.saveState(outState)
             }
         }
@@ -3274,6 +3328,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(dockDisplayListener)
         browserChoiceMenu?.dismiss()
         browserChoiceMenu = null
+        tabPresentation.cancel()
+        toolbar.setTabGlassFallback(null)
         toolbar.dispose()
         pageTranslate?.destroy()
         pageTranslate = null

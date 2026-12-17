@@ -70,6 +70,13 @@ class MenuTabsPillSamplingTest {
             main.idleFor(Duration.ofMillis(140))
             requests.removeFirst()(Color.BLACK)
             assertEquals(listOf(true), confirmed)
+
+            sampler.onDraw()
+            main.idleFor(Duration.ofMillis(140))
+            requests.removeFirst()(Color.WHITE)
+            main.idleFor(Duration.ofMillis(140))
+            requests.removeFirst()(Color.WHITE)
+            assertEquals(listOf(true, false), confirmed)
         } finally {
             sampler.destroy()
             while (requests.isNotEmpty()) requests.removeFirst()(Color.WHITE)

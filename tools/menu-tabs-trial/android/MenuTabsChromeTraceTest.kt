@@ -130,6 +130,24 @@ class MenuTabsChromeTraceTest {
         assertTrue(rows[1].contains("menu[shown=true,hostAlphaStep=4,"))
     }
 
+    @Test fun solidPillInkStaysReadableWhileThePageToneChanges() {
+        val label = TextView(activity).apply { setTextColor(Color.BLACK) }
+        val icon = PathIcon(Icons.TABS, Color.BLACK)
+        pill.addView(label)
+        pill.addView(ImageView(activity).apply { setImageDrawable(icon) })
+        GlassSystem.setOpaqueToolbarTone(pill, false)
+        GlassSystem.setPageBackground(Color.BLACK, root, animate = false, resetPillSample = true)
+        assertEquals(Color.BLACK, label.currentTextColor)
+        assertEquals(Color.BLACK, icon.menuTabsPaintColor)
+        GlassSystem.setOpaqueToolbarTone(pill, true)
+        GlassSystem.setPageBackground(Color.WHITE, root, animate = false, resetPillSample = true)
+        assertEquals(Color.WHITE, label.currentTextColor)
+        assertEquals(Color.WHITE, icon.menuTabsPaintColor)
+        GlassSystem.setOpaqueToolbarTone(pill, null)
+        assertEquals(Color.BLACK, label.currentTextColor)
+        assertEquals(Color.BLACK, icon.menuTabsPaintColor)
+    }
+
     @Test fun topFadeRetainsCurrentDrawableWhileCoveredAndAppliesReportedWhiteOnRelease() {
         fade.update()
         val old = fade.view.background

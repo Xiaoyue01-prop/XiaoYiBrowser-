@@ -1021,6 +1021,35 @@ internal class ToolbarController(
         )
     }
 
+    private data class HandoffPill(val host: FrameLayout, val backdrop: View,
+        val background: android.graphics.drawable.Drawable?, val visibility: Int)
+    private var handoffPills: List<HandoffPill> = emptyList()
+
+    fun setTabGlassFallback(dark: Boolean?) {
+        if (dark == null) {
+            handoffPills.forEach { pill ->
+                pill.host.background = pill.background
+                pill.backdrop.visibility = pill.visibility
+                GlassSystem.setOpaqueToolbarTone(pill.host, null)
+            }
+            handoffPills = emptyList()
+            return
+        }
+        if (handoffPills.isEmpty()) {
+            handoffPills = listOf(backBtn, urlPillFrame, menuBtn).mapNotNull { host ->
+                val backdrop = host.getChildAt(0) as? LiquidGlassBlurView ?: return@mapNotNull null
+                HandoffPill(host, backdrop, host.background, backdrop.visibility)
+            }
+        }
+        val color = GlassSystem.pageSurfaceColor(if (dark) Color.BLACK else Color.WHITE)
+        val radius = dp(GlassSystem.Preset.ADDRESS_BAR.radiusDp).toFloat()
+        handoffPills.forEach { pill ->
+            pill.host.background = roundedDrawable(radius, color)
+            pill.backdrop.visibility = View.INVISIBLE
+            GlassSystem.setOpaqueToolbarTone(pill.host, dark)
+        }
+    }
+
     /** Nút Hủy của chế độ tìm kiếm dùng cùng lớp kính blur như Back / ba chấm. */
     fun addSearchGlassLayers() = addGlassLayer(cancelSearchBtn, GlassSystem.Preset.TOOLBAR_BUTTON)
 

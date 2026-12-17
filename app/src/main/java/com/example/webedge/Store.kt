@@ -318,7 +318,14 @@ class Store private constructor(context: Context) {
                 .put("thumbnailUrl", preview.url)
                 .put("thumbnailVersion", preview.version)
                 .put("desktop", tab.desktop)
-                .put("group", tab.groupId))
+                .put("group", tab.groupId)
+                .apply {
+                    tab.readingPosition?.let {
+                        put("readingUrl", it.url)
+                        put("scrollX", it.x)
+                        put("scrollY", it.y)
+                    }
+                })
         }
         val groups = JSONArray()
         for (group in snapshot.groups) groups.put(JSONObject().put("id", group.id).put("name", group.name))
@@ -349,7 +356,10 @@ class Store private constructor(context: Context) {
                     thumbnailUrl = obj.optString("thumbnailUrl", ""),
                     thumbnailVersion = obj.optLong("thumbnailVersion", 0L),
                     desktop = obj.optBoolean("desktop", false),
-                    groupId = obj.optLong("group", TabManager.MAIN_GROUP_ID)
+                    groupId = obj.optLong("group", TabManager.MAIN_GROUP_ID),
+                    readingPosition = obj.optString("readingUrl").takeIf { it.isNotBlank() }?.let {
+                        TabReadingPosition(it, obj.optInt("scrollX"), obj.optInt("scrollY"))
+                    }
                 )
             )
         }

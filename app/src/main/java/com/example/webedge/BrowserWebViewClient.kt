@@ -24,6 +24,8 @@ internal interface BrowserWebViewHost {
     fun startActivePage(view: WebView, url: String)
     fun updateActivePageHistory(url: String)
     fun onActiveWebViewCommitVisible(view: WebView) {}
+    fun onActiveDocumentAvailable(view: WebView, url: String, finished: Boolean) {}
+    fun onActiveMainFrameError(view: WebView) {}
     fun revealActivePage(view: WebView)
     fun finishActivePage(url: String)
     val isUrlBarFocused: Boolean
@@ -135,6 +137,7 @@ internal class BrowserWebViewClient(
         val description = error.description?.toString()
         if (PageErrors.isIgnorable(error.errorCode, description)) return
         val failedUrl = request.url.toString()
+        if (host.isMounted(view)) host.onActiveMainFrameError(view)
         echoLoads[view]?.takeIf { it.url == failedUrl }?.failed = true
         if (error.errorCode == ERROR_UNSUPPORTED_SCHEME) {
             // Liên kết kiểu lạ (không có app mở): giữ nguyên trang đang xem.
@@ -174,7 +177,7 @@ internal class BrowserWebViewClient(
     }
 
     /** Trang vừa tải xong là trang lỗi (hoặc lượt tải lỗi ngay trước đó): không đưa vào lịch sử. */
-    private fun isErrorPage(view: WebView, url: String): Boolean {
+    fun isErrorPage(view: WebView, url: String): Boolean {
         if (view.title == PageErrors.TITLE) return true
         val failed = failedLoads[view] ?: return false
         return failed.url == url && System.currentTimeMillis() - failed.at < PageErrors.HISTORY_SKIP_MS
@@ -234,7 +237,10 @@ internal class BrowserWebViewClient(
         if (!host.isDestroyed && !isErrorPage(view, url) && view.url == url) {
             visibleDocuments[view] = url
         }
-        if (!host.isDestroyed && host.isMounted(view)) host.onActiveWebViewCommitVisible(view)
+        if (!host.isDestroyed && host.isMounted(view)) {
+            host.onActiveWebViewCommitVisible(view)
+            host.onActiveDocumentAvailable(view, url, finished = false)
+        }
         navigation.applyDesktopViewportFallback(view, url)
         if (adBlockActiveFor(url)) view.evaluateJavascript(AdBlocker.HIDE_CSS, null)
         YouTubeAdBlocker.sync(view, url, host.requestPreferences.youtubeAdBlockEnabled)
@@ -271,6 +277,7 @@ internal class BrowserWebViewClient(
         view.evaluateJavascript(MEDIA_JS, null)
         revealWhenReady(view, url)
         if (!host.isMounted(view)) return
+        if (!host.isDestroyed) host.onActiveDocumentAvailable(view, url, finished = true)
         captureEchoHistory(view)
         host.finishActivePage(url)
         host.updateTabDescription()

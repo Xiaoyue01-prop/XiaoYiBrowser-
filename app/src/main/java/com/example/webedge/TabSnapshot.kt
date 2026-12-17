@@ -12,6 +12,8 @@ internal data class TabSnapshot(
     }
 }
 
+data class TabReadingPosition(val url: String, val x: Int, val y: Int)
+
 data class PersistedTab(
     val id: Long,
     val url: String,
@@ -21,5 +23,6 @@ data class PersistedTab(
     val thumbnailUrl: String = "",
     val thumbnailVersion: Long = 0L,
     val desktop: Boolean = false,
-    val groupId: Long = TabManager.MAIN_GROUP_ID
+    val groupId: Long = TabManager.MAIN_GROUP_ID,
+    val readingPosition: TabReadingPosition? = null
 )
