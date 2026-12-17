@@ -147,7 +147,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val wasVisible = ambientBottom.visibility == View.VISIBLE
         if (wasVisible != visible) {
             pillBackdropSampler?.reset()
-            if (!visible) GlassSystem.setPillBackdropTone(null)
+            if (!visible && !holdsMenuTabsChrome(web)) GlassSystem.setPillBackdropTone(null)
         }
         val ambientLp = ambientBottom.layoutParams as FrameLayout.LayoutParams
         if (ambientLp.height != reserve) { ambientLp.height = reserve; ambientBottom.layoutParams = ambientLp }
@@ -160,7 +160,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (visible) {
             val dark = pageBackgrounds[web]?.color?.let { GlassSystem.isDarkPage(it) } ?: store.webDarkMode
             ambientBottom.setTone(dark)
-            GlassSystem.setPillBackdropTone(dark)
+            if (!holdsMenuTabsChrome(web)) GlassSystem.setPillBackdropTone(dark)
         }
         // Disable the old shadow over the solid adaptive region, not the existing toolbar animations.
         if (::bottomFade.isInitialized) {
@@ -555,17 +555,21 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun isBridgeHostDestroyed(): Boolean = isActivityDestroyed || isLockUiActive()
 
     override fun onBridgeTopColor(owner: WebView, color: Int?) {
+        if (holdsMenuTabsChrome(owner) && !hasMenuTabsDocumentColors(owner)) return
         topFadeController.recordColor(owner, color)
-        if (owner === web) topFadeController.applyColor(color)
+        if (owner === web && !holdsMenuTabsChrome(owner)) topFadeController.applyColor(color)
     }
 
     override fun onBridgePageBackground(owner: WebView, color: Int?) {
+        if (holdsMenuTabsChrome(owner) && !hasMenuTabsDocumentColors(owner)) return
         pageBackgrounds[owner] = PageBackgroundState(color)
         if (owner === web && !isActivityDestroyed) {
-            GlassSystem.setPageBackground(color, window.decorView)
-            menuTabsTrace?.mark("toolbar_material_update source=bridge")
-            if (MenuTabsTrace.ENABLED) chromeTrace?.snapshot("page_bridge")
-            topFadeController.refreshPalette()
+            if (!holdsMenuTabsChrome(owner)) {
+                GlassSystem.setPageBackground(color, window.decorView)
+                menuTabsTrace?.mark("toolbar_material_update source=bridge")
+                if (MenuTabsTrace.ENABLED) chromeTrace?.snapshot("page_bridge")
+                topFadeController.refreshPalette()
+            }
             if (::ambientBottom.isInitialized && ambientBottom.visibility == View.VISIBLE) applyAdaptiveLayout()
             else if (dockEdge.isSide) updatePageBackdrop()
         }
@@ -647,6 +651,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         override fun onActiveWebViewCommitVisible(view: WebView) {
             if (MenuTabsTrace.ENABLED) chromeTrace?.mark("webview_page_commit_visible")
+            if (holdsMenuTabsChrome(view) && client.hasVisibleDocument(view)) {
+                // The bridge may already have sent a report for the loading surface.
+                // Ask again on the committed document even if its CSS colors did not change.
+                view.evaluateJavascript("window.__edgeForceTop?.();window.__edgePageBgRun?.()", null)
+            }
         }
         override fun revealActivePage(view: WebView) {
             pageEdge.injectInsets()
@@ -670,6 +679,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override val webDarkMode: Boolean get() = store.webDarkMode
         override fun forgetPageBackground(view: WebView) {
             pageBackgrounds.remove(view)
+            topFadeController.forgetColor(view)
+            if (::tabSwitcherController.isInitialized) tabSwitcherController.previewDocumentStarted(view)
             contextMenuController?.invalidateBridgeGesture(view)
             if (this@MainActivity::web.isInitialized && view === web) {
                 screenTranslate?.stop()
@@ -683,9 +694,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         override fun clearWindowPageBackground(url: String?) {
             pillBackdropSampler?.reset()
-            GlassSystem.setPageBackground(initialPageTone(url), window.decorView, resetPillSample = true)
-            menuTabsTrace?.mark("toolbar_material_update source=page_start resetPill=true")
-            if (MenuTabsTrace.ENABLED) chromeTrace?.snapshot("page_start")
+            if (!holdsMenuTabsChrome(web)) {
+                GlassSystem.setPageBackground(initialPageTone(url), window.decorView, resetPillSample = true)
+                menuTabsTrace?.mark("toolbar_material_update source=page_start resetPill=true")
+                if (MenuTabsTrace.ENABLED) chromeTrace?.snapshot("page_start")
+            }
             if (this@MainActivity::ambientBottom.isInitialized) applyAdaptiveLayout()
         }
         override fun showDomain() = this@MainActivity.showDomain()
@@ -788,7 +801,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     }
 
-    private val client = BrowserWebViewClient(webClientHost, browserNavigation)
+    private val client: BrowserWebViewClient = BrowserWebViewClient(webClientHost, browserNavigation)
 
     /** Tạo ChromeClient gắn với profile của WebView nguồn, kể cả popup đăng nhập. */
     private fun createChromeClient(owner: WebView?, isPrivateSource: () -> Boolean): WebChromeClient =
@@ -1041,13 +1054,17 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         root = { root },
         isEdgeMode = { store.edgeMode && adaptiveBottomReserve() == 0 },
         insetTop = { insetTop },
-        pageBackground = { pageBg },
+        pageBackground = {
+            if (::web.isInitialized) pageBackgrounds[web]?.color ?: initialPageTone(web.url) ?: pageBg
+            else pageBg
+        },
         isNight = { GlassSystem.isDarkPageCanvas() },
         pageToneForTab = { tab ->
             tab?.webView?.let { pageBackgrounds[it]?.color }
                 ?: initialPageTone(tab?.url?.ifBlank { store.homeUrl } ?: store.homeUrl)
         }
     ).also { fade ->
+        fade.holdsChrome = { ::web.isInitialized && holdsMenuTabsChrome(web) }
         if (MenuTabsTrace.ENABLED) fade.onTraceUpdate = { chromeTrace?.snapshot("top_fade_update") }
     }
 
@@ -1649,7 +1666,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                         readerModeController?.isActive != true && !findBarController.isShown &&
                         contextMenuController?.isShowing != true && orbController?.isLiveCardShowing != true &&
                         !(::glassDialog.isInitialized && glassDialog.isShowing) &&
-                        !(::tabSwitcherController.isInitialized && tabSwitcherController.isShowing) &&
+                        !(::tabSwitcherController.isInitialized &&
+                            (tabSwitcherController.isShowing || tabSwitcherController.previewCoverAlpha != null)) &&
                         !pageTransition.isRunning && !tabSwipe.isRunning && it.parent === blurTarget
                 }?.takeUnless { ambientBottom.visibility == View.VISIBLE }
             },
@@ -1831,7 +1849,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onReopenClosedTab = ::reopenClosedTab,
             onCloseTabs = ::closeBrowserTabs,
             dialogs = glassDialog,
-            toast = { message -> toast(message) }
+            toast = { message -> toast(message) },
+            hasVisibleDocument = client::hasVisibleDocument,
+            onRevealChrome = ::revealMenuTabsChrome
         )
         menu.originView = menuBtn
         menu.pageOriginView = toolbar.pageMenuBtn
@@ -2306,6 +2326,33 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::web.isInitialized) tabPersistence.captureActiveTab(web, withThumbnail)
     }
 
+    private fun holdsMenuTabsChrome(view: WebView): Boolean =
+        ::tabSwitcherController.isInitialized && tabSwitcherController.holdsChrome(view) &&
+            (!::tabSwipe.isInitialized || !tabSwipe.isRunning)
+
+    private fun hasMenuTabsDocumentColors(view: WebView): Boolean =
+        client.hasVisibleDocument(view) || (!view.url.isNullOrBlank() && view.progress >= 100)
+
+    private fun revealMenuTabsChrome(target: WebView) {
+        if (isActivityDestroyed || isLockUiActive() || target !== web) return
+        val tab = tabManager.getActive() ?: return
+        if (tab.webView !== target || tab.isPrivate != tabManager.isPrivateMode) return
+
+        pillBackdropSampler?.reset()
+        val canvas = pageBackgrounds[target]?.color ?: initialPageTone(target.url)
+        if (canvas != null) {
+            GlassSystem.setPageBackground(canvas, window.decorView, resetPillSample = true)
+        }
+        // An unknown canvas keeps the previous tint until the destination reports a
+        // canvas or the pill samples the uncovered window. Never sample through the cover.
+        if (::ambientBottom.isInitialized && ambientBottom.visibility == View.VISIBLE) {
+            GlassSystem.setPillBackdropTone(canvas?.let { GlassSystem.isDarkPage(it) } ?: store.webDarkMode)
+        }
+        topFadeController.solidTop = topFadeController.recordedColor(target)
+        topFadeController.refreshPalette()
+        if (MenuTabsTrace.ENABLED) chromeTrace?.snapshot("preview_reveal")
+    }
+
     private fun activateTab(tab: TabManager.Tab) {
         val trace = if (MenuTabsTrace.ENABLED && !tab.isPrivate && ::tabSwitcherController.isInitialized)
             tabSwitcherController.activatingTrace else null
@@ -2385,18 +2432,25 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 View.IMPORTANT_FOR_AUTOFILL_AUTO
             }
         }
-        // Apply the selected tab's page material independently from its status-bar/header color.
-        GlassSystem.setPageBackground(
-            pageBackgrounds[target]?.color ?: initialPageTone(target.url ?: tab.url.ifBlank { store.homeUrl }),
-            window.decorView,
-            resetPillSample = previous !== target
-        )
-        trace?.mark("toolbar_material_update source=activate resetPill=${previous !== target}")
-        if (MenuTabsTrace.ENABLED) chromeTrace?.snapshot("activate_palette")
-        topFadeController.refreshPalette()
-        // Dải thanh trạng thái theo tab mới ngay lúc đổi, rồi nhờ script báo lại để chắc chắn (script
-        // chỉ báo khi giá trị đổi, còn báo cáo lúc tab chạy nền đã bị bỏ qua).
-        topFadeController.solidTop = topFadeController.recordedColor(target)
+        // MenuTabs applies the destination's two independent tones when the cover
+        // starts to fade (or reaches its existing fallback). Other activation paths
+        // still apply the palette immediately.
+        if (holdsMenuTabsChrome(target)) {
+            if (!hasMenuTabsDocumentColors(target)) {
+                topFadeController.forgetColor(target)
+                pageBackgrounds.remove(target)
+            }
+        } else {
+            GlassSystem.setPageBackground(
+                pageBackgrounds[target]?.color ?: initialPageTone(target.url ?: tab.url.ifBlank { store.homeUrl }),
+                window.decorView,
+                resetPillSample = previous !== target
+            )
+            topFadeController.solidTop = topFadeController.recordedColor(target)
+            topFadeController.refreshPalette()
+            trace?.mark("toolbar_material_update source=activate resetPill=${previous !== target}")
+            if (MenuTabsTrace.ENABLED) chromeTrace?.snapshot("activate_palette")
+        }
         target.post {
             if (web === target) target.evaluateJavascript("window.__edgeForceTop&&window.__edgeForceTop()", null)
         }

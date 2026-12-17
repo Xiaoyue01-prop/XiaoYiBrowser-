@@ -10,6 +10,7 @@ import android.net.Uri
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.webkit.WebView
 import android.view.ViewTreeObserver
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -48,7 +49,9 @@ class TabSwitcherController(
     private val onCloseTabs: (List<TabManager.Tab>) -> Unit = { tabs -> tabs.forEach(onCloseTab) },
     /** Hộp thoại kính dùng chung (đặt tên / xóa nhóm thẻ) và toast của Activity. */
     private val dialogs: GlassDialogController? = null,
-    private val toast: (String) -> Unit = {}
+    private val toast: (String) -> Unit = {},
+    hasVisibleDocument: (WebView) -> Boolean = { false },
+    onRevealChrome: (WebView) -> Unit = {}
 ) {
     private fun menuTabsSurfaceColor(dark: Boolean): Int =
         GlassSystem.pageSurfaceColor(if (dark) Color.BLACK else Color.WHITE)
@@ -57,10 +60,12 @@ class TabSwitcherController(
     private var countLabel: TextView? = null
     private var activeContainer: FrameLayout? = null
     private var activeBackdrop: TabBackdrop? = null
-    private val destinationPreview = TabDestinationPreview(hostRoot, tabManager)
+    private val destinationPreview = TabDestinationPreview(hostRoot, tabManager, hasVisibleDocument, onRevealChrome)
     internal var activatingTrace: MenuTabsTrace? = null
         private set
     internal val previewCoverAlpha get() = destinationPreview.coverAlpha
+    internal fun holdsChrome(target: WebView) = destinationPreview.holdsChrome(target)
+    internal fun previewDocumentStarted(target: WebView) = destinationPreview.documentStarted(target)
     internal val toolbarTrace: MenuTabsTrace?
         get() = activatingTrace ?: destinationPreview.handoffTrace
 

@@ -81,6 +81,13 @@ internal class BrowserWebViewClient(
     }
 
     private val echoLoads = WeakHashMap<WebView, EchoLoad>()
+    private val visibleDocuments = WeakHashMap<WebView, String>()
+
+    /** Chromium has a frame for this document even if subresources are still loading. */
+    fun hasVisibleDocument(view: WebView): Boolean {
+        val committedUrl = visibleDocuments[view] ?: return false
+        return view.url == committedUrl
+    }
 
     /** Chặn quảng cáo bật toàn cục và chưa bị tắt cho site của [url]. */
     private fun adBlockActiveFor(url: String?): Boolean {
@@ -183,6 +190,7 @@ internal class BrowserWebViewClient(
     }
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        visibleDocuments.remove(view)
         echoLoads.remove(view)
         if (EchoHistorySearch.canCapture(url, host.tabs.tabPrivacy(view))) {
             echoLoads[view] = EchoLoad(url, host.visitHistory.echoDeletionVersion)
@@ -223,7 +231,10 @@ internal class BrowserWebViewClient(
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
-        if (MenuTabsTrace.ENABLED && host.isMounted(view)) host.onActiveWebViewCommitVisible(view)
+        if (!host.isDestroyed && !isErrorPage(view, url) && view.url == url) {
+            visibleDocuments[view] = url
+        }
+        if (!host.isDestroyed && host.isMounted(view)) host.onActiveWebViewCommitVisible(view)
         navigation.applyDesktopViewportFallback(view, url)
         if (adBlockActiveFor(url)) view.evaluateJavascript(AdBlocker.HIDE_CSS, null)
         YouTubeAdBlocker.sync(view, url, host.requestPreferences.youtubeAdBlockEnabled)
@@ -295,6 +306,7 @@ internal class BrowserWebViewClient(
             load.deletionVersion == host.visitHistory.echoDeletionVersion && host.visitHistory.hasEchoVisit(entry)
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        visibleDocuments.remove(view)
         echoLoads.remove(view)
         YouTubeAdBlocker.forget(view)
         AdBlocker.forget(view)

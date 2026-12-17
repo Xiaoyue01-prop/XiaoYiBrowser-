@@ -383,8 +383,9 @@ function headerColor(hdEl, useHeaderBackground){
   var hb = useHeaderBackground === false ? null : window.__edgeHdBg;
   var separate = hb && hb.isConnected && headerStyleVisible(getComputedStyle(hb)) ? headerPaint(hb) : null;
   var canvas = bgOf(document.body) || bgOf(document.documentElement);
-  var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-  var base = canvas ? canvas.slice(0, 3).concat(1) : (dark ? [24, 25, 26, 1] : [255, 255, 255, 1]);
+  // A transparent header over an unknown canvas has no reliable solid color.
+  // Keep real CSS colors, including opaque white, and let native use its fade otherwise.
+  var base = canvas ? canvas.slice(0, 3).concat(1) : null;
   var sampledBackdrop = null;
   try {
     var r = hdEl.getBoundingClientRect();
@@ -1478,7 +1479,7 @@ function fitMastheadActions(I){
 
 function reportHeaderColor(el, useHeaderBackground){
   var color = headerColor(el, useHeaderBackground);
-  report(color ? color.slice(0, 3).join(',') : 'none');
+  report(color && color[3] >= 0.99 ? color.slice(0, 3).join(',') : 'none');
 }
 
 function runEdge(){

@@ -29,6 +29,7 @@ class TopFadeController(
 
     private var swipeHidden = false
     internal var onTraceUpdate: (() -> Unit)? = null
+    internal var holdsChrome: () -> Boolean = { false }
 
     lateinit var view: View
         private set
@@ -50,13 +51,14 @@ class TopFadeController(
     }
 
     fun refreshPalette() {
-        if (!::fadeDrawable.isInitialized) return
+        if (!::fadeDrawable.isInitialized || holdsChrome()) return
         val dark = isNight()
         fadeDrawable.colors = intArrayOf(Theme.fadeStart(dark), Theme.fadeEnd(dark))
         if (::view.isInitialized) update()
     }
 
     fun update() {
+        if (holdsChrome()) return
         val lp = view.layoutParams as FrameLayout.LayoutParams
         val c = solidTop
         val lightBar: Boolean
@@ -79,6 +81,10 @@ class TopFadeController(
 
     fun recordColor(owner: WebView, color: Int?) {
         reported[owner] = TopState(color)
+    }
+
+    fun forgetColor(owner: WebView) {
+        reported.remove(owner)
     }
 
     /** Màu đã báo của WebView; null nếu chưa báo hoặc trang không có thanh menu cố định. */

@@ -428,6 +428,33 @@ scenario('masthead', 'standalone action outside a masthead stays put', async pag
   assert.deepEqual(await inlineState(page), authored);
 });
 
+for (const [name, header, canvas, expected] of [
+  ['transparent header over unknown canvas uses fade', 'transparent', 'transparent', null],
+  ['translucent white over unknown canvas uses fade', 'rgba(255,255,255,.5)', 'transparent', null],
+  ['white header over dark canvas keeps white', '#fff', '#202124', [255, 255, 255]],
+  ['transparent header over white CSS canvas keeps white', 'transparent', '#fff', [255, 255, 255]],
+  ['translucent white blends with a known canvas', 'rgba(255,255,255,.5)', '#000', [128, 128, 128]],
+]) {
+  scenario('top-color', name, async page => {
+    await documentFor(page,
+      'html,body{background:' + canvas + '}' +
+      'header{position:fixed;top:0;left:0;right:0;height:60px;background:' + header + '}' +
+      'article{height:1200px}',
+      '<header role="banner"><button>Browse</button></header><article></article>');
+    await enable(page, 35);
+    const samples = await page.evaluate(() => {
+      const samples = [];
+      window.EdgeBridge = new Proxy({
+        setTopColor: (...rgb) => samples.push(rgb),
+        clearTopColor: () => samples.push(null),
+      }, { get: (bridge, name) => bridge[name] || (() => {}) });
+      window.__edgeForceTop();
+      return samples;
+    });
+    assert.deepEqual(samples, [expected]);
+  });
+}
+
 async function main() {
   const group = process.argv[2];
   const selected = scenarios.filter(s => !group || s.group === group);

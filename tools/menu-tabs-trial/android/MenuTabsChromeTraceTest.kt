@@ -4,6 +4,8 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
@@ -86,6 +88,23 @@ class MenuTabsChromeTraceTest {
         // Only the pill reacted to the sample. Top Fade still followed the page canvas.
         assertEquals(listOf(false, true, true, false), fadeRows.map { "tone=dark" in it })
         assertTrue(fadeRows[2].contains("alphaStep=4"))
+    }
+
+    @Test fun topFadeRetainsCurrentDrawableWhileCoveredAndAppliesReportedWhiteOnRelease() {
+        fade.update()
+        val old = fade.view.background
+        assertTrue(old is GradientDrawable)
+        var covered = true
+        fade.holdsChrome = { covered }
+        fade.recordColor(web, Color.WHITE)
+        fade.solidTop = fade.recordedColor(web)
+        fade.refreshPalette()
+        assertSame(old, fade.view.background)
+        covered = false
+        fade.refreshPalette()
+        assertEquals(Color.WHITE, (fade.view.background as ColorDrawable).color)
+        fade.forgetColor(web)
+        assertNull(fade.recordedColor(web))
     }
 
     @Test fun firstDrawLabelsDistinguishCoveredAndExposed() {
