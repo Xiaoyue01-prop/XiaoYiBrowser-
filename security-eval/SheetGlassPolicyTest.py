@@ -63,7 +63,7 @@ class SheetGlassPolicyTest(unittest.TestCase):
         s = source('BrowserBottomSheet')
         self.assertIn('setColor(GlassSystem.pageSurfaceColor())', s)
         self.assertIn('GlassSystem.createTopFade(activity, night, GlassSystem.pageSurfaceColor())', s)
-        self.assertIn('detents.onInsets(floating.applyInsets(insets))', s)
+        self.assertIn('detents.onInsets(insets)', s)
         self.assertIn('surface.addView(it, FrameLayout.LayoutParams(-1, -1))', s)
         self.assertIn('clipToOutline = true', source('FloatingSheetFrame'))
         self.assertNotIn('applyEdgeBlur(', s)

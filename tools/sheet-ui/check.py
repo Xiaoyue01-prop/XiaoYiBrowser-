@@ -95,12 +95,15 @@ class SheetUI(unittest.TestCase):
     def test_centered_safe_margins_shared(self):
         frame=read('FloatingSheetFrame')
         self.assertIn('maxOf(bars.left, bars.right, gestures.left, gestures.right, ime.left, ime.right) + dp(GAP_DP)',frame)
-        self.assertIn('maxOf(bars.bottom, gestures.bottom, ime.bottom) + dp(GAP_DP)',frame)
+        self.assertIn('WindowInsetsCompat.Type.tappableElement() or WindowInsetsCompat.Type.displayCutout()',frame)
+        self.assertIn('val bottom = if (systemControls > 0) systemControls + dp(GAP_DP) else 0',frame)
+        self.assertIn('maxOf(bars.bottom, gestures.bottom) + dp(GAP_DP) - bottom',frame)
         self.assertIn('lp.setMargins(side, 0, side, bottom)',frame)
         self.assertIn('LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS',read('BrowserSheetMotion'))
         for name in ('BrowserBottomSheet','PopupWindowController','OverlayBrowserActivity'):
             source=read(name)
-            self.assertIn('detents.onInsets(floating.applyInsets(insets))',source)
+            self.assertIn('BrowserSheetMotion.SheetDetents(floating,',source)
+            self.assertIn('detents.onInsets(insets)',source)
     def test_centered_safe_margin_geometry(self):
         for width,left,right in ((1536,0,77),(1536,77,0),(800,0,0),(2560,48,24),(1080,0,0),(1920,70,70)):
             gap=10

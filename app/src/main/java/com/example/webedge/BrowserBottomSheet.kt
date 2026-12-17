@@ -148,7 +148,7 @@ class BrowserBottomSheet(
                 setBlurEnabled(false)
             }.also { surface.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         }
-        surface.addView(sheet, FrameLayout.LayoutParams(-1, -1))
+        floating.setContent(sheet)
 
         // Header remains on its own layer and keeps the original top fade.
         // Chỉ dùng header đặc dự phòng nếu nội dung không có vùng cuộn chính (ScrollView/ListView).
@@ -260,7 +260,7 @@ class BrowserBottomSheet(
         onChromeReady?.invoke(Chrome(sheet, header, titleView, closeButton, contentTarget))
 
         // Keep the page's bottom padding inside its last child so it can scroll with the content.
-        // The floating frame already clears the system navigation area.
+        // The floating frame reserves navigation space separately from this page padding.
         val lastChild = (content as? ViewGroup)?.let { g -> g.getChildAt(g.childCount - 1) }
         if (lastChild != null) {
             lastChild.setPadding(lastChild.paddingLeft, lastChild.paddingTop, lastChild.paddingRight,
@@ -269,11 +269,11 @@ class BrowserBottomSheet(
             (lastChild as? ViewGroup)?.clipToPadding = false
         }
 
-        val detents = BrowserSheetMotion.SheetDetents(surface, sheet, scrim, ::dp) { closing }
+        val detents = BrowserSheetMotion.SheetDetents(floating, sheet, scrim, ::dp) { closing }
         BrowserSheetMotion.bindDragZone(dragZone, surface, scrim, detents, ::animateClose)
 
         ViewCompat.setOnApplyWindowInsetsListener(windowRoot) { _, insets ->
-            detents.onInsets(floating.applyInsets(insets))
+            detents.onInsets(insets)
             insets
         }
 

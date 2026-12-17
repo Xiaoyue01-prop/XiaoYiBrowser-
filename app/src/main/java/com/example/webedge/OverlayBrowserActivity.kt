@@ -175,7 +175,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
             orientation = LinearLayout.VERTICAL
             isClickable = true
         }
-        surface.addView(sheetView, FrameLayout.LayoutParams(-1, -1))
+        floating.setContent(sheetView)
         target.addView(floating)
 
         // --- WebView ---
@@ -342,7 +342,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         // Pre-draw follows drag/spring/inset changes without another animation or WebView resize.
         val backPosition = ViewTreeObserver.OnPreDrawListener {
             val pageTop = surface.y + view.top
-            val pageBottom = minOf(surface.y + view.bottom, floating.bottom.toFloat())
+            val pageBottom = minOf(surface.y + view.bottom, floating.contentBottom.toFloat())
             val x = floating.left + dp(16).toFloat()
             val y = pageBottom - dp(12) - backSize
             val fits = view.height > 0 && y >= pageTop + dp(8) && x + backSize <= floating.right - dp(16)
@@ -470,12 +470,12 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         view.setDownloadListener { url, _, _, _, _ -> openInSummit(url) }
 
         // --- Kéo xuống để đóng ---
-        val detents = BrowserSheetMotion.SheetDetents(surface, sheetView, scrimView, ::dp) { closing }
+        val detents = BrowserSheetMotion.SheetDetents(floating, sheetView, scrimView, ::dp) { closing }
         BrowserSheetMotion.bindDragZone(dragZone, surface, scrimView, detents, ::animateClose)
 
         // --- Cửa sổ trong suốt, tự lo vùng thanh hệ thống và bàn phím ---
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            detents.onInsets(floating.applyInsets(insets))
+            detents.onInsets(insets)
             insets
         }
         // Register for the attached root lifetime only.

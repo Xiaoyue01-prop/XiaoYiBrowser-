@@ -171,7 +171,7 @@ class PopupWindowController(
             orientation = LinearLayout.VERTICAL
             isClickable = true
         }
-        surface.addView(sheetView, FrameLayout.LayoutParams(-1, -1))
+        floating.setContent(sheetView)
         blurTarget.addView(floating)
 
         // --- Tay nắm + thanh tiêu đề (vùng kéo để đóng) ---
@@ -288,12 +288,12 @@ class PopupWindowController(
         }
 
         // --- Kéo xuống để đóng ---
-        val detents = BrowserSheetMotion.SheetDetents(surface, sheetView, scrimView, ::dp) { closing }
+        val detents = BrowserSheetMotion.SheetDetents(floating, sheetView, scrimView, ::dp) { closing }
         BrowserSheetMotion.bindDragZone(dragZone, surface, scrimView, detents, ::animateClose)
 
         // --- Cửa sổ: trong suốt, toàn màn hình, tự lo vùng thanh hệ thống và bàn phím ---
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            detents.onInsets(floating.applyInsets(insets))
+            detents.onInsets(insets)
             insets
         }
         val dlg = ComponentDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)

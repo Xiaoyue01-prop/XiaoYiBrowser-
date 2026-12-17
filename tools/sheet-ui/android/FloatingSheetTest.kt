@@ -65,8 +65,9 @@ class FloatingSheetTest {
                 layout(frame, 420, 880, insets(nav = 24, gestures = 28))
                 assertEquals(10, frame.left)
                 assertEquals(410, frame.right)
-                assertEquals(842, frame.bottom)
-                assertOutline(frame, .5f)
+                assertEquals(880, frame.bottom)
+                assertEquals(842, frame.contentBottom)
+                assertOutline(frame, .48f)
                 assertEquals(GlassSystem.pageSurfaceColor(tone),
                     (frame.surface.background as GradientDrawable).color!!.defaultColor)
                 assertTrue(descendants(frame).filterIsInstance<TextView>().any { it.text.toString() == "Tải xuống" })
@@ -80,6 +81,45 @@ class FloatingSheetTest {
                 main.idleFor(Duration.ofMillis(1100))
                 assertFalse(ShadowDialog.getLatestDialog().isShowing)
             }
+        }
+    }
+
+    @Test fun downloadHandleSettlesLowerBeforeAnotherPullCloses() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val tools = BrowserToolsController(activity, Store.get(activity), { error("No page needed") },
+                { emptyList() }, { "" }, CookieManager::getInstance, WebStorage::getInstance,
+                { false }, 1f, GlassSystem::isDarkPage, Color.BLACK, Color.BLUE, {})
+            tools.showDownloads()
+            val frame = latestFrame()
+            val gestureInsets = insets(nav = 24, gestures = 28)
+            layout(frame, 420, 880, gestureInsets)
+            val body = frame.surface.getChildAt(0)
+            val openingTop = frame.surface.y
+            assertTrue(openingTop > 420f)
+            val title = descendants(frame).filterIsInstance<TextView>().single { it.text.toString() == "Tải xuống" }
+            val handle = title.parent.parent as View
+            val screenEdge = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, frame.width / 2f, frame.height - 1f, 0)
+            assertFalse(frame.dispatchTouchEvent(screenEdge))
+            screenEdge.recycle()
+            drag(handle, 65f, fast = true) { assertContentAboveGestures(frame, body) }
+            layout(frame, 420, 880, gestureInsets)
+            assertTrue(ShadowDialog.getLatestDialog().isShowing)
+            assertTrue(frame.surface.y - openingTop > 28)
+            assertOutline(frame, .44f)
+            assertContentAboveGestures(frame, body)
+            assertEquals(880, frame.bottom)
+            drag(handle, 155f)
+            main.idleFor(Duration.ofMillis(1100))
+            assertFalse(ShadowDialog.getLatestDialog().isShowing)
+
+            tools.showDownloads()
+            val openedAgain = latestFrame()
+            layout(openedAgain, 420, 880, gestureInsets)
+            assertOutline(openedAgain, .48f)
+            assertTrue(descendants(openedAgain).single { it.contentDescription == "Đóng" }.performClick())
+            main.idleFor(Duration.ofMillis(1100))
+            assertFalse(ShadowDialog.getLatestDialog().isShowing)
         }
     }
 
@@ -99,8 +139,12 @@ class FloatingSheetTest {
             owner.show("Tools", page)
             val frame = latestFrame()
             layout(frame, 420, 880, insets(nav = 48))
-            assertOutline(frame, .5f)
+            assertOutline(frame, .48f)
+            val openingTop = frame.surface.y
             assertTrue(scroll.canScrollVertically(1))
+            drag(scroll, -140f)
+            assertTrue(scroll.scrollY > 0)
+            assertEquals(openingTop, frame.surface.y, 0f)
             scroll.fullScroll(View.FOCUS_DOWN)
             assertTrue(scroll.scrollY > 0)
             assertFalse(scroll.canScrollVertically(1))
@@ -114,6 +158,10 @@ class FloatingSheetTest {
             assertOutline(frame, 1f)
             assertEquals(560, frame.bottom)
             assertTrue(search.isFocused)
+            val handle = (descendants(frame).single { it.contentDescription == "Quay lại" }.parent.parent) as View
+            drag(handle, 75f)
+            layout(frame, 420, 880, insets(nav = 48, ime = 310))
+            assertOutline(frame, 1f)
             search.setText("English")
             assertTrue(descendants(frame).filterIsInstance<TextView>().any { it.text.toString() == "English" })
             layout(frame, 420, 880, insets(nav = 48))
@@ -129,23 +177,29 @@ class FloatingSheetTest {
 
     @Test
     @Config(qualifiers = "w800dp-h350dp-land-mdpi")
-    fun landscapeCentersAcrossTheCutoutAndKeepsTheThreeDragDetents() {
+    fun landscapeCentersAcrossTheCutoutAndKeepsTheHigherDetents() {
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             val owner = BrowserBottomSheet(activity, 1f, { false }, Color.BLACK, Color.BLUE)
             lateinit var chrome: BrowserBottomSheet.Chrome
             owner.show("Tools", FrameLayout(activity), onChromeReady = { chrome = it })
             val frame = latestFrame()
-            layout(frame, 800, 350, insets(nav = 24, side = 54))
+            val gestureInsets = insets(nav = 24, gestures = 24, side = 54)
+            layout(frame, 800, 350, gestureInsets)
             assertEquals(64, frame.left)
             assertEquals(736, frame.right)
+            assertEquals(350, frame.bottom)
             assertOutline(frame, .64f)
             val dragZone = chrome.header.parent as View
-            drag(dragZone, -frame.surface.height * .15f) { assertOutline(frame, .79f) }
-            layout(frame, 800, 350, insets(nav = 24, side = 54))
+            drag(dragZone, 42f)
+            layout(frame, 800, 350, gestureInsets)
+            assertOutline(frame, .56f)
+            assertContentAboveGestures(frame, chrome.sheet)
+            drag(dragZone, -frame.surface.height * .24f)
+            layout(frame, 800, 350, gestureInsets)
             assertOutline(frame, .8f)
             drag(dragZone, -frame.surface.height * .2f)
-            layout(frame, 800, 350, insets(nav = 24, side = 54))
+            layout(frame, 800, 350, gestureInsets)
             assertOutline(frame, 1f)
             drag(dragZone, 300f)
             main.idleFor(Duration.ofMillis(1100))
@@ -166,7 +220,7 @@ class FloatingSheetTest {
             popup.webViewClient.onPageCommitVisible(popup, url)
             val frame = latestFrame()
             layout(frame, 420, 880, insets(nav = 24))
-            assertOutline(frame, .5f)
+            assertOutline(frame, .48f)
             assertTrue(descendants(frame).any { it === popup })
             assertEquals(GlassSystem.pageSurfaceColor(Color.WHITE), (frame.surface.background as ColorDrawable).color)
             GlassSystem.setPageBackground(Color.BLACK, animate = false)
@@ -185,7 +239,7 @@ class FloatingSheetTest {
             val activity = controller.get()
             val frame = descendants(activity.window.decorView).filterIsInstance<FloatingSheetFrame>().single()
             layout(frame, 420, 880, insets(nav = 24))
-            assertOutline(frame, .5f)
+            assertOutline(frame, .48f)
             val web = descendants(frame).filterIsInstance<WebView>().single()
             assertEquals(url, shadowOf(web).lastLoadedUrl)
             assertEquals(GlassSystem.pageSurfaceColor(Color.WHITE), (frame.surface.background as ColorDrawable).color)
@@ -226,6 +280,7 @@ class FloatingSheetTest {
         .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, nav))
         .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(side, 0, 0, 0))
         .setInsets(WindowInsetsCompat.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, gestures))
+        .setInsets(WindowInsetsCompat.Type.tappableElement(), Insets.of(0, 0, 0, if (gestures == 0) nav else 0))
         .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, ime))
         .setVisible(WindowInsetsCompat.Type.ime(), ime > 0)
         .build()
@@ -245,7 +300,12 @@ class FloatingSheetTest {
         assertEquals(frame.bottom.toFloat(), surface.y + rect.bottom, 1f)
     }
 
-    private fun drag(view: View, offset: Float, duringDrag: () -> Unit = {}) {
+    private fun assertContentAboveGestures(frame: FloatingSheetFrame, content: View) {
+        val clip = checkNotNull(content.clipBounds)
+        assertEquals(frame.contentBottom.toFloat(), frame.surface.y + clip.bottom, 1f)
+    }
+
+    private fun drag(view: View, offset: Float, fast: Boolean = false, duringDrag: () -> Unit = {}) {
         val down = SystemClock.uptimeMillis()
         fun send(action: Int, dt: Long, y: Float) {
             val event = MotionEvent.obtain(down, down + dt, action, view.width / 2f, y, 0)
@@ -253,10 +313,14 @@ class FloatingSheetTest {
             event.recycle()
         }
         send(MotionEvent.ACTION_DOWN, 0, 4f)
-        send(MotionEvent.ACTION_MOVE, 160, 4f + offset)
+        send(MotionEvent.ACTION_MOVE, if (fast) 20 else 160, 4f + offset)
         duringDrag()
-        send(MotionEvent.ACTION_MOVE, 400, 4f + offset)
-        send(MotionEvent.ACTION_MOVE, 440, 4f + offset)
-        send(MotionEvent.ACTION_UP, 460, 4f + offset)
+        if (fast) {
+            send(MotionEvent.ACTION_UP, 25, 4f + offset)
+        } else {
+            send(MotionEvent.ACTION_MOVE, 400, 4f + offset)
+            send(MotionEvent.ACTION_MOVE, 440, 4f + offset)
+            send(MotionEvent.ACTION_UP, 460, 4f + offset)
+        }
     }
 }

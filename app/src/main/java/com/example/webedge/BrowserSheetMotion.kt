@@ -10,6 +10,7 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.dynamicanimation.animation.DynamicAnimation
 
 /** Chuyển động và cấu hình cửa sổ dùng chung cho popup website và các sheet công cụ. */
@@ -25,21 +26,23 @@ internal object BrowserSheetMotion {
      * Sheet luôn được layout ở chiều cao đầy đủ; nấc thấp hơn chỉ là dịch xuống translationY kèm
      * padding đáy bù lại, nên nội dung vẫn cuộn tới mép dưới của khung nổi.
      */
-    private val DETENT_FRACTIONS = floatArrayOf(0.5f, 0.75f, 1f)
-    private val SHORT_LANDSCAPE_DETENTS = floatArrayOf(0.64f, 0.80f, 1f)
-    private const val DEFAULT_DETENT = 0 // nấc thấp nhất (0.5): mở mặc định ở đây, kéo lên để bung thêm
-    private const val FULL_DETENT = 2
+    private val DETENT_FRACTIONS = floatArrayOf(0.44f, 0.48f, 0.75f, 1f)
+    private val SHORT_LANDSCAPE_DETENTS = floatArrayOf(0.56f, 0.64f, 0.80f, 1f)
+    private const val LOW_DETENT = 0
+    private const val DEFAULT_DETENT = 1
+    private const val FULL_DETENT = 3
     private const val FLING_PROJECTION_S = 0.2f
     private const val RUBBER_BAND = GlassSystem.Drag.RUBBER
 
     /** Quản lý các nấc chiều cao + vị trí nghỉ của một sheet (dùng chung cho popup, overlay và sheet công cụ). */
     class SheetDetents(
-        private val surface: View,
+        private val frame: FloatingSheetFrame,
         private val content: View,
         private val scrim: View,
         private val dp: (Int) -> Int,
         private val isClosing: () -> Boolean
     ) {
+        private val surface = frame.surface
         private var imeVisible = false
         private var index = DEFAULT_DETENT
         private var restOffset = 0f
@@ -64,20 +67,28 @@ internal object BrowserSheetMotion {
             val height = fullHeight()
             val landscape = surface.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val fractions = if (landscape && height < dp(420)) SHORT_LANDSCAPE_DETENTS else DETENT_FRACTIONS
-            return height * (1f - fractions[i])
+            val minVisibleHeight = dp(HEADER_HEIGHT_DP + 56) + frame.contentBottomInset
+            return (height - maxOf(height * fractions[i], minVisibleHeight.toFloat())).coerceAtLeast(0f)
         }
 
         private fun applyPadding(offset: Float) {
-            val bottom = offset.toInt()
+            val bottom = frame.contentBottomInset + offset.toInt()
             if (content.paddingBottom != bottom) content.setPadding(0, 0, 0, bottom)
         }
 
-        fun onInsets(ime: Boolean) {
-            imeVisible = ime
+        fun onInsets(insets: WindowInsetsCompat) {
+            val oldBottomInset = frame.contentBottomInset
+            imeVisible = frame.applyInsets(insets)
+            val bottomChanged = oldBottomInset != frame.contentBottomInset
+            if (bottomChanged) applyPadding(if (dragging) 0f else restOffset)
             // Bàn phím hiện: bung hết cỡ để ô nhập không bị che.
-            if (ime && shown && !dragging && !isClosing() && index != FULL_DETENT) {
-                applyPadding(0f)
-                moveTo(FULL_DETENT, 0f)
+            if (shown && !dragging && !isClosing()) {
+                if (imeVisible && index != FULL_DETENT) {
+                    applyPadding(0f)
+                    moveTo(FULL_DETENT, 0f)
+                } else if (bottomChanged && offsetOf(index) != restOffset) {
+                    moveTo(index, 0f)
+                }
             }
         }
 
@@ -110,7 +121,7 @@ internal object BrowserSheetMotion {
         internal fun beginDrag() = applyPadding(0f)
 
         internal fun scrimAlphaFor(translation: Float): Float {
-            val lowest = offsetOf(0)
+            val lowest = offsetOf(LOW_DETENT)
             val span = (fullHeight() - lowest).coerceAtLeast(1f)
             val fraction = ((translation - lowest) / span).coerceIn(0f, 1f)
             return SCRIM_ALPHA * (1f - fraction)
@@ -129,11 +140,18 @@ internal object BrowserSheetMotion {
         internal fun settle(translation: Float, velocity: Float, canDismiss: Boolean, onDismiss: (Float) -> Unit) {
             dragging = false
             val projected = translation + velocity * FLING_PROJECTION_S
-            if (canDismiss && projected > offsetOf(0) + dp(DISMISS_DISTANCE_DP)) {
+            val dismissAt = offsetOf(LOW_DETENT) + dp(DISMISS_DISTANCE_DP)
+            // A short, fast pull from a higher detent can collapse to the low detent.
+            // A long pull can still close directly, and a fling from the low detent can close.
+            if (canDismiss && (translation > dismissAt || (index == LOW_DETENT && projected > dismissAt))) {
                 onDismiss(velocity.coerceAtLeast(0f))
                 return
             }
-            var best = 0
+            if (imeVisible) {
+                moveTo(FULL_DETENT, velocity)
+                return
+            }
+            var best = LOW_DETENT
             for (i in DETENT_FRACTIONS.indices) {
                 if (kotlin.math.abs(offsetOf(i) - projected) < kotlin.math.abs(offsetOf(best) - projected)) best = i
             }

@@ -22,7 +22,7 @@ class OverlayBack(unittest.TestCase):
         self.assertIn("else -> animateClose()", SOURCE)
 
     def test_geometry_tracks_sheet_and_insets(self):
-        for token in ("surface.y + view.top", "surface.y + view.bottom", "floating.bottom.toFloat()", "floating.left + dp(16)", "y >= pageTop + dp(8)", "addOnPreDrawListener(backPosition)", "removeOnPreDrawListener(backPosition)"):
+        for token in ("surface.y + view.top", "surface.y + view.bottom", "floating.contentBottom.toFloat()", "floating.left + dp(16)", "y >= pageTop + dp(8)", "addOnPreDrawListener(backPosition)", "removeOnPreDrawListener(backPosition)"):
             self.assertIn(token, SOURCE)
         for h in (360, 800, 1200):
             for offset_fraction in (0, .25, .5, .8, 1):
@@ -32,14 +32,15 @@ class OverlayBack(unittest.TestCase):
                         H = h * density
                         offset = h * offset_fraction * density
                         top = 30*density + offset + 69*density
-                        frame_bottom = H - (max(24, ime) + 10)*density
-                        bottom = min(frame_bottom + offset - min(offset, H/2), frame_bottom)
+                        surface_bottom = H - (ime + 10)*density if ime else H
+                        safe_bottom = H - (max(24, ime) + 10)*density
+                        bottom = min(surface_bottom + offset - min(offset, H/2), safe_bottom)
                         size = 46*density
                         y = bottom - 12*density - size
                         fits = y >= top + 8*density
                         if fits:
                             self.assertGreaterEqual(y, top)
-                            self.assertLessEqual(y+size, frame_bottom)
+                            self.assertLessEqual(y+size, safe_bottom)
                         if offset_fraction == 1:
                             self.assertFalse(fits)
 

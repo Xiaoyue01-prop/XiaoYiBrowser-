@@ -2,22 +2,35 @@ package com.example.webedge
 
 import android.content.Context
 import android.graphics.Outline
+import android.graphics.Rect
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import androidx.core.view.WindowInsetsCompat
 
-/** A fixed safe area with a moving, rounded surface for the existing sheet detents. */
+/** The rounded surface can extend under the gesture bar while its content stays above it. */
 internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int) : FrameLayout(context) {
     private val surfaceParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
         topMargin = dp(TOP_GAP_DP)
     }
+    private var content: View? = null
+    private val contentClip = Rect()
+    var contentBottomInset = 0
+        private set
+    val contentBottom: Int get() = bottom - contentBottomInset
 
     val surface: FrameLayout = object : FrameLayout(context) {
         override fun setTranslationY(translationY: Float) {
             if (this.translationY == translationY) return
             super.setTranslationY(translationY)
             invalidateOutline()
+            updateContentClip()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            updateContentClip()
         }
     }.apply {
         outlineProvider = object : ViewOutlineProvider() {
@@ -45,13 +58,39 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         addView(surface, surfaceParams)
     }
 
-    /** Position the whole panel above navigation and the IME, with a gap on each exposed edge. */
+    fun setContent(view: View) {
+        content = view
+        surface.addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun updateContentClip() {
+        val child = content ?: return
+        if (contentBottomInset == 0) {
+            child.clipBounds = null
+            return
+        }
+        // Follow the translated surface during a drag/spring without resizing its WebView or list.
+        val edge = (surface.height - contentBottomInset - surface.translationY).toInt().coerceIn(0, surface.height)
+        contentClip.set(0, 0, surface.width, edge)
+        child.clipBounds = contentClip
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && event.y >= height - contentBottomInset) return false
+        return super.dispatchTouchEvent(event)
+    }
+
+    /** Keep the surface clear of the IME and tappable system buttons. */
     fun applyInsets(insets: WindowInsetsCompat): Boolean {
         val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         val gestures = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+        val reserved = insets.getInsets(WindowInsetsCompat.Type.tappableElement() or WindowInsetsCompat.Type.displayCutout())
         val side = maxOf(bars.left, bars.right, gestures.left, gestures.right, ime.left, ime.right) + dp(GAP_DP)
-        val bottom = maxOf(bars.bottom, gestures.bottom, ime.bottom) + dp(GAP_DP)
+        val systemControls = maxOf(reserved.bottom, ime.bottom)
+        val bottom = if (systemControls > 0) systemControls + dp(GAP_DP) else 0
+        contentBottomInset = (maxOf(bars.bottom, gestures.bottom) + dp(GAP_DP) - bottom).coerceAtLeast(0)
+        updateContentClip()
         val top = bars.top + dp(TOP_GAP_DP)
         val lp = layoutParams as LayoutParams
         if (lp.leftMargin != side || lp.rightMargin != side || lp.bottomMargin != bottom) {
