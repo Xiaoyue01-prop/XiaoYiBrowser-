@@ -1,7 +1,6 @@
 package com.example.webedge
 
 import android.annotation.SuppressLint
-import android.graphics.Color
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -31,9 +30,16 @@ class OrbMenuController internal constructor(
     private val liveRailCover: LiveRailCover,
     private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM },
     private val dockInsets: () -> DockLayout.Insets = { DockLayout.Insets(0, 0, 0, 0) },
-    tabGlassFade: TabGlassFade = TabGlassFade()
+    tabGlassFade: TabGlassFade = TabGlassFade(),
+    private val pillBaseColor: Int? = null
 ) {
-    private val iconColor = if (isNight) Color.WHITE else Color.rgb(28, 28, 32)
+    private val iconColor = pillBaseColor ?: if (isNight) android.graphics.Color.WHITE else android.graphics.Color.rgb(28, 28, 32)
+    private val navigationIcons = ArrayList<PathIcon>(3)
+
+    internal fun applyPillInk(color: Int) {
+        glyph.setAdaptiveForegroundColor(color)
+        for (icon in navigationIcons) icon.setAdaptiveForegroundColor(color)
+    }
 
     /** Biểu tượng giữa orb: vòng nhẫn, hoặc icon của sự kiện đang chạy (xem [LiveEventHub]). */
     private val glyph = OrbGlyphDrawable(iconColor)
@@ -80,7 +86,10 @@ class OrbMenuController internal constructor(
 
     private fun createIcon(path: String?, ring: Boolean = false): ImageView =
         ImageView(rootLayout.context).apply {
-            setImageDrawable(if (ring) glyph else PathIcon(path ?: "", iconColor))
+            // Local sampling controls the glass only. Keep the pill's ink on
+            // the ring, live glyph and navigation icons through dock changes.
+            if (pillBaseColor != null) GlassSystem.preserveForegroundPalette(this)
+            setImageDrawable(if (ring) glyph else PathIcon(path ?: "", iconColor).also { navigationIcons.add(it) })
             scaleType = ImageView.ScaleType.FIT_CENTER
             // 36dp button - 2 × 7dp = 22dp glyph, matching PageMenu.
             setPadding(dp(7), dp(7), dp(7), dp(7))

@@ -90,6 +90,14 @@ internal class ToolbarController(
         private set
     lateinit var menuBtn: FrameLayout
         private set
+    // Publish the resolved ink, including intermediate tab-fade colors.
+    private var pillInk: Int? = null
+    var onPillInkChanged: ((Int) -> Unit)? = null
+        set(value) {
+            field = value
+            value?.invoke(pillInk ?: host.foreground)
+        }
+
     lateinit var pageMenuBtn: ImageView
         private set
     lateinit var tabBtn: ImageView
@@ -262,7 +270,14 @@ internal class ToolbarController(
 
         // Nút menu trang thay chỗ nút tải lại; tải lại nằm trong menu trang và kéo-để-làm-mới.
         pageMenuBtn = ImageView(activity)
-        pageMenuBtn.setImageDrawable(PathIcon(Icons.PAGE_MENU, host.foreground))
+        pageMenuBtn.setImageDrawable(object : PathIcon(Icons.PAGE_MENU, host.foreground) {
+            override fun setAdaptiveForegroundColor(color: Int) {
+                super.setAdaptiveForegroundColor(color)
+                if (pillInk == color) return
+                pillInk = color
+                onPillInkChanged?.invoke(color)
+            }
+        })
         pageMenuBtn.setPadding(dp(6), dp(6), dp(6), dp(6))
         pageMenuBtn.contentDescription = "Menu trang"
         pageMenuBtn.setOnClickListener { host.togglePageMenu() }

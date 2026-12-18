@@ -3287,6 +3287,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun setupOrbMenu() {
         orbController = OrbMenuController(
+            pillBaseColor = fg,
             blurTarget = blurTarget,
             rootLayout = root,
             d = d,
@@ -3310,6 +3311,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 }
             }
         )
+        toolbar.onPillInkChanged = { color -> orbController?.applyPillInk(color) }
         orbController?.bindTabBackdrop(
             window = window,
             source = { owner ->
@@ -3394,6 +3396,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         pendingFileCallback = null
 
         // 5. Cleanup Orb Menu Controller (gỡ PreDrawListener)
+        toolbar.onPillInkChanged = null
         orbController?.destroy()
         orbController = null
 
