@@ -85,10 +85,11 @@ internal object BrowserSheetMotion {
         }
 
         private fun offsetOf(i: Int): Float {
-            val height = fullHeight()
+            // Chiều cao thẻ thực sự (không tính vùng an toàn phía dưới mà thẻ không phủ tới).
+            val height = (fullHeight() - frame.contentBottomInset).coerceAtLeast(1f)
             val landscape = surface.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val fractions = if (landscape && height < dp(420)) SHORT_LANDSCAPE_DETENTS else DETENT_FRACTIONS
-            val minVisibleHeight = dp(HEADER_HEIGHT_DP + 56) + frame.contentBottomInset
+            val minVisibleHeight = dp(HEADER_HEIGHT_DP + 56)
             return (height - maxOf(height * fractions[i], minVisibleHeight.toFloat())).coerceAtLeast(0f)
         }
 

@@ -46,7 +46,9 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
                 // Đáy khung bo tròn nằm đúng mép màn hình khi sheet ở giữa các nấc; quá nấc thấp
                 // nhất thì giữ nguyên hình dạng và để cả khối trượt ra ngoài.
                 val shift = view.translationY.coerceIn(0f, slideLimit)
-                val bottom = (view.height - shift).toInt()
+                // Khung phủ kín màn hình; đáy thẻ được nâng lên đúng bằng vùng an toàn (contentBottomInset)
+                // nên khi kéo tụt xuống thẻ trượt thẳng ra khỏi màn hình, không bị cắt ở giữa chừng.
+                val bottom = (view.height - contentBottomInset - shift).toInt()
                 if (view.width <= 0 || bottom <= 0) {
                     outline.setEmpty()
                     return
@@ -65,7 +67,7 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         clipChildren = false
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
             val gap = dp(GAP_DP)
-            setMargins(gap, 0, gap, gap)
+            setMargins(gap, 0, gap, 0)
         }
         addView(surface, surfaceParams)
     }
@@ -85,10 +87,15 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         val gestures = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
         val side = maxOf(bars.left, bars.right, gestures.left, gestures.right, ime.left, ime.right) + dp(GAP_DP)
-        // Đáy khung nổi đúng bằng chiều cao vùng an toàn dưới cùng (thanh điều hướng/vạch cử chỉ),
-        // nội dung bị cắt tại đó như các app khác. Khi có bàn phím thì nằm ngay trên bàn phím.
-        val bottom = if (ime.bottom > bars.bottom) ime.bottom + dp(GAP_DP) else bars.bottom
-        contentBottomInset = 0
+        // Khung phủ kín màn hình. Đáy thẻ nổi cao hơn mép màn hình đúng bằng vùng an toàn dưới cùng
+        // (thanh điều hướng/vạch cử chỉ). Khi có bàn phím thì thẻ nằm ngay trên bàn phím.
+        val imeUp = ime.bottom > bars.bottom
+        val bottom = if (imeUp) ime.bottom + dp(GAP_DP) else 0
+        val newInset = if (imeUp) 0 else bars.bottom
+        if (newInset != contentBottomInset) {
+            contentBottomInset = newInset
+            surface.invalidateOutline()
+        }
         val top = bars.top + dp(TOP_GAP_DP)
         val lp = layoutParams as LayoutParams
         if (lp.leftMargin != side || lp.rightMargin != side || lp.bottomMargin != bottom) {
