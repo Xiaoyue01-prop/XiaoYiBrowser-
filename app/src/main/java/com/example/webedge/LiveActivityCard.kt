@@ -54,6 +54,7 @@ internal class LiveActivityCard(
     val preferredHeightPx: Int get() = dp(layout.heightDp)
     var onHeightChanged: (() -> Unit)? = null
     var acceptsInput = true
+    var openingDownloadInput = false
 
     private val surface = GlassSystem.Preset.TOOLBAR_BUTTON
     private val glass = GlassSystem.createBlurView(context, blurTarget, surface, d, isNight, rim = false)
@@ -87,6 +88,9 @@ internal class LiveActivityCard(
     private var downX = 0f
     private var downY = 0f
     private var swiped = false
+    private var downloadBody = false
+    private val cancelBounds = android.graphics.Rect()
+
 
     init {
         GlassSystem.preserveForegroundPalette(this)
@@ -291,6 +295,12 @@ internal class LiveActivityCard(
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        // Keep taps on the visible capsule away from the outside-dismiss scrim
+        // while the spring settles. Never enable input during close.
+        if (!acceptsInput && openingDownloadInput && shown?.kind == LiveKind.DOWNLOAD) {
+            if (ev.actionMasked != MotionEvent.ACTION_DOWN || !LiquidMotionEngine.acceptsInput(this)) return true
+            acceptsInput = true
+        }
         if (!acceptsInput) return false
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -301,13 +311,35 @@ internal class LiveActivityCard(
                 downX = ev.x
                 downY = ev.y
                 swiped = false
+                downloadBody = shown?.kind == LiveKind.DOWNLOAD
+                if (downloadBody && cancel.isShown) {
+                    cancel.getDrawingRect(cancelBounds)
+                    offsetDescendantRectToMyCoords(cancel, cancelBounds)
+                    downloadBody = !cancelBounds.contains(ev.x.toInt(), ev.y.toInt())
+                }
             }
             MotionEvent.ACTION_MOVE -> {
                 if (maxOf(abs(ev.x - downX), abs(ev.y - downY)) > touchSlop) tapMoved = true
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> cancelGesture()
         }
-        val handled = super.dispatchTouchEvent(ev)
+        // Own the download body from DOWN through UP. The cancel button keeps
+        // native dispatch, and paging cancels the snapshot before any click.
+        val handled = if (downloadBody) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> if (!swiped) captureSwipe(ev)
+                MotionEvent.ACTION_UP -> {
+                    downloadBody = false
+                    if (!swiped && !tapMoved && touchEvent?.kind == LiveKind.DOWNLOAD &&
+                        maxOf(abs(ev.x - downX), abs(ev.y - downY)) <= touchSlop &&
+                        ev.x >= 0 && ev.y >= 0 && ev.x < width && ev.y < height) {
+                        performClick()
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> downloadBody = false
+            }
+            true
+        } else super.dispatchTouchEvent(ev)
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             // View may post performClick after dispatch returns. Keep the down snapshot until then.
             val sequence = touchSequence

@@ -417,7 +417,7 @@ internal class ReaderModeController(
         }
         surface?.let { s ->
             (s.card.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                applySurfaceMargins(lp)
+                applySurfaceMargins(lp, s.origin, current)
                 s.card.layoutParams = lp
             }
         }
@@ -856,13 +856,17 @@ internal class ReaderModeController(
 
     private fun readerDockEdge(): DockEdge = if (gripSide == GripSide.LEFT) DockEdge.LEFT else DockEdge.RIGHT
 
-    private fun applySurfaceMargins(lp: FrameLayout.LayoutParams) {
-        // Both controls live at the bottom, including landscape. Preserve the full compact menu
-        // width and anchor the card on the same safe edge; the engine still morphs from origin.
-        val edge = readerDockEdge()
-        lp.gravity = Gravity.BOTTOM or if (edge == DockEdge.LEFT) Gravity.LEFT else Gravity.RIGHT
-        lp.leftMargin = if (edge == DockEdge.LEFT) leftInset() + dp(14) else 0
-        lp.rightMargin = if (edge == DockEdge.RIGHT) rightInset() + dp(14) else 0
+    private fun applySurfaceMargins(lp: FrameLayout.LayoutParams, origin: View, layer: View) {
+        val left = leftInset() + dp(14)
+        val right = layer.width - rightInset() - dp(14)
+        val box = LiquidMotionEngine.boundsOnScreen(origin)
+        val loc = IntArray(2).also(layer::getLocationOnScreen)
+        val fromLeft = readerDockEdge() == DockEdge.LEFT
+        val x = if (fromLeft) box?.left?.toInt()?.minus(loc[0]) ?: left
+            else box?.right?.toInt()?.minus(loc[0])?.minus(lp.width) ?: (right - lp.width)
+        lp.gravity = Gravity.BOTTOM or Gravity.LEFT
+        lp.leftMargin = x.coerceIn(left, (right - lp.width).coerceAtLeast(left))
+        lp.rightMargin = 0
         lp.bottomMargin = bottomInset() + dp(10)
     }
 
@@ -942,7 +946,7 @@ internal class ReaderModeController(
             width, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or (if (fromStart) Gravity.START else Gravity.END)
         )
-        applySurfaceMargins(lp)
+        applySurfaceMargins(lp, origin, layer)
         layer.addView(card, lp)
         card.bringToFront()
 
@@ -1483,7 +1487,7 @@ internal class ReaderModeController(
         val state = surface ?: return
         if (exiting || state.closing || !LiquidMotionEngine.acceptsInput(state.card)) return
 
-        val menu = speechChoiceMenu ?: AnchoredChoiceMenu(layer, target, density, dockEdge = ::readerDockEdge).also { speechChoiceMenu = it }
+        val menu = speechChoiceMenu ?: AnchoredChoiceMenu(layer, target, density).also { speechChoiceMenu = it }
         val shown = menu.show(anchor, heading, labels, selected) { index ->
             closeSurface()
             onChoice(index)

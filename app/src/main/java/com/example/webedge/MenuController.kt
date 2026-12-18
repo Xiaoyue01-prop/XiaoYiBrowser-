@@ -52,7 +52,7 @@ internal interface MenuHost {
 
     fun toast(msg: String)
     fun load(input: String)
-    fun openFind(origin: View?)
+    fun openFind(source: android.graphics.RectF?)
     fun isDesktopMode(): Boolean
     fun toggleDesktopMode()
 
@@ -93,7 +93,7 @@ internal class MenuController(
     private val onVisibilityChanged: () -> Unit = {},
     private val onOpenReader: () -> Unit = {},
     private val onOpenListeningSpace: () -> Unit = {},
-    private val onScreenTranslate: () -> Unit = {},
+    private val onScreenTranslate: (android.graphics.RectF?) -> Unit = {},
     private val onPageTranslate: () -> Unit = {},
     private val isPageTranslated: () -> Boolean = { false },
     private val dialogs: () -> GlassDialogController
@@ -851,7 +851,7 @@ internal class MenuController(
         }
 
         // closes = true: đóng menu rồi thực hiện; false: mở trang mới ngay trong khung menu
-        fun item(label: String, path: String?, closes: Boolean, nebula: Boolean = false, action: () -> Unit) {
+        fun item(label: String, path: String?, closes: Boolean, nebula: Boolean = false, action: (View) -> Unit) {
             val r = LinearLayout(activity)
             r.orientation = LinearLayout.HORIZONTAL
             r.gravity = Gravity.CENTER_VERTICAL
@@ -871,7 +871,7 @@ internal class MenuController(
             }
             r.setOnClickListener {
                 if (closes) close()
-                action()
+                action(r)
             }
             AnimationSystem.press(r, Constants.PRESS_SCALE_ROW)
             items.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowHeight))
@@ -903,8 +903,8 @@ internal class MenuController(
             box.addView(buildTextSizeRow(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
 
             gap()
-            item("Tìm trong trang", Icons.SEARCH, false) {
-                val source = activeOrigin
+            item("Tìm trong trang", Icons.SEARCH, false) { row ->
+                val source = LiquidMotionEngine.boundsOnScreen(row)
                 close(immediate = true)
                 host.openFind(source)
             }
@@ -1040,7 +1040,7 @@ internal class MenuController(
             gravity = Gravity.CENTER_VERTICAL
         }
         val surfaces = mutableListOf<android.graphics.drawable.GradientDrawable>()
-        fun choice(label: String, action: () -> Unit): TextView = TextView(activity).apply {
+        fun choice(label: String, action: (android.graphics.RectF?) -> Unit): TextView = TextView(activity).apply {
             text = label
             textSize = 13f
             gravity = Gravity.CENTER
@@ -1056,15 +1056,16 @@ internal class MenuController(
             isFocusable = true
             setOnClickListener {
                 if (translationBannerLayer !== layer || !LiquidMotionEngine.acceptsInput(card)) return@setOnClickListener
+                val source = LiquidMotionEngine.boundsOnScreen(it)
                 dismissTranslationBanner()
                 // Không chạy lựa chọn cũ sau khi đổi tab, điều hướng hoặc rời Activity.
                 if (!activity.isFinishing && !activity.isDestroyed && activity.hasWindowFocus() &&
                     host.web === target && target.url == url && target.isAttachedToWindow &&
-                    BrowserLockPolicy.allowBrowserWindow(activity)) action()
+                    BrowserLockPolicy.allowBrowserWindow(activity)) action(source)
             }
             AnimationSystem.press(this, Constants.PRESS_SCALE_ROW)
         }
-        val webChoice = choice(if (isPageTranslated()) "Xem bản gốc" else "Dịch trang web", onPageTranslate)
+        val webChoice = choice(if (isPageTranslated()) "Xem bản gốc" else "Dịch trang web") { onPageTranslate() }
         val screenChoice = choice("Dịch màn hình", onScreenTranslate)
         rows.addView(webChoice, LinearLayout.LayoutParams(0, -2, 1f))
         rows.addView(View(activity), LinearLayout.LayoutParams(dp(8), 1))

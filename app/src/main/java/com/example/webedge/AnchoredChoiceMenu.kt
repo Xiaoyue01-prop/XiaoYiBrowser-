@@ -24,8 +24,7 @@ internal class AnchoredChoiceMenu(
     private val root: FrameLayout,
     private val target: BlurTarget,
     private val density: Float,
-    private val surface: View? = null,
-    private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM }
+    private val surface: View? = null
 ) {
     private data class Geometry(
         val viewport: Bounds,
@@ -112,6 +111,33 @@ internal class AnchoredChoiceMenu(
     fun showForm(anchor: View, heading: String, form: View): Boolean =
         present(anchor, heading, emptyList(), -1, form) {}
 
+    // A closed banner no longer has an attached source. Keep a non-interactive
+    // layout anchor at its last button bounds for both directions of the morph.
+    fun showFromBanner(rect: RectF, heading: String, labels: List<String>, onChoice: (Int) -> Unit): Boolean {
+        val loc = IntArray(2).also(root::getLocationOnScreen)
+        val x = rect.left.roundToInt() - loc[0]
+        val y = rect.top.roundToInt() - loc[1]
+        val w = rect.width().roundToInt()
+        val h = rect.height().roundToInt()
+        if (w <= 0 || h <= 0) return false
+        val marker = View(context).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        root.addView(marker, FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.LEFT).apply {
+            leftMargin = x
+            topMargin = y
+        })
+        marker.layout(x, y, x + w, y + h)
+        if (!show(marker, heading, labels, 0, onChoice)) {
+            root.removeView(marker)
+            return false
+        }
+        val cleanup = removeListeners
+        removeListeners = {
+            cleanup?.invoke()
+            root.removeView(marker)
+        }
+        return true
+    }
+
     /** Returns false when the caller needs its compact-layout fallback. */
     fun show(anchor: View, heading: String, labels: List<String>, selected: Int, onChoice: (Int) -> Unit): Boolean =
         present(anchor, heading, labels, selected, null, onChoice)
@@ -134,11 +160,9 @@ internal class AnchoredChoiceMenu(
             Bounds(x, y, x + width, y + height)
         } else {
             val paint = TextView(context).apply { textSize = 15f }.paint
-            val edge = dockEdge()
             val labelWidth = labels.maxOf { paint.measureText(it).toInt() }
-            fun place(direction: DockEdge) = AnchoredChoiceMenuPlacement.place(density, initial.viewport,
-                initial.anchor, initial.surfaceTop, labelWidth, labels.size, direction)
-            (place(edge) ?: if (edge.isSide) place(DockEdge.BOTTOM) else null) ?: return false
+            AnchoredChoiceMenuPlacement.place(density, initial.viewport, initial.anchor,
+                initial.surfaceTop, labelWidth, labels.size) ?: return false
         }
         val layer = FrameLayout(context).apply {
             setOnClickListener { close() }
@@ -165,9 +189,25 @@ internal class AnchoredChoiceMenu(
         }
         panel.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         val height = bounds.bottom - bounds.top
+        // Align the selected row to its control before the first visible frame.
+        var panelTop = bounds.top
+        var initialScroll = 0
+        if (form == null) {
+            rows.measure(View.MeasureSpec.makeMeasureSpec(bounds.right - bounds.left, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val center = (initial.anchor.top + initial.anchor.bottom) / 2
+            val rowCenter = if (selected in labels.indices) {
+                rows.paddingTop + (0 until selected).sumOf { rows.getChildAt(it).measuredHeight } +
+                    rows.getChildAt(selected).measuredHeight / 2
+            } else height / 2
+            initialScroll = (rowCenter - height / 2).coerceIn(0, (rows.measuredHeight - height).coerceAtLeast(0))
+            panelTop = (center - rowCenter + initialScroll).coerceIn(
+                maxOf(initial.surfaceTop, initial.viewport.top), initial.viewport.bottom - height)
+            initialScroll = (panelTop + rowCenter - center).coerceIn(0, (rows.measuredHeight - height).coerceAtLeast(0))
+        }
         layer.addView(panel, FrameLayout.LayoutParams(bounds.right - bounds.left, height, Gravity.TOP or Gravity.LEFT).apply {
             leftMargin = bounds.left
-            topMargin = bounds.top
+            topMargin = panelTop
         })
         this.layer = layer
         this.panel = panel
@@ -204,6 +244,7 @@ internal class AnchoredChoiceMenu(
             // The actual control is the seed. Hand off its press scale before the
             // morph takes ownership so the two springs cannot fight over scale.
             AnimationSystem.settlePressScaleForMorph(anchor)
+            if (form == null) scroll.scrollTo(0, initialScroll)
             panel.alpha = 1f
             val started = LiquidMotionEngine.open(panel, origin = anchor,
                 endCornerRadiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * density, springSpec = AnimationSystem.MENU_MORPH,
@@ -211,11 +252,6 @@ internal class AnchoredChoiceMenu(
             if (!started) {
                 dismiss()
                 return@doOnLayout
-            }
-            if (selected in labels.indices) scroll.post {
-                if (this.panel === panel) {
-                    scroll.smoothScrollTo(0, (rows.getChildAt(selected).top - height / 3).coerceAtLeast(0))
-                }
             }
         }
         return true

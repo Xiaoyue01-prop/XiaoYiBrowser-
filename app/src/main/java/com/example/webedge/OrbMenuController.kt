@@ -311,6 +311,7 @@ class OrbMenuController internal constructor(
         card.alpha = 0.001f
         card.scaleX = 1f
         card.scaleY = 1f
+        card.openingDownloadInput = false
         card.acceptsInput = false
         liveCard = card
         if (edge.isSide) liveRailCover.bind(card)
@@ -328,6 +329,7 @@ class OrbMenuController internal constructor(
         var animationStarted = false
         fun finishOpening() {
             if (liveCard !== card || liveCardClosing) return
+            card.openingDownloadInput = false
             card.acceptsInput = true
             card.onHeightChanged = ::resize
             resize()
@@ -340,6 +342,7 @@ class OrbMenuController internal constructor(
             }
             if (!card.isAttachedToWindow || card.width <= 0 || card.height <= 0) return
             animationStarted = true
+            card.openingDownloadInput = true
             val started = LiquidMotionEngine.open(
                 view = card,
                 origin = mainBtn,
@@ -398,6 +401,7 @@ class OrbMenuController internal constructor(
             return
         }
         liveCardClosing = true
+        card.openingDownloadInput = false
         card.acceptsInput = false
         card.cancelGesture()
         liveHeightSpring?.cancel()
@@ -411,6 +415,7 @@ class OrbMenuController internal constructor(
 
     private fun detachLiveCard(card: LiveActivityCard) {
         if (liveCard !== card) return
+        card.openingDownloadInput = false
         card.acceptsInput = false
         card.onHeightChanged = null
         liveHeightSpring?.cancel()

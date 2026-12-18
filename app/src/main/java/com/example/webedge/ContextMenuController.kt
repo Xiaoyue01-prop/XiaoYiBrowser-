@@ -317,7 +317,7 @@ class ContextMenuController(
     }
 
     /**
-     * Menu kính bung ngay phía trên [anchor] (viên thuốc địa chỉ), căn giữa theo điểm chạm [rawX] (toạ độ màn hình),
+     * Menu kính bung tại [anchor] (viên thuốc địa chỉ), căn giữa theo điểm chạm [rawX] (toạ độ màn hình),
      * cùng kiểu và cùng animation morph với menu giữ lâu.
      */
     fun showAboveView(anchor: View, rawX: Float, actions: List<Action>, backdrop: BlurTarget) {
@@ -325,13 +325,13 @@ class ContextMenuController(
         val rootLoc = IntArray(2).also { root.getLocationOnScreen(it) }
         val anchorLoc = IntArray(2).also { anchor.getLocationOnScreen(it) }
         touchX = rawX - rootLoc[0]
-        touchY = (anchorLoc[1] - rootLoc[1]).toFloat()
+        touchY = anchorLoc[1] - rootLoc[1] + anchor.height / 2f
         // The parent remains sharp; only the pixels sampled by this menu are blurred.
-        show(actions, placeAbove = true, menuBackdrop = backdrop)
+        show(actions, addressHeight = anchor.height, menuBackdrop = backdrop)
     }
 
     private fun show(
-        actions: List<Action>, placeAbove: Boolean = false,
+        actions: List<Action>, addressHeight: Int = 0,
         imageTarget: VisualImageCapture.Target? = null,
         menuBackdrop: BlurTarget = blurTarget,
         onQr: (List<String>) -> Unit = {}
@@ -459,12 +459,13 @@ class ContextMenuController(
                 visibleRows.map { it.measuredHeight }, list.paddingTop + scroll.paddingBottom, dp(1) * 3
             ) else Int.MAX_VALUE
             val height = minOf(panel.height, maxHeight, sixRowsHeight, (root.height - dp(24)).coerceAtLeast(1))
-            val rawLeft = if (placeAbove) touchX - width / 2f else (touchX - dp(24))
+            val rawLeft = if (addressHeight > 0) touchX - width / 2f else (touchX - dp(24))
             val x = rawLeft.toInt().coerceIn(dp(12), (root.width - width - dp(12)).coerceAtLeast(dp(12)))
             val gap = dp(10)
             val below = touchY.toInt() + gap
-            val y = if (placeAbove) {
-                (touchY.toInt() - height - gap).coerceAtLeast(dp(12))
+            val y = if (addressHeight > 0) {
+                (touchY.toInt() + addressHeight / 2 - height)
+                    .coerceIn(dp(12), (root.height - height - dp(12)).coerceAtLeast(dp(12)))
             } else if (below + height > root.height - dp(12)) {
                 (touchY.toInt() - height - gap).coerceAtLeast(dp(12))
             } else below

@@ -147,7 +147,7 @@ class FindBarController(
         return container
     }
 
-    fun open(origin: View?) {
+    fun open(origin: View?, source: android.graphics.RectF? = null) {
         if (isShown) return
         closing = false
         LiquidMotionEngine.cancel(container)
@@ -155,7 +155,7 @@ class FindBarController(
         // can remain visible/touchable over FindBar during the IME animation.
         isShown = true
         container.visibility = View.VISIBLE
-        if (origin == null) {
+        if (origin == null && source == null) {
             LiquidMotionEngine.enter(container, 16f, GlassSystem.Preset.FIND_BAR.radiusDp, LiquidMotionEngine.Preset.CAPSULE)
         } else {
             container.alpha = 0f
@@ -163,7 +163,7 @@ class FindBarController(
                 openingLayout = null
                 if (isShown) {
                     container.alpha = 1f
-                    LiquidMotionEngine.open(container, origin = origin,
+                    LiquidMotionEngine.open(container, origin = origin, originRect = source,
                         endCornerRadiusPx = dp(GlassSystem.Preset.FIND_BAR.radiusDp).toFloat(),
                         glass = container.getChildAt(0), contentViews = { listOf(bar) },
                         preset = LiquidMotionEngine.Preset.CAPSULE, followLayout = true)

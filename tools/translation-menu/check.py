@@ -22,10 +22,13 @@ class TranslationMenu(unittest.TestCase):
         self.assertIn('makeSenseNebula(animated = true)',sense)
     def test_banner_choices(self):
         self.assertIn('GlassSystem.createBannerCard(activity, blurTarget, d, GlassSystem.isDarkPage())',m)
-        self.assertIn('choice(if (isPageTranslated()) "Xem bản gốc" else "Dịch trang web", onPageTranslate)',m)
+        self.assertIn('choice(if (isPageTranslated()) "Xem bản gốc" else "Dịch trang web") { onPageTranslate() }',m)
         self.assertIn('choice("Dịch màn hình", onScreenTranslate)',m)
         self.assertIn('host.web === target && target.url == url',m)
-        self.assertIn('BrowserLockPolicy.allowBrowserWindow(activity)) action()',m)
+        self.assertIn('BrowserLockPolicy.allowBrowserWindow(activity)) action(source)',m)
+        click = m.split('fun choice(label:', 1)[1].split('val webChoice', 1)[0]
+        self.assertLess(click.index('boundsOnScreen(it)'), click.index('dismissTranslationBanner()'))
+        self.assertIn('showFromBanner(source, heading, labels, onChoice)', a)
     def test_cancel_and_cleanup(self):
         self.assertIn('if (::menu.isInitialized && menu.dismissTranslationBanner()) return',a)
         for hook in ['activateTab(tab: TabManager.Tab)','onPause()','onBrowserLockPolicyChanged(enabled: Boolean)','onBrowserStartedWhileLocked()']:

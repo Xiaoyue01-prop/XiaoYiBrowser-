@@ -908,7 +908,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
         override fun toast(msg: String) = this@MainActivity.toast(msg)
         override fun load(input: String) = this@MainActivity.load(input)
-        override fun openFind(origin: View?) = findBarController.open(origin)
+        override fun openFind(source: android.graphics.RectF?) = findBarController.open(null, source)
         override fun isDesktopMode() = this@MainActivity.isDesktopMode()
         override fun toggleDesktopMode() = this@MainActivity.toggleDesktopMode()
         override fun setWebDarkMode(enabled: Boolean) = this@MainActivity.rebuildWebViewsForDarkMode()
@@ -1721,7 +1721,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var lastVideoAspect = 0f
 
     private fun createControllers() {
-        browserChoiceMenu = AnchoredChoiceMenu(root, blurTarget, d, dockEdge = { dockEdge })
+        browserChoiceMenu = AnchoredChoiceMenu(root, blurTarget, d)
         fullscreenVideoController = BrowserFullscreenController(
             activity = this,
             container = fullscreenContainer,
@@ -2056,7 +2056,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         controller.start(web)
     }
 
-    private fun requestScreenTranslate() {
+    private fun requestScreenTranslate(source: android.graphics.RectF?) {
         pageTranslate?.stop()
         if (tabManager.isPrivateMode || tabManager.getForWebView(web)?.isPrivate != false ||
             (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0 || isLockUiActive()) {
@@ -2092,7 +2092,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         val heading = "Live Translate sang tiếng Việt"
         val labels = ScreenTranslateController.scripts
-        // The translation banner has closed. Prefer the page menu button that launched it.
+        if (source != null && browserChoiceMenu?.showFromBanner(source, heading, labels, onChoice) == true) return
+        // Compact fallback if the original banner location is no longer usable.
         val anchors = if (dockEdge.isSide) listOf(toolbar.pageMenuBtn, menuBtn, toolbar.sideSearchButton)
             else listOf(toolbar.pageMenuBtn, urlPillFrame, menuBtn)
         if (anchors.none { it.alpha >= .5f && browserChoiceMenu?.show(it, heading, labels, 0, onChoice) == true }) {
