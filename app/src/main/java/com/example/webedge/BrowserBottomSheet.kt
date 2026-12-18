@@ -269,6 +269,7 @@ class BrowserBottomSheet(
         }
 
         val detents = BrowserSheetMotion.SheetDetents(floating, scrim, ::dp) { closing }
+        detents.scroll = primaryScroll
         BrowserSheetMotion.bindDragZone(dragZone, surface, scrim, detents, ::animateClose)
 
         ViewCompat.setOnApplyWindowInsetsListener(windowRoot) { _, insets ->

@@ -7,6 +7,7 @@ import android.graphics.drawable.ColorDrawable
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
@@ -26,10 +27,10 @@ internal object BrowserSheetMotion {
      * Sheet luôn được layout ở chiều cao đầy đủ; nấc thấp hơn chỉ là dịch xuống translationY,
      * nên nội dung luôn phủ kín surface và cuộn tới tận mép dưới của khung nổi.
      */
-    private val DETENT_FRACTIONS = floatArrayOf(0.44f, 0.75f, 1f)
-    private val SHORT_LANDSCAPE_DETENTS = floatArrayOf(0.56f, 0.80f, 1f)
+    private val DETENT_FRACTIONS = floatArrayOf(0.48f, 0.75f, 1f)
+    private val SHORT_LANDSCAPE_DETENTS = floatArrayOf(0.64f, 0.80f, 1f)
     private const val LOW_DETENT = 0
-    private const val DEFAULT_DETENT = 1
+    private const val DEFAULT_DETENT = 0
     private const val FULL_DETENT = 2
     private const val FLING_PROJECTION_S = 0.2f
     private const val RUBBER_BAND = GlassSystem.Drag.RUBBER
@@ -47,6 +48,17 @@ internal object BrowserSheetMotion {
         private var restOffset = 0f
         private var shown = false
         private var dragging = false
+        private var scrollBasePadding = 0
+
+        /**
+         * Danh sách/ScrollView chính của sheet (nếu có). Nội dung vẫn tràn tới mép dưới của surface,
+         * padding đáy chỉ để dòng cuối cuộn được vào vùng nhìn thấy khi sheet đang ở nấc thấp.
+         */
+        var scroll: ViewGroup? = null
+            set(value) {
+                field = value
+                scrollBasePadding = value?.paddingBottom ?: 0
+            }
 
         init {
             surface.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
@@ -58,6 +70,14 @@ internal object BrowserSheetMotion {
         }
 
         private fun fullHeight() = surface.height.coerceAtLeast(1).toFloat()
+
+        private fun applyScrollPadding(offset: Float) {
+            val view = scroll ?: return
+            val bottom = scrollBasePadding + frame.contentBottomInset + offset.toInt()
+            if (view.paddingBottom != bottom) {
+                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom)
+            }
+        }
 
         private fun offsetOf(i: Int): Float {
             val height = fullHeight()
@@ -71,6 +91,7 @@ internal object BrowserSheetMotion {
             val oldBottomInset = frame.contentBottomInset
             imeVisible = frame.applyInsets(insets)
             val bottomChanged = oldBottomInset != frame.contentBottomInset
+            if (bottomChanged && !dragging) applyScrollPadding(restOffset)
             // Bàn phím hiện: bung hết cỡ để ô nhập không bị che.
             if (shown && !dragging && !isClosing()) {
                 if (imeVisible && index != FULL_DETENT) {
@@ -87,6 +108,7 @@ internal object BrowserSheetMotion {
                 shown = true
                 index = if (imeVisible) FULL_DETENT else DEFAULT_DETENT
                 restOffset = offsetOf(index)
+                applyScrollPadding(restOffset)
                 AnimationSystem.spring(surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS)
                 AnimationSystem.fade(scrim, SCRIM_ALPHA, AnimationSystem.SETTLE)
             }
@@ -115,6 +137,7 @@ internal object BrowserSheetMotion {
         private fun moveTo(i: Int, velocity: Float) {
             index = i
             restOffset = offsetOf(i)
+            applyScrollPadding(restOffset)
             AnimationSystem.spring(
                 surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS, velocity
             )
