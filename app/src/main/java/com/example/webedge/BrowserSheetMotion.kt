@@ -23,21 +23,20 @@ internal object BrowserSheetMotion {
 
     /**
      * Các nấc chiều cao của sheet, tính theo tỉ lệ phần sheet lộ ra trên màn hình (1 = cao hết cỡ).
-     * Sheet luôn được layout ở chiều cao đầy đủ; nấc thấp hơn chỉ là dịch xuống translationY kèm
-     * padding đáy bù lại, nên nội dung vẫn cuộn tới mép dưới của khung nổi.
+     * Sheet luôn được layout ở chiều cao đầy đủ; nấc thấp hơn chỉ là dịch xuống translationY,
+     * nên nội dung luôn phủ kín surface và cuộn tới tận mép dưới của khung nổi.
      */
-    private val DETENT_FRACTIONS = floatArrayOf(0.44f, 0.48f, 0.75f, 1f)
-    private val SHORT_LANDSCAPE_DETENTS = floatArrayOf(0.56f, 0.64f, 0.80f, 1f)
+    private val DETENT_FRACTIONS = floatArrayOf(0.44f, 0.75f, 1f)
+    private val SHORT_LANDSCAPE_DETENTS = floatArrayOf(0.56f, 0.80f, 1f)
     private const val LOW_DETENT = 0
     private const val DEFAULT_DETENT = 1
-    private const val FULL_DETENT = 3
+    private const val FULL_DETENT = 2
     private const val FLING_PROJECTION_S = 0.2f
     private const val RUBBER_BAND = GlassSystem.Drag.RUBBER
 
     /** Quản lý các nấc chiều cao + vị trí nghỉ của một sheet (dùng chung cho popup, overlay và sheet công cụ). */
     class SheetDetents(
         private val frame: FloatingSheetFrame,
-        private val content: View,
         private val scrim: View,
         private val dp: (Int) -> Int,
         private val isClosing: () -> Boolean
@@ -53,10 +52,7 @@ internal object BrowserSheetMotion {
             surface.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
                 if (shown && !dragging && !isClosing() && bottom - top != oldBottom - oldTop) {
                     val offset = offsetOf(index)
-                    if (offset != restOffset) {
-                        applyPadding(offset)
-                        moveTo(index, 0f)
-                    }
+                    if (offset != restOffset) moveTo(index, 0f)
                 }
             }
         }
@@ -71,20 +67,13 @@ internal object BrowserSheetMotion {
             return (height - maxOf(height * fractions[i], minVisibleHeight.toFloat())).coerceAtLeast(0f)
         }
 
-        private fun applyPadding(offset: Float) {
-            val bottom = frame.contentBottomInset + offset.toInt()
-            if (content.paddingBottom != bottom) content.setPadding(0, 0, 0, bottom)
-        }
-
         fun onInsets(insets: WindowInsetsCompat) {
             val oldBottomInset = frame.contentBottomInset
             imeVisible = frame.applyInsets(insets)
             val bottomChanged = oldBottomInset != frame.contentBottomInset
-            if (bottomChanged) applyPadding(if (dragging) 0f else restOffset)
             // Bàn phím hiện: bung hết cỡ để ô nhập không bị che.
             if (shown && !dragging && !isClosing()) {
                 if (imeVisible && index != FULL_DETENT) {
-                    applyPadding(0f)
                     moveTo(FULL_DETENT, 0f)
                 } else if (bottomChanged && offsetOf(index) != restOffset) {
                     moveTo(index, 0f)
@@ -98,7 +87,6 @@ internal object BrowserSheetMotion {
                 shown = true
                 index = if (imeVisible) FULL_DETENT else DEFAULT_DETENT
                 restOffset = offsetOf(index)
-                applyPadding(restOffset)
                 AnimationSystem.spring(surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS)
                 AnimationSystem.fade(scrim, SCRIM_ALPHA, AnimationSystem.SETTLE)
             }
@@ -117,9 +105,6 @@ internal object BrowserSheetMotion {
 
         internal fun hold() { dragging = true }
 
-        /** Bắt đầu kéo: bỏ phần padding bù để nội dung không hụt đáy khi sheet đang bung lên. */
-        internal fun beginDrag() = applyPadding(0f)
-
         internal fun scrimAlphaFor(translation: Float): Float {
             val lowest = offsetOf(LOW_DETENT)
             val span = (fullHeight() - lowest).coerceAtLeast(1f)
@@ -132,7 +117,7 @@ internal object BrowserSheetMotion {
             restOffset = offsetOf(i)
             AnimationSystem.spring(
                 surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS, velocity
-            ) { applyPadding(restOffset) }
+            )
             AnimationSystem.fade(scrim, SCRIM_ALPHA, AnimationSystem.SETTLE)
         }
 
@@ -170,7 +155,6 @@ internal object BrowserSheetMotion {
     ) {
         var downY = 0f
         var startTranslation = 0f
-        var dragging = false
         var tracker: VelocityTracker? = null
 
         dragZone.setOnTouchListener { _, event ->
@@ -178,7 +162,6 @@ internal object BrowserSheetMotion {
                 MotionEvent.ACTION_DOWN -> {
                     downY = event.rawY
                     startTranslation = sheet.translationY
-                    dragging = false
                     tracker?.recycle()
                     tracker = VelocityTracker.obtain().also { it.addMovement(event) }
                     detents.hold()
@@ -187,10 +170,6 @@ internal object BrowserSheetMotion {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     tracker?.addMovement(event)
-                    if (!dragging) {
-                        dragging = true
-                        detents.beginDrag()
-                    }
                     val raw = startTranslation + (event.rawY - downY)
                     // Kéo vượt nấc cao nhất thì có lực cản, không cho sheet bay lên khỏi vị trí hết cỡ.
                     sheet.translationY = if (raw < 0f) raw * RUBBER_BAND else raw

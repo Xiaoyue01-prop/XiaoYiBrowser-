@@ -2,7 +2,6 @@ package com.example.webedge
 
 import android.content.Context
 import android.graphics.Outline
-import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -14,36 +13,26 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
     private val surfaceParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
         topMargin = dp(TOP_GAP_DP)
     }
-    private var content: View? = null
-    private val contentClip = Rect()
     var contentBottomInset = 0
         private set
     val contentBottom: Int get() = bottom - contentBottomInset
 
     val surface: FrameLayout = object : FrameLayout(context) {
-        override fun setTranslationY(translationY: Float) {
-            if (this.translationY == translationY) return
-            super.setTranslationY(translationY)
-            invalidateOutline()
-            updateContentClip()
-        }
-
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            updateContentClip()
+            invalidateOutline()
         }
     }.apply {
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
-                // Detents translate the surface without resizing its children on every spring frame.
-                // Round the part actually inside the safe area, including its bottom edge.
-                val bottom = (view.height - view.translationY.coerceAtLeast(0f)).toInt()
-                if (view.width <= 0 || bottom <= 0) {
+                // Round the entire surface at full height. Detents only shift the surface by
+                // translationY; the off-screen bottom is clipped by the window, not this outline.
+                if (view.width <= 0 || view.height <= 0) {
                     outline.setEmpty()
                     return
                 }
-                val radius = minOf(dp(CORNER_RADIUS_DP).toFloat(), view.width / 2f, bottom / 2f)
-                outline.setRoundRect(0, 0, view.width, bottom, radius)
+                val radius = minOf(dp(CORNER_RADIUS_DP).toFloat(), view.width / 2f, view.height / 2f)
+                outline.setRoundRect(0, 0, view.width, view.height, radius)
             }
         }
         clipToOutline = true
@@ -59,20 +48,7 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
     }
 
     fun setContent(view: View) {
-        content = view
         surface.addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-    }
-
-    private fun updateContentClip() {
-        val child = content ?: return
-        if (contentBottomInset == 0) {
-            child.clipBounds = null
-            return
-        }
-        // Follow the translated surface during a drag/spring without resizing its WebView or list.
-        val edge = (surface.height - contentBottomInset - surface.translationY).toInt().coerceIn(0, surface.height)
-        contentClip.set(0, 0, surface.width, edge)
-        child.clipBounds = contentClip
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -97,7 +73,6 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         val systemControls = maxOf(cutout.bottom, navigationButtons, ime.bottom)
         val bottom = if (systemControls > 0) systemControls + dp(GAP_DP) else 0
         contentBottomInset = (maxOf(bars.bottom, gestures.bottom) + dp(GAP_DP) - bottom).coerceAtLeast(0)
-        updateContentClip()
         val top = bars.top + dp(TOP_GAP_DP)
         val lp = layoutParams as LayoutParams
         if (lp.leftMargin != side || lp.rightMargin != side || lp.bottomMargin != bottom) {

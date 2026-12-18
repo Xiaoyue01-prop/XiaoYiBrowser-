@@ -288,7 +288,7 @@ class PopupWindowController(
         }
 
         // --- Kéo xuống để đóng ---
-        val detents = BrowserSheetMotion.SheetDetents(floating, sheetView, scrimView, ::dp) { closing }
+        val detents = BrowserSheetMotion.SheetDetents(floating, scrimView, ::dp) { closing }
         BrowserSheetMotion.bindDragZone(dragZone, surface, scrimView, detents, ::animateClose)
 
         // --- Cửa sổ: trong suốt, toàn màn hình, tự lo vùng thanh hệ thống và bàn phím ---

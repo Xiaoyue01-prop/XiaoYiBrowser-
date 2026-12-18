@@ -107,16 +107,10 @@ class BrowserBottomSheet(
             ?.takeIf { it is ScrollView || it is ListView } as? ViewGroup
         val floating = FloatingSheetFrame(activity, ::dp)
 
-        // The controls sample a separate content target. Fade only the overflowing
-        // content at the safe bottom so its cutoff blends into the same sheet surface.
-        val contentTarget = if (primaryScroll == null) BlurTarget(activity) else object : BlurTarget(activity) {
-            override fun getTopFadingEdgeStrength() = 0f
-            override fun getBottomFadingEdgeStrength() =
-                if (floating.contentBottomInset > 0 && primaryScroll.canScrollVertically(1)) 1f else 0f
-        }.apply {
+        // The controls sample a separate content target. The sheet's own rounded outline clips
+        // the overflowing content at the bottom edge; no bottom fade is applied.
+        val contentTarget = BlurTarget(activity).apply {
             setWillNotDraw(false)
-            isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength(dp(18))
         }
 
         // Cửa sổ của sheet: BlurTarget chứa lớp tối + sheet; hộp thoại kính nằm cạnh nó để blur lấy đúng nền.
@@ -274,7 +268,7 @@ class BrowserBottomSheet(
             (lastChild as? ViewGroup)?.clipToPadding = false
         }
 
-        val detents = BrowserSheetMotion.SheetDetents(floating, sheet, scrim, ::dp) { closing }
+        val detents = BrowserSheetMotion.SheetDetents(floating, scrim, ::dp) { closing }
         BrowserSheetMotion.bindDragZone(dragZone, surface, scrim, detents, ::animateClose)
 
         ViewCompat.setOnApplyWindowInsetsListener(windowRoot) { _, insets ->
