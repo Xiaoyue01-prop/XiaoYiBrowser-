@@ -1,7 +1,9 @@
 package com.example.webedge
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Outline
+import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -29,7 +31,38 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
             surface.invalidateOutline()
         }
 
+    /** Viền kính Summit (cùng GlassRimDrawable với thanh địa chỉ, nút, menu): vạch mảnh + ánh sáng chéo. */
+    private val rim: Drawable = GlassSystem.createBorder(
+        CORNER_RADIUS_DP, context.resources.displayMetrics.density, GlassSystem.isDarkPage()
+    )
+
+    /** Đáy nhìn thấy của thẻ, dùng chung cho outline cắt nội dung và viền kính để hai thứ luôn khớp nhau. */
+    private fun shellBottom(view: View): Int {
+        val shift = view.translationY.coerceIn(0f, slideLimit)
+        return (view.height - contentBottomInset - shift).toInt()
+    }
+
     val surface: FrameLayout = object : FrameLayout(context) {
+        init {
+            rim.callback = this
+        }
+
+        override fun verifyDrawable(who: Drawable): Boolean = who === rim || super.verifyDrawable(who)
+
+        override fun invalidateOutline() {
+            super.invalidateOutline()
+            // Đáy thẻ đổi (kéo giữa các nấc, bàn phím, vùng an toàn) thì viền phải vẽ lại theo.
+            invalidate()
+        }
+
+        override fun onDrawForeground(canvas: Canvas) {
+            super.onDrawForeground(canvas)
+            val bottom = shellBottom(this)
+            if (width <= 0 || bottom <= 0) return
+            rim.setBounds(0, 0, width, bottom)
+            rim.draw(canvas)
+        }
+
         override fun setTranslationY(translationY: Float) {
             if (this.translationY == translationY) return
             super.setTranslationY(translationY)
@@ -45,10 +78,9 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
             override fun getOutline(view: View, outline: Outline) {
                 // Đáy khung bo tròn nằm đúng mép màn hình khi sheet ở giữa các nấc; quá nấc thấp
                 // nhất thì giữ nguyên hình dạng và để cả khối trượt ra ngoài.
-                val shift = view.translationY.coerceIn(0f, slideLimit)
                 // Khung phủ kín màn hình; đáy thẻ được nâng lên đúng bằng vùng an toàn (contentBottomInset)
                 // nên khi kéo tụt xuống thẻ trượt thẳng ra khỏi màn hình, không bị cắt ở giữa chừng.
-                val bottom = (view.height - contentBottomInset - shift).toInt()
+                val bottom = shellBottom(view)
                 if (view.width <= 0 || bottom <= 0) {
                     outline.setEmpty()
                     return
