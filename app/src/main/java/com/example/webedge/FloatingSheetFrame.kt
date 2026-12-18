@@ -84,18 +84,10 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         val gestures = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-        val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
-        val tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement())
-        val systemGestures = insets.getInsets(WindowInsetsCompat.Type.systemGestures())
-        // Insets can report a tappable bottom on gesture navigation too. The Back
-        // gesture zones extend past any bar/cutout/mandatory inset on at least one side.
-        val hasBackGesture = systemGestures.left > maxOf(bars.left, gestures.left) ||
-            systemGestures.right > maxOf(bars.right, gestures.right)
         val side = maxOf(bars.left, bars.right, gestures.left, gestures.right, ime.left, ime.right) + dp(GAP_DP)
-        val navigationButtons = if (hasBackGesture) 0 else tappable.bottom
-        // Đáy sheet luôn nằm trên thanh điều hướng / vạch cử chỉ / bàn phím, cách một khoảng hở.
-        val systemControls = maxOf(bars.bottom, gestures.bottom, cutout.bottom, navigationButtons, ime.bottom)
-        val bottom = systemControls + dp(GAP_DP)
+        // Đáy khung nổi đúng bằng chiều cao vùng an toàn dưới cùng (thanh điều hướng/vạch cử chỉ),
+        // nội dung bị cắt tại đó như các app khác. Khi có bàn phím thì nằm ngay trên bàn phím.
+        val bottom = if (ime.bottom > bars.bottom) ime.bottom + dp(GAP_DP) else bars.bottom
         contentBottomInset = 0
         val top = bars.top + dp(TOP_GAP_DP)
         val lp = layoutParams as LayoutParams
