@@ -20,7 +20,7 @@ internal object BrowserSheetMotion {
     const val HEADER_HEIGHT_DP = 69 // tay nắm (13dp) + thanh tiêu đề (56dp)
     private const val CLOSE_FALLBACK_MS = 900L
     private const val DISMISS_DISTANCE_DP = 120
-    private const val EXIT_OFFSET_DP = 40
+    private const val EXIT_OFFSET_DP = 120
 
     /**
      * Các nấc chiều cao của sheet, tính theo tỉ lệ phần sheet lộ ra trên màn hình (1 = cao hết cỡ).
@@ -64,12 +64,17 @@ internal object BrowserSheetMotion {
             surface.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
                 if (shown && !dragging && !isClosing() && bottom - top != oldBottom - oldTop) {
                     val offset = offsetOf(index)
+                    syncSlideLimit()
                     if (offset != restOffset) moveTo(index, 0f)
                 }
             }
         }
 
         private fun fullHeight() = surface.height.coerceAtLeast(1).toFloat()
+
+        private fun syncSlideLimit() {
+            frame.slideLimit = offsetOf(LOW_DETENT)
+        }
 
         private fun applyScrollPadding(offset: Float) {
             val view = scroll ?: return
@@ -91,7 +96,10 @@ internal object BrowserSheetMotion {
             val oldBottomInset = frame.contentBottomInset
             imeVisible = frame.applyInsets(insets)
             val bottomChanged = oldBottomInset != frame.contentBottomInset
-            if (bottomChanged && !dragging) applyScrollPadding(restOffset)
+            if (bottomChanged && !dragging) {
+                syncSlideLimit()
+                applyScrollPadding(restOffset)
+            }
             // Bàn phím hiện: bung hết cỡ để ô nhập không bị che.
             if (shown && !dragging && !isClosing()) {
                 if (imeVisible && index != FULL_DETENT) {
@@ -108,6 +116,7 @@ internal object BrowserSheetMotion {
                 shown = true
                 index = if (imeVisible) FULL_DETENT else DEFAULT_DETENT
                 restOffset = offsetOf(index)
+                syncSlideLimit()
                 applyScrollPadding(restOffset)
                 AnimationSystem.spring(surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS)
                 AnimationSystem.fade(scrim, SCRIM_ALPHA, AnimationSystem.SETTLE)
