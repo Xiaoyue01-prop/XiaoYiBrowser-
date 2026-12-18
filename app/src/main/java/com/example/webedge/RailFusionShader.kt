@@ -58,7 +58,8 @@ half4 main(float2 p) {
 
     float2 normal = shell.yz / max(slope, 0.22);
     float railRadius = min(min(railShape.z, railShape.w), max(railCorner, density));
-    float band = min(16.0 * density, 0.68 * mix(railRadius, min(searchShape.z, searchShape.w), weight));
+    // 32% of the local radius, capped proportionally for larger surfaces.
+    float band = min(7.53 * density, 0.32 * mix(railRadius, min(searchShape.z, searchShape.w), weight));
     half4 glass = shadeGlass(p, normal, max(depth, 0.0), band, 0.0, float2(1.0));
     half rim = rimTint.a * half(1.0 - smoothstep(0.5 * density, 1.25 * density, depth));
     glass = mix(glass, half4(rimTint.rgb, 1.0), rim);

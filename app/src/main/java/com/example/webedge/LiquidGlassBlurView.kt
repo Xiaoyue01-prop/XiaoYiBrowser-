@@ -309,7 +309,8 @@ half4 main(float2 p) {
     float2 arc = max(q, 0.0);
     float arcLength = length(arc);
     float depth = corner - arcLength - min(max(q.x, q.y), 0.0);
-    float band = min(16.0 * density, 0.68 * min(min(h.x,h.y), max(corner, density)));
+    // 32% of the local radius, capped proportionally for larger surfaces.
+    float band = min(7.53 * density, 0.32 * min(min(h.x,h.y), max(corner, density)));
     if (depth < 0.0) {
         if (clipContour > 0.5) return half4(0.0);
         return backdrop.eval(p);
