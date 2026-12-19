@@ -611,7 +611,7 @@ internal class MenuController(
 
     /** Deep links from the in-app Live Activity card (not from Android notifications). */
     fun showLiveDownloads() = browserTools.showDownloads()
-    fun showLiveFootball() = footballSheet.show()
+    fun showLiveFootball(eventKey: String) = footballSheet.show(eventKey)
     fun showSelectedTranslation(text: String, language: String? = null) = linguaSheet.showSmartAction(text, language)
     fun showSelectedCurrency(text: String) = linguaSheet.showSmartAction(text, currency = true)
     fun showSelectedUnit(text: String) = linguaSheet.showUnit(text)
@@ -1285,7 +1285,7 @@ internal class MenuController(
             AnimationSystem.press(row, Constants.PRESS_SCALE_ROW)
             panel.body.addView(InlineHelp.wrap(row, title, InlineHelp.text(activity, description)), LinearLayout.LayoutParams(-1, -2))
         }
-        entry("LiveSense", "Tỷ số bóng đá trực tiếp", Icons.FOOTBALL) { footballSheet.show() }
+        entry("LiveSense", "Lịch đấu, giải đấu và đội theo dõi", Icons.FOOTBALL) { footballSheet.show() }
         entry("LinguaSense", "Quản lý model ngôn ngữ đã tải", Icons.TRANSLATE) { linguaSheet.showModels() }
         if (canOpenEcho()) {
             entry("Dư âm", "Tìm trong lịch sử duyệt web trên máy", Icons.HISTORY) { echoSheet.show() }

@@ -364,7 +364,7 @@ class FootballLiveService : Service() {
 
     private fun shutDown() {
         loop?.cancel()
-        LiveEventHub.removeWhere { it.kind == LiveKind.FOOTBALL }
+        LiveEventHub.removeWhere { it.kind == LiveKind.FOOTBALL && it.key.startsWith("fb:") }
         lastNotif.keys.toList().forEach { manager.cancel(liveId(it)) }
         lastNotif.clear(); lastEvents.clear(); lastStatus.clear(); lastSig.clear(); lastPostAt.clear()
         stopForeground(STOP_FOREGROUND_REMOVE)

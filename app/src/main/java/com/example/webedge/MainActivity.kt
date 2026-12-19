@@ -1889,6 +1889,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         menu.sideRailView = toolbar.sideRailView
         menu.coverView = urlPillFrame
         setupOrbMenu()
+        LiveSenseStore(this).restorePins()
     }
 
     /** Lắng nghe insets hệ thống và nút Back. */
@@ -3304,7 +3305,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onOpenLive = { event ->
                 when (event.kind) {
                     LiveKind.DOWNLOAD -> menu.showLiveDownloads()
-                    LiveKind.FOOTBALL -> menu.showLiveFootball()
+                    LiveKind.FOOTBALL -> menu.showLiveFootball(event.key)
                     LiveKind.READER -> openReader(null)
                     LiveKind.READER_AUDIO -> openReaderAudio(event)
                     LiveKind.VIDEO, LiveKind.MUSIC -> currentWebMedia(event)?.let { runWebMediaAction(it, "reveal") }
