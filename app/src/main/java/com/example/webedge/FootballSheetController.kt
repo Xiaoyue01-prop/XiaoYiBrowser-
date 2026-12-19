@@ -24,7 +24,7 @@ import androidx.core.view.doOnLayout
 import androidx.core.widget.doAfterTextChanged
 import java.time.LocalDate
 
-/** One shared sheet with a fixed segmented control and a scrolling section body. */
+/** One shared sheet with the segmented control and section body in the same scroll. */
 internal class FootballSheetController(
     private val activity: Activity,
     private val density: Float,
@@ -84,10 +84,6 @@ internal class FootballSheetController(
         private var groupIndex = 0
         private var input: EditText? = null
         private val body = column().apply { setPadding(dp(16), dp(4), dp(16), dp(18)) }
-        private val scroll = ScrollView(activity).apply {
-            isVerticalScrollBarEnabled = false
-            addView(body, FrameLayout.LayoutParams(-1, -2))
-        }
         private val control = GlassSystem.SegmentedControl(
             context = activity,
             density = density,
@@ -99,16 +95,26 @@ internal class FootballSheetController(
             trackFill = GlassSystem.createSegmentedTrack(28, density, GlassSystem.isDarkPage())
         ) { index -> changeSection(Section.entries[index]) }
 
-        val content = column().apply {
+        private val scroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            addView(column().apply {
+                clipChildren = false
+                clipToPadding = false
+                addView(control.view, LinearLayout.LayoutParams(-1, dp(48)).apply {
+                    marginStart = dp(16)
+                    marginEnd = dp(16)
+                    topMargin = dp(6)
+                    bottomMargin = dp(8)
+                })
+                addView(body, LinearLayout.LayoutParams(-1, -2))
+            }, FrameLayout.LayoutParams(-1, -2))
+        }
+
+        val content = FrameLayout(activity).apply {
             isFocusableInTouchMode = true
             clipChildren = false
-            addView(control.view, LinearLayout.LayoutParams(-1, dp(48)).apply {
-                marginStart = dp(16)
-                marginEnd = dp(16)
-                topMargin = dp(6)
-                bottomMargin = dp(8)
-            })
-            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            // BrowserBottomSheet uses its first child for detent-aware scroll padding.
+            addView(scroll, FrameLayout.LayoutParams(-1, -1))
             requestFocus()
         }
 
@@ -356,7 +362,10 @@ internal class FootballSheetController(
                     render()
                 }
             }
-            body.addBlock(chooser)
+            body.addView(chooser, LinearLayout.LayoutParams(-2, dp(46)).apply {
+                gravity = Gravity.START
+                bottomMargin = dp(8)
+            })
 
             val bar = row()
             val mode = button("${competitionView.label} ▾")
