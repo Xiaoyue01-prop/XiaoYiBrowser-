@@ -1,5 +1,8 @@
 package com.example.webedge
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.res.ColorStateList
 import android.graphics.Rect
@@ -13,19 +16,23 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.view.animation.LinearInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.OneShotPreDrawListener
 import androidx.core.view.doOnLayout
+import androidx.core.view.doOnPreDraw
 import androidx.core.widget.doAfterTextChanged
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
@@ -68,9 +75,7 @@ internal class FootballSheetController(
             onPageToneChanged = open::applyPageTone,
             onChromeReady = { chrome ->
                 open.bindTitle(chrome.titleView)
-                chrome.closeButton.setOnClickListener {
-                    if (open.hasCompetitionDetail() || !open.back()) sheet.dismiss()
-                }
+                chrome.closeButton.setOnClickListener { open.closeFromButton() }
             },
             onCloseRequest = open::back
         )
@@ -100,10 +105,16 @@ internal class FootballSheetController(
         private var competitionView: LiveSenseCompetitionView? = null
         private val competitionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private var competitionLoad: Job? = null
+        private var competitionNavigation: Job? = null
+        private var competitionListScrollY = 0
+        private var competitionFade: ValueAnimator? = null
+        private var competitionLayout: OneShotPreDrawListener? = null
+        private var outgoingBody: LinearLayout? = null
         private var sheetTitle: TextView? = null
         private var offlineTitle: CharSequence? = null
         private var input: EditText? = null
-        private val body = column().apply { setPadding(dp(16), dp(4), dp(16), dp(18)) }
+        private fun createBody() = column().apply { setPadding(dp(16), dp(4), dp(16), dp(18)) }
+        private var body = createBody()
         private val control = GlassSystem.SegmentedControl(
             context = activity,
             density = density,
@@ -115,19 +126,21 @@ internal class FootballSheetController(
             trackFill = GlassSystem.createSegmentedTrack(28, density, GlassSystem.isDarkPage())
         ) { index -> changeSection(Section.entries[index]) }
 
+        private val scrollColumn = column().apply {
+            clipChildren = false
+            clipToPadding = false
+            addView(control.view, LinearLayout.LayoutParams(-1, dp(48)).apply {
+                marginStart = dp(16)
+                marginEnd = dp(16)
+                topMargin = dp(6)
+                bottomMargin = dp(8)
+            })
+            addView(body, LinearLayout.LayoutParams(-1, -2))
+        }
+
         private val scroll = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
-            addView(column().apply {
-                clipChildren = false
-                clipToPadding = false
-                addView(control.view, LinearLayout.LayoutParams(-1, dp(48)).apply {
-                    marginStart = dp(16)
-                    marginEnd = dp(16)
-                    topMargin = dp(6)
-                    bottomMargin = dp(8)
-                })
-                addView(body, LinearLayout.LayoutParams(-1, -2))
-            }, FrameLayout.LayoutParams(-1, -2))
+            addView(scrollColumn, FrameLayout.LayoutParams(-1, -2))
         }
 
         val content = FrameLayout(activity).apply {
@@ -169,19 +182,35 @@ internal class FootballSheetController(
 
         fun openFixture(match: SenseFixture) = changeSection(Section.SCHEDULE, match = match)
 
-        fun hasCompetitionDetail() = section == Section.COMPETITIONS && competition != null
+        fun closeFromButton() {
+            if (section == Section.COMPETITIONS) {
+                // Stop updates immediately and let the existing fade finish under the close motion.
+                competitionScope.cancel()
+                sheet.dismiss()
+            } else if (!back()) sheet.dismiss()
+        }
 
         private fun closeCompetitionDetail() {
+            competitionNavigation?.cancel()
             competitionLoad?.cancel()
             competition = null
             competitionView = null
         }
 
         fun back(): Boolean {
-            if (hasCompetitionDetail()) {
-                closeCompetitionDetail()
-                render()
-                return true
+            if (section == Section.COMPETITIONS) {
+                if (!competitionScope.isActive) return false
+                if (competition != null) {
+                    closeCompetitionDetail()
+                    showCompetitionScreen(null, competitionListScrollY, animate = true)
+                    return true
+                }
+                if (competitionNavigation?.isActive == true) {
+                    competitionNavigation?.cancel()
+                    return true
+                }
+                competitionScope.cancel()
+                return false
             }
             val current = panel ?: return false
             hideInput()
@@ -191,6 +220,7 @@ internal class FootballSheetController(
         }
 
         private fun render(focusSearch: Boolean = false) {
+            finishCompetitionFade()
             input = null
             body.removeAllViews()
             when (panel) {
@@ -207,7 +237,10 @@ internal class FootballSheetController(
             if (focusSearch) input?.let(::focusInput)
         }
 
-        fun dispose() = competitionScope.cancel()
+        fun dispose() {
+            competitionScope.cancel()
+            finishCompetitionFade()
+        }
 
         fun bindTitle(title: TextView) {
             sheetTitle = title
@@ -413,7 +446,96 @@ internal class FootballSheetController(
             }
         }
 
-        private fun renderCompetitions() {
+        private fun selectCompetition(entry: LiveSenseWorkerCompetition, view: LiveSenseCompetitionView) {
+            competitionNavigation?.cancel()
+            if (competition == entry && competitionView == view) return
+            competitionNavigation = competitionScope.launch {
+                // Leave the old screen visible while disk cache is decoded off the main thread.
+                val cached = entry.feed(view)?.let { workerCompetitions.cached(it) }
+                val opening = competition == null
+                if (opening) competitionListScrollY = scroll.scrollY
+                competitionLoad?.cancel()
+                competition = entry
+                competitionView = view
+                showCompetitionScreen(cached, scrollY = 0, animate = opening)
+            }
+        }
+
+        private fun showCompetitionScreen(cached: LiveSenseWorkerData?, scrollY: Int, animate: Boolean) {
+            finishCompetitionFade()
+            val old = body
+            val fade = animate && ValueAnimator.areAnimatorsEnabled() && old.isLaidOut && content.isAttachedToWindow
+            if (fade) {
+                val oldLocation = IntArray(2).also(old::getLocationInWindow)
+                val hostLocation = IntArray(2).also(content::getLocationInWindow)
+                val left = oldLocation[0] - hostLocation[0]
+                val top = oldLocation[1] - hostLocation[1]
+                val width = old.width
+                val height = old.height
+                scrollColumn.removeView(old)
+                body = createBody().apply { alpha = 0f }
+                scrollColumn.addView(body, LinearLayout.LayoutParams(-1, -2))
+
+                // Keep the outgoing live views in their last viewport position, below the sheet chrome.
+                old.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                content.overlay.add(old)
+                old.layout(left, top, left + width, top + height)
+                outgoingBody = old
+            } else {
+                body.removeAllViews()
+            }
+
+            renderCompetitions(cached)
+            scroll.scrollTo(0, 0)
+            if (fade || scrollY != 0) {
+                competitionLayout = content.doOnPreDraw {
+                    competitionLayout = null
+                    scroll.scrollTo(0, scrollY)
+                    if (fade) startCompetitionFade(old)
+                }
+            }
+        }
+
+        private fun startCompetitionFade(old: LinearLayout) {
+            val incoming = body
+            val hostLocation = IntArray(2).also(content::getLocationInWindow)
+            val selectorLocation = IntArray(2).also(control.view::getLocationInWindow)
+            val selectorBottom = selectorLocation[1] - hostLocation[1] + control.view.height
+            // A restored scroll position can expose the selector over part of the previous page.
+            val clipTop = (selectorBottom - old.top).coerceIn(0, old.height)
+            val clipBottom = (content.height - old.top).coerceIn(clipTop, old.height)
+            old.clipBounds = Rect(0, clipTop, old.width, clipBottom)
+            val animator = AnimationSystem.floatTimeline(0f, 1f, 170L, LinearInterpolator()).apply {
+                addUpdateListener {
+                    val progress = it.animatedValue as Float
+                    old.alpha = 1f - progress
+                    incoming.alpha = progress
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (competitionFade === animation) {
+                            competitionFade = null
+                            finishCompetitionFade()
+                        }
+                    }
+                })
+            }
+            competitionFade = animator
+            animator.start()
+        }
+
+        private fun finishCompetitionFade() {
+            competitionLayout?.removeListener()
+            competitionLayout = null
+            val animator = competitionFade
+            competitionFade = null
+            animator?.cancel()
+            body.alpha = 1f
+            outgoingBody?.let { content.overlay.remove(it) }
+            outgoingBody = null
+        }
+
+        private fun renderCompetitions(cached: LiveSenseWorkerData? = null) {
             val selected = competition
             if (selected == null) {
                 for (entry in LiveSenseWorkerCompetition.entries) {
@@ -425,9 +547,9 @@ internal class FootballSheetController(
                             setImageDrawable(PathIcon(Icons.ARROW_FORWARD, GlassSystem.pagePrimaryText()))
                         }, LinearLayout.LayoutParams(dp(20), dp(20)))
                         click(this) {
-                            competition = entry
-                            competitionView = entry.format.views.first()
-                            render()
+                            if (section == Section.COMPETITIONS && competition == null) {
+                                selectCompetition(entry, entry.format.views.first())
+                            }
                         }
                     })
                 }
@@ -440,10 +562,8 @@ internal class FootballSheetController(
             val chooser = button("${view.label} ▾")
             click(chooser) {
                 sheet.chooseMenu(chooser, selected.label, choices.map { it.label }, choices.indexOf(view)) { index ->
-                    val next = choices[index]
-                    if (next != competitionView) {
-                        competitionView = next
-                        render()
+                    if (section == Section.COMPETITIONS && competition == selected && competitionView == view) {
+                        selectCompetition(selected, choices[index])
                     }
                 }
             }
@@ -466,7 +586,8 @@ internal class FootballSheetController(
             val results = column()
             body.addView(status, LinearLayout.LayoutParams(-1, -2))
             body.addView(results, LinearLayout.LayoutParams(-1, -2))
-            loadCompetition(feed, view, status, results)
+            if (cached != null) renderWorkerData(results, view, cached)
+            loadCompetition(feed, view, status, results, cached)
         }
 
         private fun loadCompetition(
@@ -474,34 +595,33 @@ internal class FootballSheetController(
             view: LiveSenseCompetitionView,
             status: LinearLayout,
             results: LinearLayout,
-            retained: LiveSenseWorkerData? = null
+            retained: LiveSenseWorkerData?
         ) {
             competitionLoad?.cancel()
-            fun showLoading(cached: LiveSenseWorkerData?) {
-                status.removeAllViews()
-                val text = if (cached == null) "Đang tải dữ liệu…" else "Đang cập nhật · Dữ liệu đã lưu"
-                status.addBlock(message(text))
+            status.removeAllViews()
+            if (retained == null) {
+                status.addBlock(label("Đang tải dữ liệu…", 13f, secondary = true))
+                val rowHeight = if (feed == LiveSenseWorkerFeed.C1_STANDINGS) 38 else 56
+                repeat(3) {
+                    status.addView(card(View(activity).apply {
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }), LinearLayout.LayoutParams(-1, dp(rowHeight)).apply { bottomMargin = dp(6) })
+                }
             }
-            showLoading(retained)
 
             competitionLoad = competitionScope.launch {
-                val cached = retained ?: workerCompetitions.cached(feed)
-                if (retained == null && cached != null) {
-                    renderWorkerData(results, view, cached)
-                    showLoading(cached)
-                }
                 val fresh = workerCompetitions.refresh(feed)
-                status.removeAllViews()
+                if (retained == null) status.removeAllViews()
                 if (fresh != null) {
-                    if (fresh != cached) renderWorkerData(results, view, fresh)
+                    if (fresh != retained) renderWorkerData(results, view, fresh)
                 } else {
                     val text = when {
-                        cached != null -> "Không cập nhật được · Đang hiển thị dữ liệu đã lưu"
+                        retained != null -> "Không cập nhật được · Đang hiển thị dữ liệu đã lưu"
                         feed == LiveSenseWorkerFeed.C1_KNOCKOUT -> "Chưa tải được sơ đồ loại trực tiếp"
                         else -> "Không tải được dữ liệu của giải"
                     }
                     status.addBlock(message(text))
-                    status.addBlock(button("Thử lại") { loadCompetition(feed, view, status, results, cached) })
+                    status.addBlock(button("Thử lại") { loadCompetition(feed, view, status, results, retained) })
                 }
             }
         }
@@ -510,12 +630,18 @@ internal class FootballSheetController(
             results.removeAllViews()
             when (data) {
                 is LiveSenseWorkerData.Fixtures -> {
-                    val rounds = if (view == LiveSenseCompetitionView.KNOCKOUT) {
-                        data.rounds.filter {
+                    val rounds = when (view) {
+                        LiveSenseCompetitionView.GROUPS -> data.rounds.filter { affGroupStageRound.matches(it.name.trim()) }
+                        LiveSenseCompetitionView.KNOCKOUT -> data.rounds.filter {
                             it.name.trim().lowercase(Locale.ROOT) in setOf("quarter-finals", "semi-finals", "final")
                         }
-                    } else data.rounds
-                    if (rounds.isEmpty()) results.addBlock(message("Chưa có dữ liệu vòng loại trực tiếp"))
+                        else -> data.rounds
+                    }
+                    if (rounds.isEmpty()) {
+                        val empty = if (view == LiveSenseCompetitionView.GROUPS) "Chưa có dữ liệu vòng bảng"
+                            else "Chưa có dữ liệu vòng loại trực tiếp"
+                        results.addBlock(message(empty))
+                    }
                     for (round in rounds) {
                         results.addBlock(label(round.name, 14f, bold = true))
                         for (match in round.matches) {
@@ -647,6 +773,7 @@ internal class FootballSheetController(
         }
     }
 
+    private val affGroupStageRound = Regex("""Group Stage(?:\s*-\s*[1-9][0-9]*)?""", RegexOption.IGNORE_CASE)
     private val competitionDateFormat = DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm", Locale.forLanguageTag("vi"))
 
     private fun dp(value: Int) = (value * density + .5f).toInt()
