@@ -3,6 +3,7 @@ const CACHE_TTL = 24 * 60 * 60;
 
 const routes = new Map([
   ['/fixtures', { leagueId: 24, season: 2024, normalize: normalizeFixtures }],
+  ['/fixtures/c1', { upstreamPath: '/fixtures', leagueId: 2, season: 2024, normalize: normalizeC1Knockout }],
   ['/standings', { leagueId: 2, season: 2024, normalize: normalizeStandings }],
 ]);
 
@@ -31,7 +32,7 @@ export default {
     const { leagueId, season, normalize } = route;
     let data;
     try {
-      const upstreamUrl = new URL(url.pathname, API_ORIGIN);
+      const upstreamUrl = new URL(route.upstreamPath ?? url.pathname, API_ORIGIN);
       upstreamUrl.search = new URLSearchParams({ league: String(leagueId), season: String(season) });
       const upstream = await fetch(upstreamUrl, {
         headers: { Accept: 'application/json', 'x-apisports-key': apiKey },
@@ -109,7 +110,7 @@ function scorePair(pair) {
   return { home: pair.home, away: pair.away };
 }
 
-function normalizeFixtures(entries, leagueId, season) {
+function normalizeFixtures(entries, leagueId, season, readTeam = teamDetails) {
   const rounds = new Map();
   const ids = new Set();
   for (const item of entries) {
@@ -125,8 +126,8 @@ function normalizeFixtures(entries, leagueId, season) {
       id: fixture.id,
       kickoff: fixture.date,
       status: fixture.status.short,
-      home: teamDetails(item.teams?.home),
-      away: teamDetails(item.teams?.away),
+      home: readTeam(item.teams?.home),
+      away: readTeam(item.teams?.away),
       score: scorePair(item.goals),
       penalties: item.score?.penalty == null ? null : scorePair(item.score.penalty),
     };
@@ -134,6 +135,36 @@ function normalizeFixtures(entries, leagueId, season) {
     rounds.get(round).push(match);
   }
   return { rounds: Array.from(rounds, ([round, matches]) => ({ round, matches })) };
+}
+
+const c1Stages = new Map([
+  ['knockout round play-offs', 'playoff'],
+  ['knockout phase play-offs', 'playoff'],
+  ['knockout play-offs', 'playoff'],
+  ['round of 16', 'round_of_16'],
+  ['quarter-finals', 'quarter_final'],
+  ['semi-finals', 'semi_final'],
+  ['final', 'final'],
+]);
+
+function c1Stage(round) {
+  return typeof round === 'string' ? c1Stages.get(round.trim().toLowerCase()) : undefined;
+}
+
+function normalizeC1Knockout(entries, leagueId, season) {
+  const knockout = entries.filter(item => {
+    checkLeague(item?.league, leagueId, season);
+    requireData(nonBlank(item.league.round));
+    return c1Stage(item.league.round) !== undefined;
+  });
+  const { rounds } = normalizeFixtures(knockout, leagueId, season, team => {
+    // An unnamed slot from the provider stays unknown until a real team ID is supplied.
+    if (team === null || (team && (team.id === null || team.id === 0))) return null;
+    requireData(Number.isSafeInteger(team?.id) && team.id > 0);
+    return teamDetails(team);
+  });
+  requireData(rounds.length > 0);
+  return { rounds: rounds.map(round => ({ ...round, stage: c1Stage(round.round) })) };
 }
 
 function normalizeStandings(entries, leagueId, season) {

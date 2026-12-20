@@ -66,7 +66,12 @@ internal class FootballSheetController(
                 if (page === open) page = null
             },
             onPageToneChanged = open::applyPageTone,
-            onChromeReady = { open.bindTitle(it.titleView) },
+            onChromeReady = { chrome ->
+                open.bindTitle(chrome.titleView)
+                chrome.closeButton.setOnClickListener {
+                    if (open.hasCompetitionDetail() || !open.back()) sheet.dismiss()
+                }
+            },
             onCloseRequest = open::back
         )
         if (!sheet.isShowing) {
@@ -91,7 +96,8 @@ internal class FootballSheetController(
         private var returnToSearch = false
         private var teamQuery = ""
         private var matchQuery = ""
-        private var competition = LiveSenseWorkerCompetition.C1
+        private var competition: LiveSenseWorkerCompetition? = null
+        private var competitionView: LiveSenseCompetitionView? = null
         private val competitionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private var competitionLoad: Job? = null
         private var sheetTitle: TextView? = null
@@ -151,7 +157,7 @@ internal class FootballSheetController(
 
         private fun changeSection(next: Section, focusTeamSearch: Boolean = false, match: SenseFixture? = null) {
             hideInput()
-            if (next != Section.COMPETITIONS) competitionLoad?.cancel()
+            if (next != Section.COMPETITIONS) closeCompetitionDetail()
             section = next
             syncTitle()
             fixture = match
@@ -163,7 +169,20 @@ internal class FootballSheetController(
 
         fun openFixture(match: SenseFixture) = changeSection(Section.SCHEDULE, match = match)
 
+        fun hasCompetitionDetail() = section == Section.COMPETITIONS && competition != null
+
+        private fun closeCompetitionDetail() {
+            competitionLoad?.cancel()
+            competition = null
+            competitionView = null
+        }
+
         fun back(): Boolean {
+            if (hasCompetitionDetail()) {
+                closeCompetitionDetail()
+                render()
+                return true
+            }
             val current = panel ?: return false
             hideInput()
             panel = if (current == Panel.MATCH && returnToSearch) Panel.MATCH_SEARCH else null
@@ -396,13 +415,34 @@ internal class FootballSheetController(
 
         private fun renderCompetitions() {
             val selected = competition
-            val choices = LiveSenseWorkerCompetition.entries
-            val chooser = button("${selected.label} ▾")
+            if (selected == null) {
+                for (entry in LiveSenseWorkerCompetition.entries) {
+                    body.addBlock(card(row()).apply {
+                        setPadding(dp(12), dp(6), dp(12), dp(6))
+                        minimumHeight = dp(48)
+                        addView(label(entry.label, 15f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(ImageView(activity).apply {
+                            setImageDrawable(PathIcon(Icons.ARROW_FORWARD, GlassSystem.pagePrimaryText()))
+                        }, LinearLayout.LayoutParams(dp(20), dp(20)))
+                        click(this) {
+                            competition = entry
+                            competitionView = entry.format.views.first()
+                            render()
+                        }
+                    })
+                }
+                return
+            }
+
+            subheading(selected.label)
+            val view = requireNotNull(competitionView)
+            val choices = selected.format.views
+            val chooser = button("${view.label} ▾")
             click(chooser) {
-                sheet.chooseMenu(chooser, "Giải đấu", choices.map { it.label }, selected.ordinal) { index ->
+                sheet.chooseMenu(chooser, selected.label, choices.map { it.label }, choices.indexOf(view)) { index ->
                     val next = choices[index]
-                    if (next != competition) {
-                        competition = next
+                    if (next != competitionView) {
+                        competitionView = next
                         render()
                     }
                 }
@@ -411,17 +451,27 @@ internal class FootballSheetController(
                 gravity = Gravity.START
                 bottomMargin = dp(8)
             })
-            body.addBlock(label(selected.heading, 14f, bold = true))
+            // Neither current feed contains named group tables. The AFF round labels are fixture labels.
+            val feed = selected.feed(view)
+            if (feed == null) {
+                competitionLoad?.cancel()
+                body.addBlock(message("Chưa có dữ liệu thống kê"))
+                return
+            }
+            if (feed == LiveSenseWorkerFeed.AFF_FIXTURES && view == LiveSenseCompetitionView.GROUPS) {
+                body.addBlock(label("Lịch và kết quả theo vòng", 14f, bold = true))
+            }
 
             val status = column()
             val results = column()
             body.addView(status, LinearLayout.LayoutParams(-1, -2))
             body.addView(results, LinearLayout.LayoutParams(-1, -2))
-            loadCompetition(selected, status, results)
+            loadCompetition(feed, view, status, results)
         }
 
         private fun loadCompetition(
-            selected: LiveSenseWorkerCompetition,
+            feed: LiveSenseWorkerFeed,
+            view: LiveSenseCompetitionView,
             status: LinearLayout,
             results: LinearLayout,
             retained: LiveSenseWorkerData? = null
@@ -435,50 +485,42 @@ internal class FootballSheetController(
             showLoading(retained)
 
             competitionLoad = competitionScope.launch {
-                val cached = retained ?: workerCompetitions.cached(selected)
+                val cached = retained ?: workerCompetitions.cached(feed)
                 if (retained == null && cached != null) {
-                    renderWorkerData(results, cached)
+                    renderWorkerData(results, view, cached)
                     showLoading(cached)
                 }
-                val fresh = workerCompetitions.refresh(selected)
+                val fresh = workerCompetitions.refresh(feed)
                 status.removeAllViews()
                 if (fresh != null) {
-                    if (fresh != cached) renderWorkerData(results, fresh)
+                    if (fresh != cached) renderWorkerData(results, view, fresh)
                 } else {
-                    val text = if (cached == null) "Không tải được dữ liệu của giải"
-                        else "Không cập nhật được · Đang hiển thị dữ liệu đã lưu"
+                    val text = when {
+                        cached != null -> "Không cập nhật được · Đang hiển thị dữ liệu đã lưu"
+                        feed == LiveSenseWorkerFeed.C1_KNOCKOUT -> "Chưa tải được sơ đồ loại trực tiếp"
+                        else -> "Không tải được dữ liệu của giải"
+                    }
                     status.addBlock(message(text))
-                    status.addBlock(button("Thử lại") { loadCompetition(selected, status, results, cached) })
+                    status.addBlock(button("Thử lại") { loadCompetition(feed, view, status, results, cached) })
                 }
             }
         }
 
-        private fun renderWorkerData(results: LinearLayout, data: LiveSenseWorkerData) {
+        private fun renderWorkerData(results: LinearLayout, view: LiveSenseCompetitionView, data: LiveSenseWorkerData) {
             results.removeAllViews()
             when (data) {
                 is LiveSenseWorkerData.Fixtures -> {
-                    val dateTime = DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm", Locale.forLanguageTag("vi"))
-                    val zone = ZoneId.systemDefault()
-                    data.rounds.forEach { round ->
+                    val rounds = if (view == LiveSenseCompetitionView.KNOCKOUT) {
+                        data.rounds.filter {
+                            it.name.trim().lowercase(Locale.ROOT) in setOf("quarter-finals", "semi-finals", "final")
+                        }
+                    } else data.rounds
+                    if (rounds.isEmpty()) results.addBlock(message("Chưa có dữ liệu vòng loại trực tiếp"))
+                    for (round in rounds) {
                         results.addBlock(label(round.name, 14f, bold = true))
-                        round.matches.forEach { match ->
-                            val details = mutableListOf(match.kickoff.atZoneSameInstant(zone).format(dateTime))
-                            when (match.status) {
-                                "PST" -> details.add("Hoãn")
-                                "CANC" -> details.add("Hủy")
-                                "ABD" -> details.add("Bỏ dở")
-                            }
-                            results.addBlock(card(column()).apply {
-                                setPadding(dp(12), dp(9), dp(12), dp(9))
-                                addView(label("${match.home} – ${match.away}", 14f, bold = true))
-                                if (match.score.home != null && match.score.away != null) {
-                                    addView(label("${match.score.home} – ${match.score.away}", 14f, bold = true))
-                                }
-                                val penalties = match.penalties
-                                if (penalties?.home != null && penalties.away != null) {
-                                    details.add("Luân lưu ${penalties.home} – ${penalties.away}")
-                                }
-                                addView(label(details.joinToString(" · "), 12f, secondary = true))
+                        for (match in round.matches) {
+                            results.addBlock(competitionCard().apply {
+                                addMatch(match)
                             })
                         }
                     }
@@ -494,7 +536,51 @@ internal class FootballSheetController(
                         )
                     }
                 }
+                is LiveSenseWorkerData.Knockout -> for (round in data.rounds) {
+                    results.addBlock(label(round.stage.label, 14f, bold = true))
+                    for (tie in round.ties()) {
+                        val first = tie.legs.first()
+                        results.addBlock(competitionCard().apply {
+                            if (tie.legs.size == 1) {
+                                addMatch(first)
+                            } else {
+                                addView(label(matchName(first), 14f, bold = true))
+                                tie.aggregate?.let { addView(label("Tổng tỉ số ${scoreText(it)}", 14f, bold = true)) }
+                                tie.legs.forEachIndexed { index, match ->
+                                    val leg = if (tie.legs.size == 2 && round.stage != LiveSenseKnockoutStage.FINAL)
+                                        if (index == 0) "Lượt đi" else "Lượt về"
+                                    else "Trận"
+                                    addMatch(match, leg)
+                                }
+                            }
+                        })
+                    }
+                }
             }
+        }
+
+        private fun competitionCard() = card(column()).apply { setPadding(dp(12), dp(9), dp(12), dp(9)) }
+
+        private fun matchName(match: LiveSenseWorkerData.Match) =
+            "${match.home?.name ?: "CXD"} – ${match.away?.name ?: "CXD"}"
+
+        private fun scoreText(score: LiveSenseWorkerData.Score): String? =
+            if (score.home != null && score.away != null) "${score.home} – ${score.away}" else null
+
+        private fun LinearLayout.addMatch(match: LiveSenseWorkerData.Match, leg: String? = null) {
+            val score = scoreText(match.score)
+            val heading = listOfNotNull(leg, matchName(match), score.takeIf { leg != null }).joinToString(" · ")
+            addView(label(heading, if (leg == null) 14f else 13f, bold = leg == null))
+            if (leg == null && score != null) addView(label(score, 14f, bold = true))
+            val zone = ZoneId.systemDefault()
+            val details = mutableListOf(match.kickoff.atZoneSameInstant(zone).format(competitionDateFormat))
+            when (match.status) {
+                "PST" -> details.add("Hoãn")
+                "CANC" -> details.add("Hủy")
+                "ABD" -> details.add("Bỏ dở")
+            }
+            match.penalties?.let(::scoreText)?.let { details.add("Luân lưu $it") }
+            addView(label(details.joinToString(" · "), 12f, secondary = true))
         }
 
         private fun tableRow(
@@ -560,6 +646,8 @@ internal class FootballSheetController(
             }
         }
     }
+
+    private val competitionDateFormat = DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm", Locale.forLanguageTag("vi"))
 
     private fun dp(value: Int) = (value * density + .5f).toInt()
     private fun column() = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }

@@ -163,3 +163,51 @@ test('missing secret is reported without an upstream call', async t => {
   assert.deepEqual(await result.json(), { error: 'football_api_unavailable' });
   assert.deepEqual(outbound, []);
 });
+
+test('C1 knockout reads fixed C1 fixtures, keeps only knockout rounds and preserves unknown slots', async t => {
+  const c1Url = 'https://v3.football.api-sports.io/fixtures?league=2&season=2024';
+  const c1Fixture = (id, round, teams = { home, away }) => ({
+    ...fixture(id, round, 'FT', { home: 2, away: 1 }),
+    league: { id: 2, season: 2024, round },
+    teams,
+  });
+  const c1Fixtures = [
+    c1Fixture(50, 'Play-offs'),
+    c1Fixture(51, 'League Stage - 1'),
+    c1Fixture(52, 'Knockout Round Play-offs'),
+    c1Fixture(53, 'Round of 16'),
+    c1Fixture(54, 'Quarter-finals'),
+    c1Fixture(55, 'Semi-finals'),
+    c1Fixture(56, 'Final', { home: { id: null, name: null }, away }),
+  ];
+  let responded = false;
+  const { worker, read, outbound } = setup(t, request => {
+    if (request.url === c1Url) {
+      if (!responded) {
+        responded = true;
+        return payload(c1Fixtures.slice(0, 2));
+      }
+      return payload(c1Fixtures);
+    }
+    return request.url === FIXTURES_URL ? payload(fixtures) : payload(standings);
+  });
+  assert.equal((await read('/fixtures/c1?league=24')).status, 400);
+  assert.equal((await read('/fixtures/c1')).status, 502);
+  const knockout = await read('/fixtures/c1');
+  assert.equal(knockout.status, 200);
+  const body = await knockout.json();
+  assert.equal(body.leagueId, 2);
+  assert.equal(body.season, 2024);
+  assert.deepEqual(body.rounds.map(round => [round.stage, round.matches[0].id]), [
+    ['playoff', 52], ['round_of_16', 53], ['quarter_final', 54], ['semi_final', 55], ['final', 56],
+  ]);
+  assert.equal(body.rounds.at(-1).matches[0].home, null);
+  assert.deepEqual(await (await read('/fixtures/c1')).json(), body);
+  assert.equal((await (await read('/fixtures')).json()).leagueId, 24);
+  assert.equal((await (await read('/standings')).json()).standings[0].rank, 1);
+  assert.deepEqual(outbound.map(request => request.url), [c1Url, c1Url, FIXTURES_URL, STANDINGS_URL]);
+  assert.ok(outbound.every(request => request.secretMatches));
+  const { default: cache } = await worker.getCaches();
+  const stored = await cache.match(ORIGIN + '/_live-sense-cache/v1/fixtures/c1');
+  assert.equal(stored?.headers.get('cache-control'), 'public, max-age=86400');
+});

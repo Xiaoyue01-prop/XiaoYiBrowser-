@@ -16,7 +16,7 @@ require(googleWebClientId.isEmpty() || googleWebClientId.matches(Regex("[A-Za-z0
 }
 
 val liveSenseWorkerBaseUrl = providers.gradleProperty("summitLiveSenseWorkerBaseUrl")
-    .orElse("https://summlt-llve-sense-experiment.cestmalune.workers.dev")
+    .orElse("https://summit-live-sense-experiment.cestmalune.workers.dev")
     .get()
     .trim()
 val liveSenseWorkerOrigin = URI(liveSenseWorkerBaseUrl)
