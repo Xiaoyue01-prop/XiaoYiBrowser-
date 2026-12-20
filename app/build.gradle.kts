@@ -1,3 +1,4 @@
+import java.net.URI
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -12,6 +13,17 @@ val googleWebClientId = providers.gradleProperty("summitGoogleWebClientId")
     .trim()
 require(googleWebClientId.isEmpty() || googleWebClientId.matches(Regex("[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com"))) {
     "Set summitGoogleWebClientId to the Google OAuth Web Client ID."
+}
+
+val liveSenseWorkerBaseUrl = providers.gradleProperty("summitLiveSenseWorkerBaseUrl")
+    .orElse("https://summlt-llve-sense-experiment.cestmalune.workers.dev")
+    .get()
+    .trim()
+val liveSenseWorkerOrigin = URI(liveSenseWorkerBaseUrl)
+require(liveSenseWorkerOrigin.scheme == "https" && !liveSenseWorkerOrigin.host.isNullOrBlank() &&
+    liveSenseWorkerOrigin.rawUserInfo == null && liveSenseWorkerOrigin.rawQuery == null &&
+    liveSenseWorkerOrigin.rawFragment == null && liveSenseWorkerOrigin.rawPath in listOf("", "/")) {
+    "Set summitLiveSenseWorkerBaseUrl to the HTTPS origin of the Live Sense Worker."
 }
 
 // Keep release credentials outside source control. Blank values count as missing.
@@ -107,6 +119,7 @@ android {
         versionCode = 8
         versionName = "1.2"
         resValue("string", "google_web_client_id", googleWebClientId)
+        resValue("string", "live_sense_worker_base_url", liveSenseWorkerBaseUrl)
     }
 
     buildFeatures {

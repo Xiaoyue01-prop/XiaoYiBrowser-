@@ -2,14 +2,13 @@ package com.example.webedge
 
 import android.app.Activity
 import android.content.res.ColorStateList
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextPaint
-import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -22,7 +21,16 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.doOnLayout
 import androidx.core.widget.doAfterTextChanged
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** One shared sheet with the segmented control and section body in the same scroll. */
 internal class FootballSheetController(
@@ -31,7 +39,8 @@ internal class FootballSheetController(
     isNight: () -> Boolean,
     foreground: Int,
     private val accent: Int,
-    private val toast: (String) -> Unit
+    private val toast: (String) -> Unit,
+    private val workerCompetitions: LiveSenseWorkerCompetitions = LiveSenseWorkerCompetitions(activity)
 ) {
     private val sheet = BrowserBottomSheet(activity, density, isNight, foreground, accent)
     private val data: LiveSenseData = LiveSenseSample
@@ -52,11 +61,18 @@ internal class FootballSheetController(
             "Live Sense",
             open.content,
             subtitle = "Dữ liệu mẫu · Offline",
-            onDismiss = { if (page === open) page = null },
+            onDismiss = {
+                open.dispose()
+                if (page === open) page = null
+            },
             onPageToneChanged = open::applyPageTone,
+            onChromeReady = { open.bindTitle(it.titleView) },
             onCloseRequest = open::back
         )
-        if (!sheet.isShowing) page = null
+        if (!sheet.isShowing) {
+            open.dispose()
+            page = null
+        }
     }
 
     private enum class Section(val label: String) {
@@ -65,10 +81,6 @@ internal class FootballSheetController(
 
     private enum class Panel { MATCH_SEARCH, MATCH, SQUAD }
     private enum class Surface { CARD, BADGE }
-    private enum class CompetitionView(val label: String) {
-        STANDINGS("BXH"), GROUPS("Vòng bảng"), KNOCKOUT("Loại trực tiếp"), STATS("Thống kê")
-    }
-
     private inner class Page(initialFixture: SenseFixture?) {
         private val today = LocalDate.now()
         private val sampleDay = store.anchor(today)
@@ -79,9 +91,11 @@ internal class FootballSheetController(
         private var returnToSearch = false
         private var teamQuery = ""
         private var matchQuery = ""
-        private var competitionIndex = 0
-        private var competitionView = CompetitionView.STANDINGS
-        private var groupIndex = 0
+        private var competition = LiveSenseWorkerCompetition.C1
+        private val competitionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        private var competitionLoad: Job? = null
+        private var sheetTitle: TextView? = null
+        private var offlineTitle: CharSequence? = null
         private var input: EditText? = null
         private val body = column().apply { setPadding(dp(16), dp(4), dp(16), dp(18)) }
         private val control = GlassSystem.SegmentedControl(
@@ -137,7 +151,9 @@ internal class FootballSheetController(
 
         private fun changeSection(next: Section, focusTeamSearch: Boolean = false, match: SenseFixture? = null) {
             hideInput()
+            if (next != Section.COMPETITIONS) competitionLoad?.cancel()
             section = next
+            syncTitle()
             fixture = match
             panel = match?.let { Panel.MATCH }
             returnToSearch = false
@@ -172,7 +188,36 @@ internal class FootballSheetController(
             if (focusSearch) input?.let(::focusInput)
         }
 
+        fun dispose() = competitionScope.cancel()
+
+        fun bindTitle(title: TextView) {
+            sheetTitle = title
+            offlineTitle = title.text
+        }
+
+        private fun syncTitle() {
+            val title = sheetTitle ?: return
+            if (!title.text.startsWith("Live Sense\n")) return
+            if (title.text.endsWith("Dữ liệu mẫu · Offline")) offlineTitle = title.text
+            val original = offlineTitle ?: return
+            if (section != Section.COMPETITIONS) {
+                title.text = original
+                return
+            }
+
+            // Change only the Live Sense subtitle and keep the shared header's styling and size.
+            val subtitleStart = "Live Sense\n".length
+            title.text = SpannableString("Live Sense\nGiải đấu").apply {
+                if (original is Spanned) {
+                    for (span in original.getSpans(subtitleStart, original.length, Any::class.java)) {
+                        setSpan(span, subtitleStart, length, original.getSpanFlags(span))
+                    }
+                }
+            }
+        }
+
         fun applyPageTone(color: Int?) {
+            syncTitle()
             control.applyPageTone(GlassSystem.isDarkPage(color), accent, GlassSystem.pageSecondaryText(color))
             fun update(view: View) {
                 when (view.tag) {
@@ -350,127 +395,115 @@ internal class FootballSheetController(
         }
 
         private fun renderCompetitions() {
-            val competition = data.competitions[competitionIndex]
-            val choices = if (competition.isCup) listOf(CompetitionView.GROUPS, CompetitionView.KNOCKOUT, CompetitionView.STATS)
-                else listOf(CompetitionView.STANDINGS, CompetitionView.STATS)
-            val chooser = button("${competition.name} ▾")
+            val selected = competition
+            val choices = LiveSenseWorkerCompetition.entries
+            val chooser = button("${selected.label} ▾")
             click(chooser) {
-                sheet.chooseMenu(chooser, "Giải đấu", data.competitions.map { it.name }, competitionIndex) { index ->
-                    competitionIndex = index
-                    competitionView = if (data.competitions[index].isCup) CompetitionView.GROUPS else CompetitionView.STANDINGS
-                    groupIndex = 0
-                    render()
+                sheet.chooseMenu(chooser, "Giải đấu", choices.map { it.label }, selected.ordinal) { index ->
+                    val next = choices[index]
+                    if (next != competition) {
+                        competition = next
+                        render()
+                    }
                 }
             }
             body.addView(chooser, LinearLayout.LayoutParams(-2, dp(46)).apply {
                 gravity = Gravity.START
                 bottomMargin = dp(8)
             })
+            body.addBlock(label(selected.heading, 14f, bold = true))
 
-            val bar = row()
-            val mode = button("${competitionView.label} ▾")
-            click(mode) {
-                sheet.chooseMenu(mode, competition.name, choices.map { it.label }, choices.indexOf(competitionView)) { index ->
-                    competitionView = choices[index]
-                    render()
+            val status = column()
+            val results = column()
+            body.addView(status, LinearLayout.LayoutParams(-1, -2))
+            body.addView(results, LinearLayout.LayoutParams(-1, -2))
+            loadCompetition(selected, status, results)
+        }
+
+        private fun loadCompetition(
+            selected: LiveSenseWorkerCompetition,
+            status: LinearLayout,
+            results: LinearLayout,
+            retained: LiveSenseWorkerData? = null
+        ) {
+            competitionLoad?.cancel()
+            fun showLoading(cached: LiveSenseWorkerData?) {
+                status.removeAllViews()
+                val text = if (cached == null) "Đang tải dữ liệu…" else "Đang cập nhật · Dữ liệu đã lưu"
+                status.addBlock(message(text))
+            }
+            showLoading(retained)
+
+            competitionLoad = competitionScope.launch {
+                val cached = retained ?: workerCompetitions.cached(selected)
+                if (retained == null && cached != null) {
+                    renderWorkerData(results, cached)
+                    showLoading(cached)
+                }
+                val fresh = workerCompetitions.refresh(selected)
+                status.removeAllViews()
+                if (fresh != null) {
+                    if (fresh != cached) renderWorkerData(results, fresh)
+                } else {
+                    val text = if (cached == null) "Không tải được dữ liệu của giải"
+                        else "Không cập nhật được · Đang hiển thị dữ liệu đã lưu"
+                    status.addBlock(message(text))
+                    status.addBlock(button("Thử lại") { loadCompetition(selected, status, results, cached) })
                 }
             }
-            bar.addView(mode)
-            if (competitionView == CompetitionView.GROUPS) {
-                val groups = competition.groups.keys.toList()
-                bar.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
-                val group = button("Bảng ${groups[groupIndex]} ▾")
-                click(group) {
-                    sheet.chooseMenu(group, "Chọn bảng", groups.map { "Bảng $it" }, groupIndex) { index ->
-                        groupIndex = index
-                        render()
+        }
+
+        private fun renderWorkerData(results: LinearLayout, data: LiveSenseWorkerData) {
+            results.removeAllViews()
+            when (data) {
+                is LiveSenseWorkerData.Fixtures -> {
+                    val dateTime = DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm", Locale.forLanguageTag("vi"))
+                    val zone = ZoneId.systemDefault()
+                    data.rounds.forEach { round ->
+                        results.addBlock(label(round.name, 14f, bold = true))
+                        round.matches.forEach { match ->
+                            val details = mutableListOf(match.kickoff.atZoneSameInstant(zone).format(dateTime))
+                            when (match.status) {
+                                "PST" -> details.add("Hoãn")
+                                "CANC" -> details.add("Hủy")
+                                "ABD" -> details.add("Bỏ dở")
+                            }
+                            results.addBlock(card(column()).apply {
+                                setPadding(dp(12), dp(9), dp(12), dp(9))
+                                addView(label("${match.home} – ${match.away}", 14f, bold = true))
+                                if (match.score.home != null && match.score.away != null) {
+                                    addView(label("${match.score.home} – ${match.score.away}", 14f, bold = true))
+                                }
+                                val penalties = match.penalties
+                                if (penalties?.home != null && penalties.away != null) {
+                                    details.add("Luân lưu ${penalties.home} – ${penalties.away}")
+                                }
+                                addView(label(details.joinToString(" · "), 12f, secondary = true))
+                            })
+                        }
                     }
                 }
-                bar.addView(group)
-            }
-            body.addBlock(bar)
-
-            when (competitionView) {
-                CompetitionView.STANDINGS -> standings(competition.standings)
-                CompetitionView.GROUPS -> standings(competition.groups.values.elementAt(groupIndex))
-                CompetitionView.KNOCKOUT -> renderKnockout(competition.knockout)
-                CompetitionView.STATS -> body.addBlock(message("Chưa có thống kê tổng hợp của giải trong bản mẫu"))
-            }
-        }
-
-        private fun standings(entries: List<SenseStanding>) {
-            tableRow("Đội", listOf("Tr", "HS", "Điểm"), header = true)
-            entries.forEachIndexed { index, item ->
-                val difference = if (item.difference > 0) "+${item.difference}" else item.difference.toString()
-                tableRow("${index + 1}. ${item.team.name}", listOf(item.played.toString(), difference, item.points.toString()))
-            }
-        }
-
-        private fun renderKnockout(matches: List<SenseKnockout>) {
-            val byId = matches.associateBy { it.id }
-            val links = matches.mapNotNull { from -> from.advancesTo?.let(byId::get)?.let { from.id to it.id } }
-            val linkedIds = links.flatMap { listOf(it.first, it.second) }.toSet()
-            val bracket = matches.filter { it.id in linkedIds }
-            if (bracket.isNotEmpty()) body.addBlock(bracketView(bracket, links))
-            matches.filterNot { it.id in linkedIds }.groupBy { it.round }.forEach { (round, fixtures) ->
-                body.addBlock(label(round, 14f, bold = true))
-                fixtures.forEach { match ->
-                    body.addBlock(card(label("${slot(match.home)} – ${slot(match.away)}", 14f).apply {
-                        setPadding(dp(12), dp(9), dp(12), dp(9))
-                    }))
-                }
-            }
-        }
-
-        private fun slot(team: SenseTeam?) = team?.name ?: "CXD"
-
-        private fun bracketView(matches: List<SenseKnockout>, links: List<Pair<String, String>>): View {
-            val rounds = matches.groupBy { it.round }
-            val boxes = mutableMapOf<String, View>()
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = dp(1).toFloat() }
-            val columns = object : LinearLayout(activity) {
-                override fun onDraw(canvas: Canvas) {
-                    super.onDraw(canvas)
-                    paint.color = GlassSystem.pageSecondaryText()
-                    for ((from, to) in links) {
-                        val source = boxes.getValue(from)
-                        val target = boxes.getValue(to)
-                        val a = Rect(source.width, source.height / 2, source.width, source.height / 2)
-                        val b = Rect(0, target.height / 2, 0, target.height / 2)
-                        offsetDescendantRectToMyCoords(source, a)
-                        offsetDescendantRectToMyCoords(target, b)
-                        val mid = (a.left + b.left) / 2f
-                        canvas.drawLine(a.left.toFloat(), a.top.toFloat(), mid, a.top.toFloat(), paint)
-                        canvas.drawLine(mid, a.top.toFloat(), mid, b.top.toFloat(), paint)
-                        canvas.drawLine(mid, b.top.toFloat(), b.left.toFloat(), b.top.toFloat(), paint)
+                is LiveSenseWorkerData.Standings -> {
+                    tableRow("Đội", listOf("Tr", "HS", "Điểm"), header = true, target = results)
+                    data.rows.forEach { entry ->
+                        val difference = if (entry.goalDifference > 0) "+${entry.goalDifference}" else entry.goalDifference.toString()
+                        tableRow(
+                            "${entry.rank}. ${entry.team}",
+                            listOf(entry.played.toString(), difference, entry.points.toString()),
+                            target = results
+                        )
                     }
                 }
-            }.apply { setWillNotDraw(false) }
-            val maxMatches = rounds.values.maxOf { it.size }
-            val lineSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, activity.resources.displayMetrics)
-            val cellHeight = maxOf(dp(64), (lineSize * 5).toInt() + dp(16))
-            rounds.entries.forEachIndexed { index, (round, fixtures) ->
-                val column = column()
-                column.addView(label(round, 13f, bold = true).apply { gravity = Gravity.CENTER })
-                fixtures.forEach { match ->
-                    val cell = FrameLayout(activity)
-                    val box = card(column()).apply {
-                        setPadding(dp(8), dp(6), dp(8), dp(6))
-                        addView(label(slot(match.home), 12f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-                        addView(label(slot(match.away), 12f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-                    }
-                    boxes[match.id] = box
-                    cell.addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
-                    column.addView(cell, LinearLayout.LayoutParams(-1, cellHeight * maxMatches / fixtures.size))
-                }
-                columns.addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                    if (index > 0) marginStart = dp(22)
-                })
             }
-            return columns
         }
 
-        private fun tableRow(name: String, values: List<String>, header: Boolean = false, note: String? = null) {
+        private fun tableRow(
+            name: String,
+            values: List<String>,
+            header: Boolean = false,
+            note: String? = null,
+            target: LinearLayout = body
+        ) {
             val entry = row().apply { setPadding(dp(8), dp(6), dp(8), dp(6)); minimumHeight = dp(38) }
             entry.addView(column().apply {
                 addView(label(name, 13f, bold = header))
@@ -480,7 +513,7 @@ internal class FootballSheetController(
                 entry.addView(label(it, 12f, bold = header).apply { gravity = Gravity.CENTER },
                     LinearLayout.LayoutParams(dp(if (values.size == 2) 58 else 41), -2))
             }
-            body.addBlock(if (header) entry else card(entry), gap = 4)
+            target.addBlock(if (header) entry else card(entry), gap = 4)
         }
 
         private fun subheading(title: String) {
