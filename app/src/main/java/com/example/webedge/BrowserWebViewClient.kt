@@ -26,7 +26,9 @@ internal interface BrowserWebViewHost {
     fun onActiveWebViewCommitVisible(view: WebView) {}
     fun onActiveDocumentAvailable(view: WebView, url: String, finished: Boolean) {}
     fun onActiveMainFrameError(view: WebView) {}
-    fun revealActivePage(view: WebView)
+    fun revealActivePage(view: WebView, url: String)
+    fun onActiveLinkRequest(view: WebView, url: String, eligibleLink: Boolean, redirect: Boolean)
+    fun onActiveLinkError(view: WebView, url: String)
     fun finishActivePage(url: String)
     val isUrlBarFocused: Boolean
     val webDarkMode: Boolean
@@ -101,7 +103,12 @@ internal class BrowserWebViewClient(
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (!request.isForMainFrame && isExternalUrlScheme(request.url.scheme)) return true
         var target = request.url.toString()
-        if (navigation.handleSpecialUrl(target, view, request.isForMainFrame && request.hasGesture())) return true
+        if (navigation.handleSpecialUrl(target, view, request.isForMainFrame && request.hasGesture())) {
+            if (request.isForMainFrame && host.isMounted(view)) {
+                host.onActiveLinkRequest(view, target, eligibleLink = false, redirect = false)
+            }
+            return true
+        }
         if (!request.isForMainFrame) return false
         var rewritten = false
         // Chỉ GET: POST/form không được tải lại bằng loadUrl mà không mất dữ liệu.
@@ -121,11 +128,21 @@ internal class BrowserWebViewClient(
                 rewritten = true
             }
         }
+        if (!host.isDestroyed && host.isMounted(view) && !host.tabs.isPrivateMode && host.tabs.tabPrivacy(view) == false) {
+            val eligible = !request.isRedirect && request.hasGesture() &&
+                request.method.equals("GET", ignoreCase = true) && hasVisibleDocument(view) && isLinkHit(view)
+            host.onActiveLinkRequest(view, target, eligible, request.isRedirect)
+        }
         if (rewritten) {
             view.loadUrl(target)
             return true
         }
         return false
+    }
+
+    private fun isLinkHit(view: WebView): Boolean = when (view.hitTestResult?.type) {
+        WebView.HitTestResult.SRC_ANCHOR_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> true
+        else -> false
     }
 
     @Deprecated("Deprecated in Java")
@@ -134,9 +151,10 @@ internal class BrowserWebViewClient(
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
         if (!request.isForMainFrame || host.isDestroyed) return
+        val failedUrl = request.url.toString()
+        if (host.isMounted(view)) host.onActiveLinkError(view, failedUrl)
         val description = error.description?.toString()
         if (PageErrors.isIgnorable(error.errorCode, description)) return
-        val failedUrl = request.url.toString()
         if (host.isMounted(view)) host.onActiveMainFrameError(view)
         echoLoads[view]?.takeIf { it.url == failedUrl }?.failed = true
         if (error.errorCode == ERROR_UNSUPPORTED_SCHEME) {
@@ -164,6 +182,7 @@ internal class BrowserWebViewClient(
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
         echoLoads[view]?.takeIf { it.url == error.url }?.failed = true
+        if (!host.isDestroyed && host.isMounted(view)) host.onActiveLinkError(view, error.url)
         handler.cancel()
     }
 
@@ -185,10 +204,12 @@ internal class BrowserWebViewClient(
 
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
         if (request.isForMainFrame && response.statusCode >= 400) {
-            echoLoads[view]?.takeIf { it.url == request.url.toString() }?.failed = true
-        }
-        if (request.isForMainFrame && response.statusCode >= 400 && !host.isDestroyed && host.isMounted(view)) {
-            host.toast("Máy chủ trả về lỗi HTTP ${response.statusCode}")
+            val url = request.url.toString()
+            echoLoads[view]?.takeIf { it.url == url }?.failed = true
+            if (!host.isDestroyed && host.isMounted(view)) {
+                host.onActiveLinkError(view, url)
+                host.toast("Máy chủ trả về lỗi HTTP ${response.statusCode}")
+            }
         }
     }
 
@@ -286,7 +307,7 @@ internal class BrowserWebViewClient(
 
     private fun revealWhenReady(view: WebView, url: String) {
         host.adaptiveReady(view, url) {
-            if (host.isMounted(view) && !host.isDestroyed) host.revealActivePage(view)
+            if (host.isMounted(view) && !host.isDestroyed) host.revealActivePage(view, url)
         }
     }
 

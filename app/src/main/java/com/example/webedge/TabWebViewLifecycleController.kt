@@ -62,6 +62,7 @@ class TabWebViewLifecycleController(
         removeEdgeBridge(view)
         if (view is SummitWebView) {
             view.beforePageNavigation = null
+            view.onReloadRequested = null
             view.onTopOverscroll = null
             view.selectionPill = null
             view.gripTouchObserver = null

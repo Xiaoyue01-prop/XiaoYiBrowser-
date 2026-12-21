@@ -260,7 +260,7 @@ internal class TabPagePresentation(
     }
 }
 
-private fun awaitWebViewFrame(view: WebView, onFrame: () -> Unit): () -> Unit {
+internal fun awaitWebViewFrame(view: WebView, onFrame: () -> Unit): () -> Unit {
     val commit = Runnable(onFrame)
     val renderCommit = Runnable { view.post(commit) }
     var registered = false

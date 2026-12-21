@@ -158,6 +158,12 @@ class SummitWebView(context: android.content.Context) : WebView(context) {
         }
     }
     internal var beforePageNavigation: ((String) -> String?)? = null
+    internal var onReloadRequested: (() -> Unit)? = null
+
+    override fun reload() {
+        onReloadRequested?.invoke()
+        super.reload()
+    }
 
     override fun loadUrl(url: String) {
         super.loadUrl(beforePageNavigation?.invoke(url) ?: url)
