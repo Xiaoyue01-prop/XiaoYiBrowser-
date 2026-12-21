@@ -165,8 +165,12 @@ class SummitWebView(context: android.content.Context) : WebView(context) {
         super.reload()
     }
 
-    override fun loadUrl(url: String) {
-        super.loadUrl(beforePageNavigation?.invoke(url) ?: url)
+    override fun loadUrl(url: String) = loadPreparedUrl(url)
+
+    internal fun loadPreparedUrl(url: String, beforeLoad: ((String) -> Unit)? = null) {
+        val target = beforePageNavigation?.invoke(url) ?: url
+        beforeLoad?.invoke(target)
+        super.loadUrl(target)
     }
 
     override fun goBack() {

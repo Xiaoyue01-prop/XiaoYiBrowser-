@@ -89,12 +89,21 @@ internal class TabPagePresentation(
         if (!readyViews.containsKey(view)) requestDocumentFrame(selection)
     }
 
-    fun locationChanged(view: WebView, url: String) {
-        val selection = active?.takeIf { it.view === view && it.url != null && view.url == url } ?: return
-        if (selection.url == url || readyViews.containsKey(view)) return
-        invalidateDocument(selection)
-        selection.url = url
-        requestDocumentFrame(selection)
+    fun locationChanged(view: WebView, url: String, checkHistoryRestore: Boolean = false) {
+        val selection = active?.takeIf { it.view === view && view.url == url } ?: return
+        if (checkHistoryRestore && !selection.covered) {
+            // An in-place history restore may not invalidate the old frame via onPageStarted.
+            if (selection.url != url) {
+                readyViews.remove(view)
+                invalidateDocument(selection)
+                selection.url = url
+            }
+            if (!readyViews.containsKey(view)) requestDocumentFrame(selection)
+        } else if (selection.url != null && selection.url != url && !readyViews.containsKey(view)) {
+            invalidateDocument(selection)
+            selection.url = url
+            requestDocumentFrame(selection)
+        }
     }
 
     fun failed(view: WebView) {
@@ -260,7 +269,7 @@ internal class TabPagePresentation(
     }
 }
 
-internal fun awaitWebViewFrame(view: WebView, onFrame: () -> Unit): () -> Unit {
+private fun awaitWebViewFrame(view: WebView, onFrame: () -> Unit): () -> Unit {
     val commit = Runnable(onFrame)
     val renderCommit = Runnable { view.post(commit) }
     var registered = false

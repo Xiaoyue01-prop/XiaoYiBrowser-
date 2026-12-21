@@ -100,7 +100,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
     private var pullRefresh: PullToRefreshController? = null
     private lateinit var pageTransition: PageTransitionController
-    private var linkNavigationFade: LinkNavigationFade? = null
+    private var webNavigationFade: WebNavigationFade? = null
     private lateinit var tabSwipe: TabSwipeController
     private lateinit var web: WebView
     private lateinit var root: FrameLayout
@@ -631,38 +631,48 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
 
+    private fun isActiveRegularWebView(view: WebView): Boolean =
+        ::web.isInitialized && web === view && !tabManager.isPrivateMode && tabManager.getForWebView(view)?.isPrivate == false
+
+    private fun canHoldPageForNavigation(view: WebView): Boolean =
+        isActiveRegularWebView(view) && !isActivityDestroyed && !isLockUiActive() &&
+            (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) == 0 &&
+            !isFullscreenVideoShowing() && !isInPictureInPictureMode && readerModeController?.isActive != true &&
+            screenTranslate?.isActive != true && !pageTransition.isRunning && !tabSwipe.isRunning &&
+            !holdsMenuTabsChrome(view) && (client.hasVisibleDocument(view) || tabPresentation.canCapture(view))
+
+    private fun holdPageForNavigation(view: WebView, url: String?, kind: WebNavigationFade.Kind) {
+        if (url != null && canHoldPageForNavigation(view)) webNavigationFade?.begin(view, url, kind)
+        else webNavigationFade?.cancel(view)
+    }
+
     private val webClientHost: BrowserWebViewHost = object : BrowserWebViewHost {
         override fun isMounted(view: WebView): Boolean = this@MainActivity::web.isInitialized && web === view
         override val requestPreferences: WebRequestPreferences get() = store.webRequestPreferences
         override val visitHistory: BrowserVisitHistory get() = store.browserVisitHistory
         override val tabs: WebViewTabState get() = requireNotNull(browserTabs)
         override val isDestroyed: Boolean get() = isActivityDestroyed
-        override fun onActiveLinkRequest(view: WebView, url: String, eligibleLink: Boolean, redirect: Boolean) {
-            val canCapture = eligibleLink && !isLockUiActive() && overlaysIdle() &&
-                (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) == 0 &&
-                contextMenuController?.isShowing != true && screenTranslate?.isActive != true &&
-                !pageTransition.isRunning && !tabSwipe.isRunning && !holdsMenuTabsChrome(view)
-            linkNavigationFade?.request(view, url, canCapture, redirect)
-        }
-        override fun onActiveLinkError(view: WebView, url: String) {
-            linkNavigationFade?.failed(view, url)
-        }
         override fun startActivePage(view: WebView, url: String) {
-            linkNavigationFade?.started(view, url)
+            webNavigationFade?.started(view, url)
             if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
             // Compare against the committed item while the new URL is still pending.
-            if (view.copyBackForwardList().currentItem?.url != url) pageTransition.remember(view)
+            if (!isActiveRegularWebView(view) && view.copyBackForwardList().currentItem?.url != url) {
+                pageTransition.remember(view)
+            }
             webMedia.reset()
             currentUrl = url
             menuTabsTrace?.mark("toolbar_model source=page_start")
-            if (linkNavigationFade?.holds(view) != true && !pageTransition.isRunning && !holdsMenuTabsChrome(view)) {
+            if (webNavigationFade?.holds(view) != true && !pageTransition.isRunning && !holdsMenuTabsChrome(view)) {
                 AnimationSystem.fade(view, 0.6f, AnimationSystem.QUICK)
             }
         }
         override fun updateActivePageHistory(url: String) {
             if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
             pageTransition.onHistoryChanged()
-            if (::tabPresentation.isInitialized) tabPresentation.locationChanged(web, url)
+            if (::tabPresentation.isInitialized) {
+                val checkRestore = webNavigationFade?.historyEntryAvailable(web, url) == true
+                tabPresentation.locationChanged(web, url, checkRestore)
+            }
             currentUrl = url
             menuTabsTrace?.mark("toolbar_model source=history")
         }
@@ -675,16 +685,17 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
         }
         override fun onActiveDocumentAvailable(view: WebView, url: String, finished: Boolean) {
-            if (!finished) linkNavigationFade?.committed(view, url)
+            if (!finished) webNavigationFade?.committed(view, url)
             if (::tabPresentation.isInitialized) tabPresentation.documentAvailable(view, url, finished)
         }
         override fun onActiveMainFrameError(view: WebView) {
             if (::tabPresentation.isInitialized) tabPresentation.failed(view)
         }
-        override fun revealActivePage(view: WebView, url: String) {
+        override fun revealActivePage(view: WebView) {
             pageEdge.injectInsets()
-            if (linkNavigationFade?.holds(view) == true) linkNavigationFade?.layoutReady(view, url)
-            else if (!holdsMenuTabsChrome(view)) AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
+            if (webNavigationFade?.holds(view) != true && !holdsMenuTabsChrome(view)) {
+                AnimationSystem.fade(view, 1f, AnimationSystem.SETTLE)
+            }
             menuTabsTrace?.mark("webview_reveal_requested")
             if (MenuTabsTrace.ENABLED) pendingLoadTrace = null
             pageTransition.onPageReady()
@@ -742,7 +753,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun adaptiveHistory(view: WebView, url: String) = adaptiveViewport.history(view, url)
         override fun adaptiveReady(view: WebView, url: String, reveal: () -> Unit) = adaptiveViewport.ready(view, url, reveal)
         override fun adaptiveForget(view: WebView) {
-            linkNavigationFade?.cancel(view)
+            webNavigationFade?.cancel(view)
             adaptiveViewport.forget(view)
         }
         override fun updateTabDescription() = this@MainActivity.updateTabDescription()
@@ -829,7 +840,21 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     }
 
-    private val client: BrowserWebViewClient = BrowserWebViewClient(webClientHost, browserNavigation)
+    private val webNavigationFadeEvents = object : WebNavigationFadeEvents {
+        override fun onRequest(view: WebView, url: String, eligibleLink: Boolean, redirect: Boolean) {
+            val canCapture = eligibleLink && canHoldPageForNavigation(view) && overlaysIdle() &&
+                contextMenuController?.isShowing != true
+            webNavigationFade?.onRequest(view, url, canCapture, redirect)
+        }
+        override fun onHandled(view: WebView) {
+            webNavigationFade?.cancel(view)
+        }
+        override fun onError(view: WebView, url: String) {
+            webNavigationFade?.failed(view, url)
+        }
+    }
+
+    private val client: BrowserWebViewClient = BrowserWebViewClient(webClientHost, browserNavigation, webNavigationFadeEvents)
 
     /** Tạo ChromeClient gắn với profile của WebView nguồn, kể cả popup đăng nhập. */
     private fun createChromeClient(owner: WebView?, isPrivateSource: () -> Boolean): WebChromeClient =
@@ -1165,7 +1190,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override fun toggleMenu() = menu.toggle()
         override fun togglePageMenu() = menu.toggle(MenuController.Kind.PAGE)
         override fun openTabSwitcher() = this@MainActivity.openTabSwitcher()
-        override fun load(input: String) = this@MainActivity.load(input)
+        override fun load(input: String) = this@MainActivity.load(input, fromAddress = true)
         override fun scheduleSuggest(query: String) = this@MainActivity.scheduleSuggest(query)
         override fun hideSuggestions() = this@MainActivity.hideSuggestions()
         override fun syncOrbMenuVisibility() = this@MainActivity.syncOrbMenuVisibility()
@@ -1273,7 +1298,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        linkNavigationFade?.cancel()
+        webNavigationFade?.cancel()
         if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
         rotationDiagnostics.mark("CONFIG_ENTER", "newConfig=${newConfig.orientation} swDp=${newConfig.screenWidthDp} shDp=${newConfig.screenHeightDp}")
         super.onConfigurationChanged(newConfig)
@@ -1461,7 +1486,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 SummitWebView(webViewContext(store.webDarkMode)).also { view ->
                     view.selectionPill = selectionPill
                     if (!tab.isPrivate) {
-                        view.onReloadRequested = { linkNavigationFade?.cancel(view) }
+                        view.onReloadRequested = {
+                            holdPageForNavigation(view, view.url, WebNavigationFade.Kind.RELOAD)
+                        }
                         view.gripTouchObserver = { owner, event ->
                             if (smartGripDelegate.isInitialized()) smartGrip.observe(owner, event)
                         }
@@ -1485,7 +1512,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             prepareWebView = privateProfileManager::applyProfile,
             configureWebView = tabConfigurator::configure,
             beforeDestroy = { view ->
-                linkNavigationFade?.cancel(view)
+                webNavigationFade?.cancel(view)
                 adaptiveViewport.forget(view)
                 if (::pageTransition.isInitialized) pageTransition.forget(view)
             }
@@ -1602,7 +1629,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
         }
         addressMenuBackdrop.addView(blurTarget, FrameLayout.LayoutParams(-1, -1))
-        linkNavigationFade = LinkNavigationFade(addressMenuBackdrop, blurTarget, handler, pageColor = { pageBg })
+        webNavigationFade = WebNavigationFade(addressMenuBackdrop, blurTarget, handler) { pageBg }
         val loadingSurface = TabLoadingSurface(this)
         addressMenuBackdrop.addView(loadingSurface, FrameLayout.LayoutParams(-1, -1))
         tabPresentation = TabPagePresentation(
@@ -1770,7 +1797,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             searchEngine = { store.searchEngine },
             repository = SuggestionRepository(),
             mutedColor = sub,
-            onOpenSuggestion = { value -> load(value); leaveEdit() }
+            onOpenSuggestion = { value -> load(value, fromAddress = true); leaveEdit() }
         )
         downloadPromptController = DownloadPromptController(
             activity = this,
@@ -1998,13 +2025,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             // Cử chỉ Back của hệ thống (vuốt từ cạnh trái/phải): trang trượt theo ngón tay như Safari.
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
-                linkNavigationFade?.cancel()
+                webNavigationFade?.cancel()
                 gripBackActive = true
                 toolbar.cancelReachMove()
                 markGripUiOwned()
                 if (screenTranslate?.isActive == true || orbController?.isLiveCardShowing == true ||
                     dockEdge.isSide && orbController?.isOpen == true || readerModeController?.isActive == true) return
-                if (pageSwipeAvailable()) {
+                if (!isActiveRegularWebView(web) && pageSwipeAvailable()) {
                     val sign = if (backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
                     pageTransition.beginSwipe(web, sign)
                 }
@@ -2020,7 +2047,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
 
             override fun handleOnBackPressed() {
-                linkNavigationFade?.cancel()
+                webNavigationFade?.cancel()
                 gripBackActive = false
                 if (!glassDialog.isShowing && browserChoiceMenu?.handleBack() == true) return
                 if (::menu.isInitialized && menu.dismissTranslationBanner(animate = true)) return
@@ -2130,14 +2157,24 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     }
 
-    private fun goBackAnimated() {
-        linkNavigationFade?.cancel()
-        if (web.canGoBack() && !pageTransition.back(web)) web.goBack()
-    }
+    private fun goBackAnimated() = navigateHistory(-1)
 
-    private fun goForwardAnimated() {
-        linkNavigationFade?.cancel()
-        if (web.canGoForward() && !pageTransition.forward(web)) web.goForward()
+    private fun goForwardAnimated() = navigateHistory(1)
+
+    private fun navigateHistory(offset: Int) {
+        webNavigationFade?.cancel()
+        val back = offset < 0
+        val canNavigate = if (back) web.canGoBack() else web.canGoForward()
+        if (!canNavigate) return
+        if (isActiveRegularWebView(web)) {
+            val history = web.copyBackForwardList()
+            val index = history.currentIndex + offset
+            val url = if (index in 0 until history.size) history.getItemAtIndex(index)?.url else null
+            holdPageForNavigation(web, url, WebNavigationFade.Kind.HISTORY)
+        } else if (if (back) pageTransition.back(web) else pageTransition.forward(web)) {
+            return
+        }
+        if (back) web.goBack() else web.goForward()
     }
 
     /** Nạp trang đầu: link từ app khác, tab đã lưu hoặc trạng thái WebView được khôi phục. */
@@ -2326,7 +2363,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 readPage = { web.url?.let { BrowserActionExecutor.Page(it, web.title) } },
                 searchEngine = { store.searchEngine },
                 ensureBookmark = { title, url -> store.ensureBookmark(title, url) },
-                navigate = ::loadNetworkUrl,
+                navigate = { loadNetworkUrl(it) },
                 openReader = { openReader(null) },
                 followContent = { menu.showNotifyForActivePage() }
             ),
@@ -2338,18 +2375,26 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun toUrl(input: String): String = UrlUtils.toUrl(input, store.searchEngine)
 
-    private fun load(input: String) {
+    private fun load(input: String, fromAddress: Boolean = false) {
         if (input.isBlank()) {
             listeningOpen = null
             return
         }
-        loadNetworkUrl(toUrl(input))
+        loadNetworkUrl(toUrl(input), fromAddress)
     }
 
-    private fun loadNetworkUrl(url: String) {
-        linkNavigationFade?.cancel()
+    private fun loadNetworkUrl(url: String, fromAddress: Boolean = false) {
         listeningOpen = null
-        web.loadUrl(HttpsFirst.upgrade(web, url) ?: url)
+        val target = HttpsFirst.upgrade(web, url) ?: url
+        val addressWeb = web as? SummitWebView
+        if (fromAddress && addressWeb != null) {
+            addressWeb.loadPreparedUrl(target) {
+                holdPageForNavigation(addressWeb, it, WebNavigationFade.Kind.ADDRESS)
+            }
+        } else {
+            webNavigationFade?.cancel()
+            web.loadUrl(target)
+        }
     }
 
     private val tabConfigHost: TabWebViewConfigHost = object : TabWebViewConfigHost {
@@ -2423,7 +2468,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun onTabPagePresented(target: WebView) {
         if (isActivityDestroyed || target !== web) return
-        linkNavigationFade?.presented(target)
+        webNavigationFade?.presented(target)
         val canvas = pageBackgrounds[target]?.color ?: initialPageTone(target.url)
         GlassSystem.setPageBackground(canvas, window.decorView, resetPillSample = true)
         topFadeController.solidTop = topFadeController.recordedColor(target)
@@ -2467,7 +2512,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         browserChoiceMenu?.dismiss()
         contextMenuController?.closeVisual()
         contextMenuController?.dismiss(false)
-        linkNavigationFade?.cancel()
+        webNavigationFade?.cancel()
         if (::pageTransition.isInitialized) pageTransition.cancelNow()
         val previous = if (::web.isInitialized) web else null
         if (previous != null && tab.webView !== previous) selectionPill.close()
@@ -2788,7 +2833,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onBrowserLockPolicyChanged(enabled: Boolean) {
-        if (enabled) linkNavigationFade?.cancel()
+        if (enabled) webNavigationFade?.cancel()
         screenTranslate?.stop()
         pageTranslate?.stop()
         if (::menu.isInitialized) menu.dismissTranslationBanner()
@@ -2835,7 +2880,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) linkNavigationFade?.cancel()
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) webNavigationFade?.cancel()
         if (smartGripDelegate.isInitialized()) {
             smartGrip.observeWindowTouch(ev.actionMasked)
             if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -3046,7 +3091,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onPause() {
-        linkNavigationFade?.cancel()
+        webNavigationFade?.cancel()
         if (MenuTabsTrace.ENABLED) closeChromeTrace()
         if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
         gripResumed = false
@@ -3375,7 +3420,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onDestroy() {
-        linkNavigationFade?.cancel()
+        webNavigationFade?.cancel()
         if (MenuTabsTrace.ENABLED) closeChromeTrace()
         dockRecheck?.removeListener()
         dockRecheck = null

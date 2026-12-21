@@ -26,9 +26,7 @@ internal interface BrowserWebViewHost {
     fun onActiveWebViewCommitVisible(view: WebView) {}
     fun onActiveDocumentAvailable(view: WebView, url: String, finished: Boolean) {}
     fun onActiveMainFrameError(view: WebView) {}
-    fun revealActivePage(view: WebView, url: String)
-    fun onActiveLinkRequest(view: WebView, url: String, eligibleLink: Boolean, redirect: Boolean)
-    fun onActiveLinkError(view: WebView, url: String)
+    fun revealActivePage(view: WebView)
     fun finishActivePage(url: String)
     val isUrlBarFocused: Boolean
     val webDarkMode: Boolean
@@ -68,10 +66,18 @@ internal interface BrowserNavigationHost {
     fun requestHttpAuth(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?)
 }
 
+/** Optional notifications to the active tab's navigation fade. */
+internal interface WebNavigationFadeEvents {
+    fun onRequest(view: WebView, url: String, eligibleLink: Boolean, redirect: Boolean)
+    fun onHandled(view: WebView)
+    fun onError(view: WebView, url: String)
+}
+
 /** WebViewClient dùng chung cho mọi tab của trình duyệt. */
 internal class BrowserWebViewClient(
     private val host: BrowserWebViewHost,
-    private val navigation: BrowserNavigationHost
+    private val navigation: BrowserNavigationHost,
+    private val fadeEvents: WebNavigationFadeEvents? = null
 ) : WebViewClient() {
 
     /** Lần tải lỗi gần nhất của mỗi WebView: để các onPageFinished sau lỗi không ghi lịch sử. */
@@ -105,7 +111,7 @@ internal class BrowserWebViewClient(
         var target = request.url.toString()
         if (navigation.handleSpecialUrl(target, view, request.isForMainFrame && request.hasGesture())) {
             if (request.isForMainFrame && host.isMounted(view)) {
-                host.onActiveLinkRequest(view, target, eligibleLink = false, redirect = false)
+                fadeEvents?.onHandled(view)
             }
             return true
         }
@@ -128,10 +134,11 @@ internal class BrowserWebViewClient(
                 rewritten = true
             }
         }
-        if (!host.isDestroyed && host.isMounted(view) && !host.tabs.isPrivateMode && host.tabs.tabPrivacy(view) == false) {
+        if (fadeEvents != null && !host.isDestroyed && host.isMounted(view) &&
+            !host.tabs.isPrivateMode && host.tabs.tabPrivacy(view) == false) {
             val eligible = !request.isRedirect && request.hasGesture() &&
                 request.method.equals("GET", ignoreCase = true) && hasVisibleDocument(view) && isLinkHit(view)
-            host.onActiveLinkRequest(view, target, eligible, request.isRedirect)
+            fadeEvents.onRequest(view, target, eligible, request.isRedirect)
         }
         if (rewritten) {
             view.loadUrl(target)
@@ -152,7 +159,7 @@ internal class BrowserWebViewClient(
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
         if (!request.isForMainFrame || host.isDestroyed) return
         val failedUrl = request.url.toString()
-        if (host.isMounted(view)) host.onActiveLinkError(view, failedUrl)
+        if (host.isMounted(view)) fadeEvents?.onError(view, failedUrl)
         val description = error.description?.toString()
         if (PageErrors.isIgnorable(error.errorCode, description)) return
         if (host.isMounted(view)) host.onActiveMainFrameError(view)
@@ -182,7 +189,7 @@ internal class BrowserWebViewClient(
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
         echoLoads[view]?.takeIf { it.url == error.url }?.failed = true
-        if (!host.isDestroyed && host.isMounted(view)) host.onActiveLinkError(view, error.url)
+        if (!host.isDestroyed && host.isMounted(view)) fadeEvents?.onError(view, error.url)
         handler.cancel()
     }
 
@@ -207,7 +214,7 @@ internal class BrowserWebViewClient(
             val url = request.url.toString()
             echoLoads[view]?.takeIf { it.url == url }?.failed = true
             if (!host.isDestroyed && host.isMounted(view)) {
-                host.onActiveLinkError(view, url)
+                fadeEvents?.onError(view, url)
                 host.toast("Máy chủ trả về lỗi HTTP ${response.statusCode}")
             }
         }
@@ -307,7 +314,7 @@ internal class BrowserWebViewClient(
 
     private fun revealWhenReady(view: WebView, url: String) {
         host.adaptiveReady(view, url) {
-            if (host.isMounted(view) && !host.isDestroyed) host.revealActivePage(view, url)
+            if (host.isMounted(view) && !host.isDestroyed) host.revealActivePage(view)
         }
     }
 
