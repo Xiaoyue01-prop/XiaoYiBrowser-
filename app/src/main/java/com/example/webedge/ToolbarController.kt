@@ -1062,10 +1062,15 @@ internal class ToolbarController(
     fun addSearchGlassLayers() = addGlassLayer(cancelSearchBtn, GlassSystem.Preset.TOOLBAR_BUTTON)
 
     /** Đặt lớp kính mờ (BlurView) xuống dưới cùng của một nút; chỉ gọi được sau khi blurTarget đã tạo. */
-    fun addGlassLayer(button: FrameLayout, preset: GlassSystem.Preset, liveAffine: Boolean = true) {
+    fun addGlassLayer(
+        button: FrameLayout,
+        preset: GlassSystem.Preset,
+        liveAffine: Boolean = true,
+        seabedGlass: Boolean = false
+    ) {
         button.addView(
             GlassSystem.createBlurView(activity, host.blurTarget, preset, host.density, host.isNight,
-                liveAffine = liveAffine).apply {
+                liveAffine = liveAffine, seabedGlass = seabedGlass).apply {
                 isClickable = false
                 isFocusable = false
             },

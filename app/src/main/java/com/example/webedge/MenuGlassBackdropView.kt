@@ -55,7 +55,8 @@ internal class MenuGlassBackdropView(
     private val target: BlurTarget,
     private val mode: MenuBackdropMode,
     private val staticSource: () -> WebView?,
-) : LiquidGlassBlurView(context, density, corner) {
+    seabedGlass: Boolean,
+) : LiquidGlassBlurView(context, density, corner, seabedGlass = seabedGlass) {
     private val targetToWindow = Matrix()
     private val glassToWindow = Matrix()
     private val affineMapping = MenuAffineMapping()

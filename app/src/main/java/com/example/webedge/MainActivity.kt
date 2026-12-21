@@ -1695,12 +1695,12 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         )
 
         // Nền kính của hai nút tròn lấy blur từ cùng BlurTarget như thanh địa chỉ/Orb.
-        toolbar.addGlassLayer(menuBtn, GlassSystem.Preset.ORB_BUTTON)
+        toolbar.addGlassLayer(menuBtn, GlassSystem.Preset.ORB_BUTTON, seabedGlass = true)
         toolbar.addGlassLayer(backBtn, GlassSystem.Preset.TOOLBAR_BUTTON)
         toolbar.addSearchGlassLayers()
 
         urlPillBlur = GlassSystem.createBlurView(
-            this, blurTarget, GlassSystem.Preset.ADDRESS_BAR, d, isNight
+            this, blurTarget, GlassSystem.Preset.ADDRESS_BAR, d, isNight, seabedGlass = true
         )
         urlPillFrame.addView(urlPillBlur, 0, FrameLayout.LayoutParams(-1, -1))
         addressMenuBackdrop.addView(topFadeController.view, FrameLayout.LayoutParams(-1, 0, Gravity.TOP))

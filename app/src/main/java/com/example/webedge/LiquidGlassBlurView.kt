@@ -21,7 +21,8 @@ internal open class LiquidGlassBlurView(
     context: Context,
     private val density: Float,
     private val presetRadius: Float,
-    private val railFusion: Boolean = false
+    private val railFusion: Boolean = false,
+    private val seabedGlass: Boolean = false
 ) : BlurView(context) {
     // Keep virtual dispatch for views with a target-aligned child sampler.
     override fun setupWith(rootView: BlurTarget): BlurViewFacade = setupWith(rootView, 4f, false)
@@ -186,10 +187,12 @@ internal open class LiquidGlassBlurView(
         if (!force && opticalActive && effectWidth == width && effectHeight == height) return
         if (DeveloperTools.ENABLED && program == null) RenderingCounters.add(Event.OPTICAL_SHADER_ATTEMPT)
         try {
-            val program = program ?: RuntimeShader(REFRACTION_AGSL).also { shader ->
+            val program = program ?: RuntimeShader(
+                if (seabedGlass) SEABED_REFRACTION_AGSL else REFRACTION_AGSL
+            ).also { shader ->
                 this.program = shader
                 shader.setFloatUniform("density", density)
-                shader.setFloatUniform("contentPass", 0f)
+                if (!seabedGlass) shader.setFloatUniform("contentPass", 0f)
                 shader.setFloatUniform("contentScale", 1f, 1f)
             }
             program.setFloatUniform("clipContour", if (movingContour != null) 1f else 0f)
@@ -244,16 +247,10 @@ float2 unwarp(float2 x, float2 k) {
 }
 """
 
-        // Both shells share the original lens and reflected light. Only the shape field differs.
-        const val GLASS_LENS_AGSL = """
-half4 shadeGlass(float2 p, float2 n, float depth, float band, float contentPass, float2 contentScale) {
-    if (depth >= band) return backdrop.eval(p);
-    float t = 1.0 - smoothstep(0.0, band, depth);
-    // Physical displacement, in local pixels. The surface transform scales this
-    // band with the visible pill, preserving the same flat-core fraction.
-    float u = depth / band;
-    float rise = smoothstep(0.0, 0.20, u);
-    float vfall = clamp((u - 0.20) / 0.80, 0.0, 1.0);
+        private const val GLASS_PROFILE_AGSL = """
+float bendProfile(float u, float peakDepth) {
+    float rise = smoothstep(0.0, peakDepth, u);
+    float vfall = clamp((u - peakDepth) / (1.0 - peakDepth), 0.0, 1.0);
     // Integral of a trapezoidal velocity: zero slope at both ends, with a
     // bounded slope through the middle to avoid folding the sampled image.
     float shoulder = 0.13;
@@ -261,10 +258,18 @@ half4 shadeGlass(float2 p, float2 n, float depth, float band, float contentPass,
     float tail = max(vfall - (1.0 - shoulder), 0.0);
     float fall = (lead * lead / (2.0 * shoulder) + max(vfall - shoulder, 0.0)
                  - tail * tail / (2.0 * shoulder)) / (1.0 - shoulder);
+    return rise * (1.0 - fall);
+}
+"""
+
+        const val GLASS_LENS_AGSL = GLASS_PROFILE_AGSL + """
+half4 shadeGlass(float2 p, float2 n, float depth, float band, float contentPass, float2 contentScale) {
+    if (depth >= band) return backdrop.eval(p);
+    float t = 1.0 - smoothstep(0.0, band, depth);
     // Keep displacement below the inner shoulder length (0.80 * 0.87)
     // even during fusion. A uniform radial offset keeps circular edges smooth.
     const float bendRatio = 0.52;
-    float bend = band * min(bendRatio * opticalGain, 0.66) * rise * (1.0 - fall);
+    float bend = band * min(bendRatio * opticalGain, 0.66) * bendProfile(depth / band, 0.20);
     if (contentPass > 0.0) return backdrop.eval(p - n * bend * contentPass / contentScale);
     half4 c = backdrop.eval(p - n * bend);
     float light = dot(n, float2(-0.707107, -0.707107));
@@ -276,19 +281,19 @@ half4 shadeGlass(float2 p, float2 n, float depth, float band, float contentPass,
 }
 """
 
-        const val REFRACTION_AGSL = """
+        private const val REFRACTION_UNIFORMS_AGSL = """
 uniform shader backdrop;
 uniform float2 viewSize;
 uniform float2 surfaceCenter;
 uniform float density;
 uniform float corner;
-uniform float contentPass;
 uniform float2 contentScale;
 uniform float clipContour;
 uniform float2 contourWarp;
 uniform float opticalGain;
-""" + UNWARP_AGSL + GLASS_LENS_AGSL + """
+""" + UNWARP_AGSL
 
+        private const val REFRACTION_CONTOUR_AGSL = """
 half4 main(float2 p) {
     float2 h = viewSize * 0.5;
     float2 v = p * contentScale - surfaceCenter;
@@ -309,8 +314,7 @@ half4 main(float2 p) {
     float2 arc = max(q, 0.0);
     float arcLength = length(arc);
     float depth = corner - arcLength - min(max(q.x, q.y), 0.0);
-    // 32% of the local radius, capped proportionally for larger surfaces.
-    float band = min(7.53 * density, 0.32 * min(min(h.x,h.y), max(corner, density)));
+    float band = glassBand(h);
     if (depth < 0.0) {
         if (clipContour > 0.5) return half4(0.0);
         return backdrop.eval(p);
@@ -322,8 +326,47 @@ half4 main(float2 p) {
     n *= sign(v);
     // Transform the surface normal by the inverse transpose of the warp Jacobian.
     if (warped) n = normalize(n / max(float2(0.6), 1.0 - 2.0 * contourWarp * original));
-    return shadeGlass(p, n, depth, band, contentPass, contentScale);
+    return shadeSurface(p, n, depth, band);
 }
 """
+
+        const val REFRACTION_AGSL = REFRACTION_UNIFORMS_AGSL + """
+uniform float contentPass;
+""" + GLASS_LENS_AGSL + """
+float glassBand(float2 h) {
+    // 32% of the local radius, capped proportionally for larger surfaces.
+    return min(7.53 * density, 0.32 * min(min(h.x, h.y), max(corner, density)));
+}
+
+half4 shadeSurface(float2 p, float2 n, float depth, float band) {
+    return shadeGlass(p, n, depth, band, contentPass, contentScale);
+}
+""" + REFRACTION_CONTOUR_AGSL
+
+        private const val SEABED_REFRACTION_AGSL = REFRACTION_UNIFORMS_AGSL + GLASS_PROFILE_AGSL + """
+float glassBand(float2 h) {
+    // Use the current contour's short side, so lengthening the pill has no effect.
+    float band = 0.32 * min(h.x, h.y);
+    float cap = 22.0 * density;
+    // Ease into the cap so the band's rate of growth is continuous during a morph.
+    float shoulder = 4.0 * density;
+    float blend = max(shoulder - abs(band - cap), 0.0);
+    return min(band, cap) - blend * blend / (4.0 * shoulder);
+}
+
+half4 shadeSurface(float2 p, float2 n, float depth, float band) {
+    // Cap travel independently of band width. The ratio keeps the inward sample
+    // mapping monotonic even on small contours during the morph (0.70 * 0.87
+    // of the band is available for the return).
+    float peak = min(3.8 * density, band * min(0.52 * opticalGain, 0.59));
+    half4 c = backdrop.eval(p - n * peak * bendProfile(depth / band, 0.30));
+    // Bring out the sampled hue around the whole perimeter, fading into the core.
+    // This operates on premultiplied color from the same single backdrop sample.
+    half luma = dot(c.rgb, half3(0.2126, 0.7152, 0.0722));
+    half chroma = half(0.16 * (1.0 - smoothstep(0.0, band, depth)));
+    c.rgb = clamp(c.rgb + chroma * (c.rgb - half3(luma)), half3(0.0), half3(c.a));
+    return c;
+}
+""" + REFRACTION_CONTOUR_AGSL
     }
 }

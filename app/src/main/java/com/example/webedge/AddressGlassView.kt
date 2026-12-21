@@ -9,8 +9,9 @@ import eightbitlab.com.blurview.BlurViewFacade
 /** The pill clips a single managed sampler whose axes and origin coincide with the target. */
 internal class AddressGlassView(
     context: Context, density: Float, radius: Float, private val target: BlurTarget,
-    private val samplerScale: Float = 4f
-) : LiquidGlassBlurView(context, density, radius) {
+    private val samplerScale: Float = 4f,
+    seabedGlass: Boolean = false
+) : LiquidGlassBlurView(context, density, radius, seabedGlass = seabedGlass) {
     private val sampler = object : AlignedBlurView(context) {
         // The draw-time animation matrix pins this child's visual origin to the target.
         // View's layout location can omit that matrix. BlurView 3.2 uses this method

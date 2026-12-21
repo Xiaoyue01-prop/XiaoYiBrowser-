@@ -6,6 +6,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -29,6 +30,7 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Typeface
 import android.os.SystemClock
+import android.util.Log
 import android.view.Choreographer
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -1144,8 +1146,10 @@ half4 main(float2 coord) {
         isNight: Boolean,
         rim: Boolean = true,
         layeredBackdrop: Boolean = false,
-        liveAffine: Boolean = false
-    ): BlurView = createBlurSurface(context, target, preset, density, rim, layeredBackdrop, liveAffine = liveAffine)
+        liveAffine: Boolean = false,
+        seabedGlass: Boolean = false
+    ): BlurView = createBlurSurface(context, target, preset, density, rim, layeredBackdrop,
+        liveAffine = liveAffine, seabedGlass = seabedGlass)
 
     /** One lens behind the menu contents. Keep the rim on the shell during the morph. */
     internal fun attachSubmenuGlass(panel: FrameLayout, target: BlurTarget, density: Float): BlurView {
@@ -1162,25 +1166,34 @@ half4 main(float2 coord) {
     }
 
     internal fun createMenuBackdrop(
-        context: Context, target: BlurTarget, density: Float, staticSource: () -> android.webkit.WebView?
+        context: Context, target: BlurTarget, density: Float, seabedGlass: Boolean = false,
+        staticSource: () -> android.webkit.WebView?
     ): BlurView = createBlurSurface(context, target, Preset.MENU_CARD, density, rim = false,
-        layeredBackdrop = false, menuBackdrop = MenuBackdropMode.resolve(context), staticMenuSource = staticSource)
+        layeredBackdrop = false, menuBackdrop = MenuBackdropMode.resolve(context),
+        staticMenuSource = staticSource, seabedGlass = seabedGlass)
 
     private fun createBlurSurface(
         context: Context, target: BlurTarget, preset: Preset, density: Float, rim: Boolean, layeredBackdrop: Boolean,
         menuBackdrop: MenuBackdropMode = MenuBackdropMode.LEGACY,
         staticMenuSource: (() -> android.webkit.WebView?)? = null,
-        liveAffine: Boolean = false
+        liveAffine: Boolean = false,
+        seabedGlass: Boolean = false
     ): BlurView {
         val shape = roundedDrawable(preset.radiusDp * density, Color.TRANSPARENT)
 
         val radius = preset.radiusDp * density
+        // Debug A/B selects the old lens with the same sampler, blur and material.
+        val baseline = seabedGlass && context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
+            Log.isLoggable("SummitGlassBaseline", Log.DEBUG)
+        val useSeabed = seabedGlass && !baseline
         val backdrop = when {
             preset == Preset.ADDRESS_BAR || liveAffine ->
-                AddressGlassView(context, density, radius, target, if (layeredBackdrop) 1f else 4f)
+                AddressGlassView(context, density, radius, target, if (layeredBackdrop) 1f else 4f,
+                    seabedGlass = useSeabed)
             menuBackdrop != MenuBackdropMode.LEGACY ->
-                MenuGlassBackdropView(context, density, radius, target, menuBackdrop, checkNotNull(staticMenuSource))
-            else -> LiquidGlassBlurView(context, density, radius)
+                MenuGlassBackdropView(context, density, radius, target, menuBackdrop,
+                    checkNotNull(staticMenuSource), seabedGlass = useSeabed)
+            else -> LiquidGlassBlurView(context, density, radius, seabedGlass = useSeabed)
         }
         val view = backdrop.apply {
             background = shape

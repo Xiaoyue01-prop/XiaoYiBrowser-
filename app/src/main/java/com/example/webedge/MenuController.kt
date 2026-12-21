@@ -401,7 +401,7 @@ internal class MenuController(
             foreground = GlassSystem.createBorder(GlassSystem.Preset.MENU_CARD.radiusDp, d, isNight())
         }
 
-        val glass = GlassSystem.createMenuBackdrop(activity, blurTarget, d) {
+        val glass = GlassSystem.createMenuBackdrop(activity, blurTarget, d, seabedGlass = requested == Kind.MAIN) {
             host.regularActiveWebView
         }
         card.anchoredBackdrop = glass as? MenuGlassBackdropView

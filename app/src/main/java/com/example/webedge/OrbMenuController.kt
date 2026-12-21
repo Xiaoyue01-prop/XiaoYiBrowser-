@@ -82,7 +82,8 @@ class OrbMenuController internal constructor(
     private val rootLocation = IntArray(2)
 
     private fun createGlass(preset: GlassSystem.Preset): View =
-        GlassSystem.createBlurView(rootLayout.context, blurTarget, preset, d, isNight, liveAffine = true)
+        GlassSystem.createBlurView(rootLayout.context, blurTarget, preset, d, isNight,
+            liveAffine = true, seabedGlass = true)
 
     private fun createIcon(path: String?, ring: Boolean = false): ImageView =
         ImageView(rootLayout.context).apply {
@@ -97,7 +98,8 @@ class OrbMenuController internal constructor(
         }
 
     private val mainGlass = GlassSystem.createBlurView(
-        rootLayout.context, blurTarget, GlassSystem.Preset.ORB_BUTTON, d, isNight, liveAffine = true
+        rootLayout.context, blurTarget, GlassSystem.Preset.ORB_BUTTON, d, isNight,
+        liveAffine = true, seabedGlass = true
     )
     private var backdropSampler: PillBackdropSampler? = null
     private var backdropOwner: WebView? = null
