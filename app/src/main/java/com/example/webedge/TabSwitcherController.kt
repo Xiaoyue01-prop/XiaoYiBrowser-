@@ -65,6 +65,10 @@ class TabSwitcherController(
     private var previousLightStatusBars: Boolean? = null
     private var modeControl: GlassSystem.SegmentedControl? = null
 
+    // WebView colors can change while the grid is visible, including during tab removal.
+    private var menuDark = false
+    private val menuTone: Int get() = if (menuDark) Color.BLACK else Color.WHITE
+
     val isShowing: Boolean get() = activeContainer?.isAttachedToWindow == true
 
     fun destroy() {
@@ -80,7 +84,6 @@ class TabSwitcherController(
         val container = activeContainer ?: return
         activeContainer = null
         LiquidMotionEngine.cancel(container)
-        GlassSystem.removePageToneObserver(container)
         if (container.parent === hostRoot) hostRoot.removeView(container)
     }
 
@@ -135,7 +138,7 @@ class TabSwitcherController(
         // parent remain unclipped so the press animation can expand smoothly.
         button.addView(GlassSystem.createBlurView(
             activity, target, GlassSystem.Preset.TABS_BUTTON,
-            activity.resources.displayMetrics.density, isNight(), rim = false
+            activity.resources.displayMetrics.density, menuDark, rim = false
         ).apply {
             background = ovalDrawable(fillColor)
             clipToOutline = true
@@ -165,8 +168,8 @@ class TabSwitcherController(
     // Sheet "Tab đã đóng gần đây" (giữ lâu nút +); dùng chung khung với các sheet công cụ khác của menu.
     private val closedTabsSheet by lazy {
         BrowserBottomSheet(
-            activity, activity.resources.displayMetrics.density, isNight,
-            GlassSystem.pagePrimaryText(), accentColor
+            activity, activity.resources.displayMetrics.density, { menuDark },
+            GlassSystem.pagePrimaryText(menuTone), accentColor
         )
     }
 
@@ -176,9 +179,9 @@ class TabSwitcherController(
      */
     private fun showClosedTabsSheet(onPick: (Entry) -> Unit) {
         if (tabManager.isPrivateMode) return
-        val dark = GlassSystem.isDarkPage()
-        val primary = GlassSystem.pagePrimaryText()
-        val secondary = GlassSystem.pageSecondaryText()
+        val dark = menuDark
+        val primary = GlassSystem.pagePrimaryText(menuTone)
+        val secondary = GlassSystem.pageSecondaryText(menuTone)
 
         val page = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -250,7 +253,7 @@ class TabSwitcherController(
      */
     private fun createModePill(target: BlurTarget, onModeChange: (Boolean) -> Boolean): FrameLayout {
         val density = activity.resources.displayMetrics.density
-        val dark = isNight()
+        val dark = menuDark
         val backdrop = GlassSystem.createBlurView(
             activity, target, GlassSystem.Preset.TABS_BUTTON, density, dark, rim = false
         ).apply {
@@ -285,6 +288,7 @@ class TabSwitcherController(
     fun show(animate: Boolean = true, origin: View? = null) {
         if (isShowing) return
 
+        menuDark = isNight()
         onOverlayOpened()
         var overlayRestored = false
         fun restoreOverlayState() {
@@ -319,7 +323,6 @@ class TabSwitcherController(
         fun finishDismiss() {
             if (activeContainer !== container) return
             LiquidMotionEngine.cancel(container)
-            GlassSystem.removePageToneObserver(container)
             if (container.parent === hostRoot) hostRoot.removeView(container)
             activeContainer = null
             activeClose = null
@@ -342,7 +345,6 @@ class TabSwitcherController(
             closing = true
             container.blockTouches = true
             afterDismiss = after
-            GlassSystem.removePageToneObserver(container)
             beforeDismiss()
             beforeClose?.invoke()
 
@@ -402,7 +404,7 @@ class TabSwitcherController(
         target.addView(cardsTarget, FrameLayout.LayoutParams(-1, -1))
 
         // One Edge-style gradient above the scrolling cards; no bottom fade.
-        val statusFade = GlassSystem.createTopFade(activity, isNight())
+        val statusFade = GlassSystem.createTopFade(activity, menuDark)
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -449,7 +451,7 @@ class TabSwitcherController(
             (w + dp(32)).toInt() // 32dp = padding trái/phải 16dp của groupText
         }
         val groupPill = GlassSystem.createGlassPill(
-            activity, target, activity.resources.displayMetrics.density, isNight(), rimOnShell = true
+            activity, target, activity.resources.displayMetrics.density, menuDark, rimOnShell = true
         )
         groupPill.addView(groupText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.CENTER))
         // Chế độ chọn: viên này đổi thành ô hiện số tab đã chọn (không bấm được); thoát chế độ chọn thì về như cũ.
@@ -478,8 +480,8 @@ class TabSwitcherController(
         val searchPill = GlassSearchPill(
             activity = activity,
             blurTarget = target,
-            isNight = isNight(),
-            iconColor = GlassSystem.pagePrimaryText(),
+            isNight = menuDark,
+            iconColor = GlassSystem.pagePrimaryText(menuTone),
             hintText = "Tìm trong tab",
             onQueryChange = { q ->
                 tabQuery = q
@@ -547,7 +549,7 @@ class TabSwitcherController(
         // Viền thẻ: chế độ thường = tab đang xem; chế độ chọn = các tab đã chọn.
         fun strokeFor(t: TabManager.Tab): Pair<Int, Int> {
             val highlighted = if (selection.active) t.id in selection else t.isActive
-            return Pair(if (highlighted) 2 else 1, if (highlighted) accentColor else GlassSystem.pageDividerColor())
+            return Pair(if (highlighted) 2 else 1, if (highlighted) accentColor else GlassSystem.pageDividerColor(menuTone))
         }
 
         // Vòng chọn trên thẻ: rỗng = chưa chọn; đặc màu nhấn + dấu ✓ = đã chọn.
@@ -598,7 +600,7 @@ class TabSwitcherController(
             gridColumns.first().addView(TextView(activity).apply {
                 text = if (tabQuery.trim().isNotEmpty()) "Không tìm thấy tab nào" else "Nhóm này chưa có tab nào.\nBấm + để tạo tab mới."
                 textSize = 15f
-                setTextColor(GlassSystem.pageSecondaryText())
+                setTextColor(GlassSystem.pageSecondaryText(menuTone))
                 setPadding(dp(8), dp(24), dp(8), dp(8))
             })
         }
@@ -701,7 +703,7 @@ class TabSwitcherController(
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = dp(22).toFloat()
-                        setColor(GlassSystem.pageCardColor())
+                        setColor(GlassSystem.pageCardColor(menuTone))
                         val (strokeDp, strokeColor) = strokeFor(tab)
                         setStroke(dp(strokeDp), strokeColor)
                     }
@@ -717,7 +719,7 @@ class TabSwitcherController(
                 val previewContent = FrameLayout(activity).apply {
                     background = GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
-                        if (isNight()) intArrayOf(Color.rgb(69, 69, 71), Color.rgb(42, 42, 44))
+                        if (menuDark) intArrayOf(Color.rgb(69, 69, 71), Color.rgb(42, 42, 44))
                         else intArrayOf(Color.WHITE, Color.rgb(229, 229, 232))
                     ).apply { cornerRadius = dp(14).toFloat() }
                     clipToOutline = true
@@ -734,7 +736,7 @@ class TabSwitcherController(
                 } else {
                     val domain = runCatching { Uri.parse(tab.url).host?.removePrefix("www.") ?: "S" }.getOrDefault("S")
                     val hue = (tab.url.hashCode() and 0xFF) % 360
-                    val dark = isNight()
+                    val dark = menuDark
                     val saturation = if (dark) 0.5f else 0.6f
                     val luminance = if (dark) 0.6f else 0.45f
                     val markColor = Color.HSVToColor(floatArrayOf(hue.toFloat(), saturation, luminance))
@@ -793,7 +795,7 @@ class TabSwitcherController(
                     text = tab.title.ifBlank { tab.url.ifBlank { "Tab mới" } }
                     textSize = 14f
                     setTypeface(null, android.graphics.Typeface.BOLD)
-                    setTextColor(GlassSystem.pagePrimaryText())
+                    setTextColor(GlassSystem.pagePrimaryText(menuTone))
                     maxLines = 1
                     setSingleLine(true)
                     ellipsize = android.text.TextUtils.TruncateAt.END
@@ -803,7 +805,7 @@ class TabSwitcherController(
                     val shownUrl = tab.url.ifBlank { store.homeUrl }
                     text = if (HomePage.isHome(shownUrl)) "Trang chủ" else shortUrl(shownUrl)
                     textSize = 12f
-                    setTextColor(GlassSystem.pageSecondaryText())
+                    setTextColor(GlassSystem.pageSecondaryText(menuTone))
                     setTypeface(null, android.graphics.Typeface.BOLD)
                     maxLines = 1
                     setSingleLine(true)
@@ -961,8 +963,8 @@ class TabSwitcherController(
             if (groupCard != null || tabManager.isPrivateMode) return
             discardClosingGroupMenu()
             val d = activity.resources.displayMetrics.density
-            val night = GlassSystem.isDarkPage()
-            val fg = GlassSystem.pagePrimaryText()
+            val night = menuDark
+            val fg = GlassSystem.pagePrimaryText(menuTone)
             val radiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * d
 
             val layer = object : FrameLayout(activity) {
@@ -1099,7 +1101,7 @@ class TabSwitcherController(
                         TextView(activity).apply {
                             text = trailing
                             textSize = 13f
-                            setTextColor(GlassSystem.pageSecondaryText())
+                            setTextColor(GlassSystem.pageSecondaryText(menuTone))
                             setPadding(dp(10), 0, 0, 0)
                         },
                         LinearLayout.LayoutParams(-2, -2)
@@ -1125,7 +1127,7 @@ class TabSwitcherController(
                 )
             }
             content.addView(
-                View(activity).apply { setBackgroundColor(GlassSystem.pageDividerColor()) },
+                View(activity).apply { setBackgroundColor(GlassSystem.pageDividerColor(menuTone)) },
                 LinearLayout.LayoutParams(-1, 1).apply { setMargins(dp(16), dp(3), dp(16), dp(3)) }
             )
             addRow(
@@ -1239,8 +1241,8 @@ class TabSwitcherController(
         fun showPopup(anchor: View, items: List<PopupItem>) {
             if (popupCard != null) return
             val d = activity.resources.displayMetrics.density
-            val night = GlassSystem.isDarkPage()
-            val fg = GlassSystem.pagePrimaryText()
+            val night = menuDark
+            val fg = GlassSystem.pagePrimaryText(menuTone)
             val radiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * d
 
             val layer = FrameLayout(activity).apply { setOnClickListener { dismissPopup() } }
@@ -1282,7 +1284,7 @@ class TabSwitcherController(
                 list.forEach { item ->
                     if (item.dividerBefore) {
                         page.addView(
-                            View(activity).apply { setBackgroundColor(GlassSystem.pageDividerColor()) },
+                            View(activity).apply { setBackgroundColor(GlassSystem.pageDividerColor(menuTone)) },
                             LinearLayout.LayoutParams(-1, 1).apply { setMargins(dp(16), dp(3), dp(16), dp(3)) }
                         )
                     }
@@ -1544,7 +1546,7 @@ class TabSwitcherController(
 
         // "Chuyển nhóm thẻ": trang con liệt kê các nhóm khác nhóm đang xem + "Nhóm thẻ mới"; hiện ngay trong cùng thẻ ⋯.
         fun moveGroupItems(): List<PopupItem> {
-            val fg = GlassSystem.pagePrimaryText()
+            val fg = GlassSystem.pagePrimaryText(menuTone)
             val others = tabManager.getGroups().filter { it.id != tabManager.currentGroupId }
             val items = mutableListOf<PopupItem>()
             others.forEach { g -> items.add(PopupItem(label = g.name, onClick = { moveSelectedToGroup(g.id) })) }
@@ -1565,7 +1567,7 @@ class TabSwitcherController(
                 if (selection.count == 0) {
                     toast("Chưa chọn tab nào")
                 } else {
-                    val fg = GlassSystem.pagePrimaryText()
+                    val fg = GlassSystem.pagePrimaryText(menuTone)
                     val red = Color.rgb(255, 69, 58)
                     val items = mutableListOf(
                         PopupItem(
@@ -1628,9 +1630,9 @@ class TabSwitcherController(
         val addButton = createCircleIconButton(
             target,
             symbol = "+",
-            iconColor = Theme.safariButtonBlue(isNight()),
-            fillColor = if (isNight()) Color.argb(88, 68, 70, 78) else Color.argb(105, 255, 255, 255),
-            strokeColor = if (isNight()) Color.argb(115, 220, 220, 230) else Color.argb(135, 125, 125, 136),
+            iconColor = Theme.safariButtonBlue(menuDark),
+            fillColor = if (menuDark) Color.argb(88, 68, 70, 78) else Color.argb(105, 255, 255, 255),
+            strokeColor = if (menuDark) Color.argb(115, 220, 220, 230) else Color.argb(135, 125, 125, 136),
             iconTextSize = 27f,
             onLongClick = {
                 showClosedTabsSheet { entry ->
@@ -1650,7 +1652,7 @@ class TabSwitcherController(
         })
         // Chế độ chọn: dấu + chuyển thành ⋯ (cùng bộ spring), giữ lâu bị tắt; chạm ⋯ mở menu thao tác.
         val moreGlyph = ImageView(activity).apply {
-            setImageDrawable(PathIcon(Icons.MORE_HORIZ, Theme.safariButtonBlue(isNight())))
+            setImageDrawable(PathIcon(Icons.MORE_HORIZ, Theme.safariButtonBlue(menuDark)))
             setPadding(dp(11), dp(11), dp(11), dp(11))
             alpha = 0f
             visibility = View.INVISIBLE
@@ -1714,9 +1716,7 @@ class TabSwitcherController(
         val statusController = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
         previousLightStatusBars = statusController.isAppearanceLightStatusBars
 
-        var appliedDarkTone = isNight()
         fun applyPageTone(dark: Boolean) {
-            appliedDarkTone = dark
             val tone = if (dark) Color.BLACK else Color.WHITE
             val surface = menuTabsSurfaceColor(dark)
             sheet.setBackgroundColor(surface)
@@ -1740,18 +1740,14 @@ class TabSwitcherController(
                 for (i in 0 until card.childCount) {
                     val child = card.getChildAt(i)
                     if (child is TextView) {
-                        child.setTextColor(if (i == 1) GlassSystem.pagePrimaryText() else GlassSystem.pageSecondaryText())
+                        child.setTextColor(if (i == 1) GlassSystem.pagePrimaryText(menuTone) else GlassSystem.pageSecondaryText(menuTone))
                     }
                 }
             }
             refreshCards() // preserve the active outline and existing thumbnail views
             statusFade.invalidate()
         }
-        applyPageTone(isNight())
-        GlassSystem.observePageTone(container) { color ->
-            val dark = GlassSystem.isDarkPage(color)
-            if (!closing && dark != appliedDarkTone) applyPageTone(dark)
-        }
+        applyPageTone(menuDark)
 
         // Follow header height after layout (including rotation and window insets).
         fun updateTopFadeHeight(height: Int) {
@@ -1783,7 +1779,7 @@ class TabSwitcherController(
         root.clipToPadding = false
         hostRoot.addView(container, FrameLayout.LayoutParams(-1, -1))
 
-        statusController.isAppearanceLightStatusBars = !isNight()
+        statusController.isAppearanceLightStatusBars = !menuDark
         ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val imeBottom = if (landscape) insets.getInsets(WindowInsetsCompat.Type.ime()).bottom else 0

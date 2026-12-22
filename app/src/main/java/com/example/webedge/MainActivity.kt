@@ -473,7 +473,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         openExternal = { url, view, hasGesture ->
             openExternalUrl(url, view, hasGesture) { message ->
                 // The popup is a separate dialog window above the Activity's toast banner.
-                android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+                if (!menuTabsVisible()) {
+                    android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         },
         toast = { toast(it) },
@@ -1053,7 +1055,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         dockEdge = { dockEdge }
     )
 
-    private fun toast(msg: String) = toaster.show(msg)
+    private fun menuTabsVisible() = ::tabSwitcherController.isInitialized && tabSwitcherController.isShowing
+
+    private fun toast(msg: String) {
+        // Only the single and batch tab-close actions may present their own undo banners.
+        if (menuTabsVisible()) return
+        toaster.show(msg)
+    }
 
     /** Toast "Đã đóng tab · Hoàn tác", cùng vị trí (đầu màn hình) với các toast khác. */
     private fun showUndoClosedTab(entry: Entry) {
@@ -1926,7 +1934,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onCloseTab = ::closeBrowserTab,
             onCreateTab = ::createBrowserTab,
             shortUrl = UrlUtils::shortUrl,
-            onOverlayOpened = { orbController?.setTemporarilyHidden(true) },
+            onOverlayOpened = {
+                toaster.clear()
+                orbController?.setTemporarilyHidden(true)
+            },
             onOverlayClosed = {
                 root.post { tabPresentation.overlayClosed() }
                 syncOrbMenuVisibility()
