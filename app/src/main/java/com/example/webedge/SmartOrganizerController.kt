@@ -32,7 +32,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Locale
 
-/** V1.1: opt-in foreground scheduling and local corrections; never automatic group mutation. */
+/** V2: semantic AI proposals and conservative on-device validation; never automatic group mutation. */
 internal class SmartOrganizerController(
     private val activity: Activity,
     private val tabs: TabManager,
@@ -128,11 +128,7 @@ internal class SmartOrganizerController(
         if (sensitive.containsMatchIn(host) || sensitive.containsMatchIn(uri.path.orEmpty())) return null
         val url = tab.webView?.url ?: tab.url
         val raw = listOfNotNull(tab.webView?.title, tab.title).firstOrNull { it.isNotBlank() && it != url && it != "Tab mới" } ?: host
-        val title = raw.replace(Regex("https?://\\S+", RegexOption.IGNORE_CASE), "[liên kết]")
-            .replace(Regex("[\\w.+-]+@[\\w.-]+\\.[A-Za-z]{2,}"), "[email]")
-            .replace(Regex("(?:\\d[ .()-]?){7,}"), "[số]")
-            .replace(Regex("[A-Za-z0-9_-]{25,}"), "[ẩn]")
-            .replace(Regex("[\\p{Cc}\\p{Cf}]"), " ").trim().take(120)
+        val title = OrganizerPolicy.sanitizedTitle(raw)
         if (title.isBlank()) return null
         return Item(tab.id, fingerprint(tab), title, host)
     }
@@ -246,7 +242,7 @@ internal class SmartOrganizerController(
         load()
         return when {
             busy -> "Đang phân tích…"
-            pending != null -> "Có đề xuất AI"
+            pending != null -> if (pending?.localFallback == true) "Có đề xuất cục bộ" else "Có đề xuất AI"
             else -> null
         }
     }
@@ -268,31 +264,51 @@ internal class SmartOrganizerController(
         val used = mutableSetOf<Int>(); val names = mutableSetOf<String>()
         val parsed = MutableList(groups.length()) { i ->
             val g = groups.getJSONObject(i); val originalName = g.getString("name"); val name = cleanName(originalName); val ids = g.getJSONArray("ids")
-            require(originalName.length <= 24 && name.isNotBlank() && names.add(name.lowercase(Locale.ROOT)) && ids.length() >= 2)
+            require(originalName.length <= 24 && name.isNotBlank() &&
+                name.none { c -> c.isISOControl() || Character.getType(c) == Character.FORMAT.toInt() } &&
+                names.add(name.lowercase(Locale.ROOT)) && ids.length() >= 2)
             Suggested(name, MutableList(ids.length()) { j ->
-                val index = ids.getInt(j); require(index in items.indices && used.add(index)); items[index].id
+                // The Worker emits canonical JSON integers. Do not truncate floats or coerce strings here.
+                val index = when (val raw = ids.get(j)) {
+                    is Int -> raw
+                    is Long -> { require(raw in 0L..Int.MAX_VALUE.toLong()); raw.toInt() }
+                    else -> throw IllegalArgumentException("Non-integer Organizer id")
+                }
+                require(index in items.indices && used.add(index)); items[index].id
             })
         }
-        return Preview(owner, items.filterIndexed { i, _ -> i in used }.associate { it.id to it.fingerprint }, parsed)
+        val refined = OrganizerPolicy.refineAiGroups(items.map { OrganizerPolicy.TopicTab(it.id, it.host, it.title) },
+            parsed.map { it.name to it.ids.toList() })
+        val refinedIds = refined.flatMap { it.second }.toSet()
+        return Preview(owner, items.filter { it.id in refinedIds }.associate { it.id to it.fingerprint },
+            refined.map { (name, ids) -> Suggested(name, ids.toMutableList()) }.toMutableList())
     }
     private fun analyze(items: List<Item>, payload: JSONObject, owner: String, automatic: Boolean = false) {
         if (!allowed() || busy || AuthManager.account(activity) != owner) return
         busy = true; automaticRequest = automatic; error = null; redraw?.invoke()
         analysisJob = scope.launch {
             try {
-                val result = AuthManager.request(activity, owner, "/v1/organizer/analyze", payload, interactive = !automatic)
+                val ai = try {
+                    val result = AuthManager.request(activity, owner, "/v1/organizer/analyze", payload, interactive = !automatic)
+                    // Parsing exceptions are scoped to this result; auth/transport failures remain explicit.
+                    try { parse(result, items, owner) }
+                    catch (_: IllegalArgumentException) { null }
+                    catch (_: org.json.JSONException) { null }
+                } catch (e: SummitCloud.Failure) {
+                    if (e.code == "organizer_invalid_result" || e.code == "invalid_response") null else throw e
+                }
                 if (destroyed || AuthManager.account(activity) != owner || (automatic && !auto)) return@launch
-                val ai = parse(result, items, owner)
-                // Only after a successful empty AI response: propose conservative local topic and exact-host groups.
-                // Never mask authentication, transport or malformed-response errors.
-                val base = if (ai.groups.isEmpty()) {
+                val base = if (ai == null || ai.groups.isEmpty()) {
                     val groups = OrganizerPolicy.topicGroups(items.map { OrganizerPolicy.TopicTab(it.id, it.host, it.title) }).map { (name, ids) ->
                         Suggested(name, ids.toMutableList())
                     }.toMutableList()
                     val ids = groups.flatMap { it.ids }.toSet()
-                    Preview(owner, items.filter { it.id in ids }.associate { it.id to it.fingerprint }, groups, localFallback = groups.isNotEmpty())
+                    Preview(owner, items.filter { it.id in ids }.associate { it.id to it.fingerprint }, groups, localFallback = true)
                 } else ai
                 val p = personalized(base, items)
+                // An invalid result without safe local suggestions must not discard a previous pending preview
+                // or mark the analysis as successful. The existing retry/backoff policy still applies.
+                if (ai == null && p.groups.isEmpty()) throw SummitCloud.Failure("organizer_invalid_result")
                 pending = p.takeIf { it.groups.isNotEmpty() }; save()
                 success = System.currentTimeMillis(); attempt = success
                 seen = items.map { "${it.id}:${it.fingerprint}" }.toSet(); savePolicy()
@@ -431,7 +447,7 @@ internal class SmartOrganizerController(
                 return
             }
             body.addView(text("${p.groups.size} nhóm đề xuất · ${p.fingerprints.size} tab", 18f).apply { typeface = Typeface.DEFAULT_BOLD })
-            if (p.localFallback) body.addView(text("AI chưa tìm thấy nhóm. Đây là đề xuất cục bộ theo chủ đề và tên miền.", secondary = true))
+            if (p.localFallback) body.addView(text("Đây là đề xuất trên máy theo chủ đề và tên miền vì AI chưa có kết quả dùng được.", secondary = true))
             body.addView(text("Chưa thay đổi nhóm nào. Chọn các tab, sửa tên hoặc chạm tab để chuyển sang nhóm đề xuất khác. Tên trùng nhóm hiện có sẽ đưa tab vào nhóm đó.", secondary = true))
             val current = tabs.getAll().filterNot { it.isPrivate }.associateBy { it.id }
             val count = text("", secondary = true).apply { gravity = Gravity.CENTER }
