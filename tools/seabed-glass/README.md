@@ -4,7 +4,7 @@ Baseline `origin/summit-rebuild` tại thời điểm checkout là `f704116ae148
 
 Bản thử bật trên pill địa chỉ, nút ba chấm, orb điều hướng và menu chính mở từ nút ba chấm. Shader dùng pháp tuyến của contour hiện tại để dời tọa độ lấy màu từ backdrop có sẵn. Màu tại tọa độ đó được tăng nhẹ độ bão hòa quanh toàn chu vi và giảm dần về mức gốc ở lõi. Đây là xấp xỉ hình học. Phần dựng chữ và icon vẫn dùng các lớp hiện có.
 
-Dải bẻ lấy 16% chiều ngắn của contour và đi vào trần 22 dp với độ dốc liên tục. Trần dịch chuyển là 3,8 dp. Hai thông số này được điều khiển riêng. Tại kích thước nhỏ vẫn có giới hạn theo bề rộng dải để thứ tự tọa độ lấy mẫu được giữ đúng.
+Dải bẻ tính từ mỗi mép vào bằng đúng 10% đường kính orb hoặc 10% cạnh ngắn thực tế của pill và menu. Trong lúc menu bung hoặc thu, phép tính dùng kích thước contour của khung hình hiện tại. Trần dịch chuyển vẫn là 3,8 dp. Hệ số an toàn trong công thức dịch chuyển vẫn áp dụng với dải hẹp.
 
 ## Đối chiếu cùng backdrop
 
@@ -14,14 +14,16 @@ Dải bẻ lấy 16% chiều ngắn của contour và đi vào trần 22 dp vớ
 python tools/seabed-glass/probe.py Summit-Seabed-Glass-AB.png
 ```
 
-| Bề mặt thử | Dải bẻ | Dịch chuyển cực đại |
+| Bề mặt thử | Dải bẻ mỗi mép | Dịch chuyển cực đại |
 | --- | ---: | ---: |
-| Orb 36 × 36 dp | 5,76 dp | 3,00 dp |
-| Pill 170 × 46 dp | 7,36 dp | 3,80 dp |
-| Pill dài 290 × 46 dp | 7,36 dp | 3,80 dp |
-| Menu 260 × 194 dp | 22,00 dp | 3,80 dp |
+| Orb 18 × 18 dp | 1,80 dp | 0,94 dp |
+| Orb 36 × 36 dp | 3,60 dp | 1,87 dp |
+| Pill 170 × 46 dp | 4,60 dp | 2,39 dp |
+| Pill dài 290 × 46 dp | 4,60 dp | 2,39 dp |
+| Menu 260 × 194 dp | 19,40 dp | 3,80 dp |
+| Menu 320 × 280 dp hoặc 280 × 320 dp | 28,00 dp | 3,80 dp |
 
-Các mẫu lõi khớp từng pixel với backdrop. Cam và xanh tăng độ bão hòa tại chỗ trên cả hai cạnh thẳng. Hai đầu bo lấy mẫu về phía trong. Trong các mẫu quanh chỗ nối cạnh thẳng với cung pill, bước thay đổi tọa độ lấy mẫu lớn nhất do khúc xạ là 0,122 px ở mật độ 2 px/dp. Quét 297 kích thước mỗi chiều bung và thu cho kết quả đối xứng, với mức tăng dải lớn nhất 0,080 dp giữa hai mẫu liền kề. Shader A cũng đã được đối chiếu với shader của baseline, cho pixel 8 bit giống nhau ở cả năm cấu hình của hình A/B.
+Trên Skia, các mẫu lõi khớp từng pixel với backdrop. Cam và xanh tăng độ bão hòa tại chỗ trên cả hai cạnh thẳng, và hai đầu bo lấy mẫu về phía trong. Với menu cạnh ngắn 280 dp, shader vẫn dịch chuyển mẫu gần mép trong của dải 28 dp và giữ nguyên mẫu ở lõi. Phép quét 469 kích thước mỗi chiều bung và thu khớp tỷ lệ 10% tại mọi mẫu. Shader A cho kết quả 8 bit giống bản trước ở cả năm cấu hình đối chiếu.
 
 ## Đối chiếu trong Summit debug
 

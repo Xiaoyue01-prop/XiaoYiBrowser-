@@ -128,21 +128,26 @@ half4 main(float2 p) {
         shader = glass(band_program, ramp, w, h, 26)
         return draw(shader, 1, 1, precision=True)[0, 0, :2] * 64.0 / DENSITY
 
-    short_orb, pill, long_pill, menu = [
-        band_peak(w, h) for w, h in ((36, 36), (170, 46), (290, 46), (260, 194))
-    ]
-    assert np.allclose(short_orb, (5.76, 2.9952), atol=0.002)
-    assert np.allclose(pill, (7.36, 3.8), atol=0.002)
-    assert np.allclose(pill, long_pill, atol=0.002)
-    assert np.allclose(menu, (22.0, 3.8), atol=0.002)
-    sizes = np.linspace((46, 46), (260, 194), 297)
+    cases = (
+        ("tiny orb", (18, 18), (1.8, 0.936)),
+        ("orb", (36, 36), (3.6, 1.872)),
+        ("pill", (170, 46), (4.6, 2.392)),
+        ("long pill", (290, 46), (4.6, 2.392)),
+        ("menu", (260, 194), (19.4, 3.8)),
+        ("large menu", (320, 280), (28.0, 3.8)),
+        ("tall menu", (280, 320), (28.0, 3.8)),
+    )
+    for label, (w, h), expected in cases:
+        measured = band_peak(w, h)
+        assert np.allclose(measured, expected, rtol=0, atol=0.002), (label, measured, expected)
+        print(f"{label}: {measured[0]:.2f} dp band / {measured[1]:.3f} dp peak travel")
+    sizes = np.linspace((46, 46), (320, 280), 469)
     opening = np.array([band_peak(w, h) for w, h in sizes])
     closing = np.array([band_peak(w, h) for w, h in reversed(sizes)])
-    steps = np.diff(opening[:, 0])
-    assert steps.min() >= -0.001 and steps.max() <= 0.081
+    assert np.allclose(opening[:, 0], 0.10 * sizes.min(axis=1), rtol=0, atol=0.002)
     assert np.array_equal(opening, closing[::-1])
-    print("Band / travel (dp), orb / pill / long pill / menu:",
-          ", ".join(f"{band:.2f}/{travel:.3f}" for band, travel in (short_orb, pill, long_pill, menu)))
+    steps = np.diff(opening[:, 0])
+    assert np.allclose(steps, 0.05, rtol=0, atol=0.001)
     print(f"Open / close: {len(sizes)} sizes each way, max band step {steps.max():.3f} dp")
 
     # Sample depth through a straight edge and across the adjoining cap using
@@ -155,13 +160,27 @@ half4 main(float2 p) {
     top_samples = shift[top:top + 24, center_x]
     assert top_samples.max() <= 3.8 * DENSITY + 0.001
     assert np.all(np.diff(after[top:top + 24, center_x, 0]) > 0), "Sample position folds"
-    assert np.all(top_samples[16:] == 0)
+    core = np.arange(len(top_samples)) + 0.5 >= 0.10 * 46 * DENSITY
+    assert np.all(top_samples[core] == 0)
     join = center_x + 170 - 46
     boundary = shift[top+2:top+12, join-2:join+3]
     join_step = np.abs(np.diff(boundary, axis=1)).max()
     assert join_step < 0.25, join_step
     print(f"Rendered pill: {top_samples.max() / DENSITY:.3f} dp measured travel; "
           f"largest one-pixel step around its straight-to-arc join: {join_step:.3f} px")
+
+
+    # Test the actual fragment entry at the bottom of a menu larger than the
+    # usual fixture. At density 2, a 280 dp side gives a 56 px band.
+    large_ramp = effect("half4 main(float2 p) { return half4(half3(p.y / 1024.0), 1); }").makeShader(
+        skia.Data.MakeEmpty()
+    )
+    large = draw(glass(program, large_ramp, 320, 280, 26), height=540, precision=True, under=large_ramp)
+    raw = draw(large_ramp, height=540, precision=True)
+    bottom = center_y + 280
+    assert large[bottom - 54, center_x, 0] < raw[bottom - 54, center_x, 0]
+    assert np.array_equal(large[bottom-65:bottom-56, center_x], raw[bottom-65:bottom-56, center_x])
+    print("Rendered large menu: displacement near the inside of the 28 dp band; exact core match")
 
 
 def save_comparison(programs, backdrop, shapes, path):

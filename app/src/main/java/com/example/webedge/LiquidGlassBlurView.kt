@@ -345,13 +345,8 @@ half4 shadeSurface(float2 p, float2 n, float depth, float band) {
 
         private const val SEABED_REFRACTION_AGSL = REFRACTION_UNIFORMS_AGSL + GLASS_PROFILE_AGSL + """
 float glassBand(float2 h) {
-    // Use the current contour's short side, so lengthening the pill has no effect.
-    float band = 0.32 * min(h.x, h.y);
-    float cap = 22.0 * density;
-    // Ease into the cap so the band's rate of growth is continuous during a morph.
-    float shoulder = 4.0 * density;
-    float blend = max(shoulder - abs(band - cap), 0.0);
-    return min(band, cap) - blend * blend / (4.0 * shoulder);
+    // h holds the current contour's half-extents.
+    return 0.10 * (2.0 * min(h.x, h.y));
 }
 
 half4 shadeSurface(float2 p, float2 n, float depth, float band) {
