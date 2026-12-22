@@ -70,8 +70,10 @@ class TabSwitcherController(
     private val menuTone: Int get() = if (menuDark) Color.BLACK else Color.WHITE
 
     val isShowing: Boolean get() = activeContainer?.isAttachedToWindow == true
+    internal val frozenStatusBarLight: Boolean? get() = if (isShowing) !menuDark else null
 
     fun destroy() {
+        GlassSystem.releaseMenuTabsTone(this, animate = false)
         closedTabsSheet.dismiss(immediate = true)
         activeClose = null
         activeRotationDismiss = null
@@ -289,11 +291,15 @@ class TabSwitcherController(
         if (isShowing) return
 
         menuDark = isNight()
+        // Freeze the shared foreground/material engine as well as the opaque sheet.
+        // Otherwise its global layout listener can recolor card text under a fixed background.
+        GlassSystem.freezeMenuTabsTone(this, menuDark)
         onOverlayOpened()
         var overlayRestored = false
         fun restoreOverlayState() {
             if (overlayRestored) return
             overlayRestored = true
+            GlassSystem.releaseMenuTabsTone(this)
             onOverlayClosed()
         }
 

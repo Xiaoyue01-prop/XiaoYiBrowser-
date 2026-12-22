@@ -30,7 +30,23 @@ class ToastController(
     private val occupiedTop: () -> Int = { 0 },
     private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM }
 ) {
-    private var toastView: View? = null
+    private var toastView: FrameLayout? = null
+
+    /** The same undo banner may outlive MenuTabs when its last tab closes.
+     * Switch the sampler without replacing the banner, action or expiry timer.
+     */
+    fun rebindBackdrop() {
+        val banner = toastView ?: return
+        if (!banner.isAttachedToWindow) return
+        val glass = GlassSystem.createBlurView(
+            context, blurTarget(), GlassSystem.Preset.TOAST, density(), isNight(), rim = false
+        ).apply {
+            isClickable = false
+            isFocusable = false
+        }
+        banner.removeViewAt(0)
+        banner.addView(glass, 0, FrameLayout.LayoutParams(-1, -1))
+    }
 
     /** Remove feedback immediately when its window/Reader goes away. */
     fun clear() {

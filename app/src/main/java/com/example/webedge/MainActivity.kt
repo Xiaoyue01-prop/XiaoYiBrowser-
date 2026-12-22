@@ -1046,10 +1046,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private val toaster: ToastController = ToastController(
         context = this,
         root = { root },
-        blurTarget = { blurTarget },
+        blurTarget = {
+            val menuTarget = if (::tabSwitcherController.isInitialized) tabSwitcherController.samplingTarget else null
+            menuTarget?.takeIf { it.isAttachedToWindow } ?: blurTarget
+        },
         foreground = { fg },
         density = { d },
-        isNight = { isNight },
+        isNight = { if (menuTabsVisible()) GlassSystem.isDarkPage() else isNight },
         topInset = { insetTop },
         occupiedTop = { downloadPromptController?.occupiedHeight() ?: 0 },
         dockEdge = { dockEdge }
@@ -1126,6 +1129,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     ).also { fade ->
         fade.holdsChrome = { ::web.isInitialized && holdsMenuTabsChrome(web) }
+        fade.statusBarLightOverride = {
+            if (::tabSwitcherController.isInitialized) tabSwitcherController.frozenStatusBarLight else null
+        }
         if (MenuTabsTrace.ENABLED) fade.onTraceUpdate = { chromeTrace?.snapshot("top_fade_update") }
     }
 
@@ -1939,7 +1945,17 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 orbController?.setTemporarilyHidden(true)
             },
             onOverlayClosed = {
-                root.post { tabPresentation.overlayClosed() }
+                if (isActivityDestroyed) {
+                    toaster.clear()
+                } else {
+                    toaster.rebindBackdrop()
+                    root.post {
+                        if (!isActivityDestroyed && !menuTabsVisible()) {
+                            topFadeController.refreshPalette()
+                            tabPresentation.overlayClosed()
+                        }
+                    }
+                }
                 syncOrbMenuVisibility()
             },
             onModeChange = ::switchTabMode,

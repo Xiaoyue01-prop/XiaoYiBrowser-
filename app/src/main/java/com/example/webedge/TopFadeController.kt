@@ -30,6 +30,13 @@ class TopFadeController(
     private var swipeHidden = false
     internal var onTraceUpdate: (() -> Unit)? = null
     internal var holdsChrome: () -> Boolean = { false }
+    // The underlying WebView may still update its top edge while MenuTabs owns the window.
+    internal var statusBarLightOverride: () -> Boolean? = { null }
+
+    private fun applyStatusBarLight(light: Boolean) {
+        WindowCompat.getInsetsController(activity.window, root()).isAppearanceLightStatusBars =
+            statusBarLightOverride() ?: light
+    }
 
     lateinit var view: View
         private set
@@ -74,7 +81,7 @@ class TopFadeController(
         }
         view.requestLayout()
         if (!swipeHidden) {
-            WindowCompat.getInsetsController(activity.window, root()).isAppearanceLightStatusBars = lightBar
+            applyStatusBarLight(lightBar)
         }
         if (MenuTabsTrace.ENABLED) onTraceUpdate?.invoke()
     }
@@ -123,7 +130,7 @@ class TopFadeController(
             if (color == null) !dark else ColorUtils.calculateLuminance(color) > 0.5
 
         override fun setLightBar(light: Boolean) {
-            WindowCompat.getInsetsController(activity.window, root()).isAppearanceLightStatusBars = light
+            applyStatusBarLight(light)
         }
 
         override fun setHidden(hidden: Boolean) {

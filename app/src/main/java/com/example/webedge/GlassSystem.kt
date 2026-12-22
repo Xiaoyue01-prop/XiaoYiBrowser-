@@ -101,6 +101,24 @@ object GlassSystem {
     }
     private val foregroundObservers = java.util.WeakHashMap<View, ViewTreeObserver.OnGlobalLayoutListener>()
 
+    // MenuTabs owns the visible native palette until its overlay detaches. Keep receiving
+    // the underlying document/pill reports so the latest page tone is restored on exit.
+    private var menuTabsToneOwner: Any? = null
+    private var menuTabsTone: Int? = null
+
+    internal fun freezeMenuTabsTone(owner: Any, dark: Boolean) {
+        menuTabsToneOwner = owner
+        menuTabsTone = if (dark) Color.BLACK else Color.WHITE
+        updateResolvedTone(animate = false)
+    }
+
+    internal fun releaseMenuTabsTone(owner: Any, animate: Boolean = true) {
+        if (menuTabsToneOwner !== owner) return
+        menuTabsToneOwner = null
+        menuTabsTone = null
+        updateResolvedTone(animate)
+    }
+
     private var pageBackgroundColor: Int? = null
     private var pillBackdropDark: Boolean? = null
     private var currentOverlayColor: Int = LIGHT_GLASS_TINT
@@ -196,7 +214,7 @@ object GlassSystem {
     }
 
     private fun updateResolvedTone(animate: Boolean) {
-        val tone = toneOverride ?: pillBackdropDark?.let { if (it) Color.BLACK else Color.WHITE }
+        val tone = menuTabsTone ?: toneOverride ?: pillBackdropDark?.let { if (it) Color.BLACK else Color.WHITE }
             ?: requestedPageBackground
         val pageToneChanged = pageBackgroundColor != tone
         pageBackgroundColor = tone
