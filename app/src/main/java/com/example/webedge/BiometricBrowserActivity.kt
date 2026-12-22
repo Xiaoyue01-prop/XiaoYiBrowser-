@@ -148,6 +148,8 @@ abstract class BiometricBrowserActivity : ComponentActivity() {
 
     internal fun unregisterBrowserWindow(dialog: Dialog) { browserWindows.remove(dialog) }
 
+    internal fun hasOpenBrowserWindows(): Boolean = browserWindows.keys.any { it.isShowing }
+
     /** Close transient browser windows whose geometry belongs to the previous rotation. */
     protected fun dismissBrowserWindowsForRotation() {
         browserWindows.values.toList().forEach { close -> close() }

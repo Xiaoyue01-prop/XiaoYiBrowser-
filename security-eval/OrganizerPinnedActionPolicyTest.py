@@ -10,8 +10,8 @@ def source(name):
 class OrganizerPinnedActionPolicyTest(unittest.TestCase):
     def test_explicit_apply_is_pinned_and_updates_selection(self):
         organizer = source("SmartOrganizerController")
-        self.assertIn('val applyButton = action(actions, "Sắp xếp tab", true) { apply(p) }', organizer)
-        self.assertIn('applyButton.text = if (selectedTabs > 0) "Sắp xếp $selectedTabs tab"', organizer)
+        self.assertIn('val applyButton = action(actions, "Sắp xếp", true) { apply(p) }', organizer)
+        self.assertIn('count.text = "$selectedGroups nhóm · $selectedTabs tab"', organizer)
         self.assertIn("applyButton.isEnabled = selectedTabs > 0", organizer)
         self.assertIn("pinnedFooter = footer", organizer)
         self.assertIn("page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))", organizer)

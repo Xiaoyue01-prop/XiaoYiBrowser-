@@ -1291,7 +1291,7 @@ internal class MenuController(
             entry("Dư âm", "Tìm trong lịch sử duyệt web trên máy", Icons.HISTORY) { echoSheet.show() }
         }
         if (!host.isPrivateMode && host.activeWebViewPrivate != true) {
-            entry("Smart Organizer", "Đề xuất nhóm tab bằng AI", Icons.TABS, organizer.menuStatus()) {
+            entry("Smart Organizer", "Đề xuất nhóm tab bằng AI", Icons.ORGANIZER, organizer.menuStatus()) {
                 organizer.show(onOrganizerApplied)
             }
         }

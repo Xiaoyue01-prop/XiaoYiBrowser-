@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.Animatable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
@@ -17,7 +16,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -37,14 +35,17 @@ internal class SmartOrganizerController(
     private val activity: Activity,
     private val tabs: TabManager,
     private val accent: Int,
-    private val toast: (String) -> Unit
+    private val toast: (String) -> Unit,
+    private val canAutoShow: () -> Boolean,
+    private val onAutoApplied: () -> Unit
 ) {
     private data class Item(val id: Long, val fingerprint: String, val title: String, val host: String)
     private data class Suggested(var name: String, val ids: MutableList<Long>, var selected: Boolean = true)
     private data class Preview(val owner: String, val fingerprints: Map<Long, String>, val groups: MutableList<Suggested>,
                                val excluded: MutableSet<Long> = mutableSetOf(),
                                val original: Map<Long, String> = groups.flatMap { g -> g.ids.map { it to g.name } }.toMap(),
-                               val localFallback: Boolean = false)
+                               val localFallback: Boolean = false,
+                               var autoOfferPending: Boolean = false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val sheet = BrowserBottomSheet(activity, activity.resources.displayMetrics.density,
         { GlassSystem.isDarkPage() }, GlassSystem.pagePrimaryText(), accent, secureContent = true)
@@ -78,11 +79,45 @@ internal class SmartOrganizerController(
             handler.postDelayed(this, 60_000L)
         }
     }
+    // A persisted one-shot offer: only automated proposals arm this timer.
+    private val offerTick = object : Runnable {
+        override fun run() {
+            val p = pending ?: return
+            if (!foreground || destroyed || !auto || !p.autoOfferPending) return
+            if (p.owner != AuthManager.account(activity)) return
+            if (!busy && !sheet.isShowing && allowed() && canAutoShow()) {
+                val current = tabs.getAll().filterNot { it.isPrivate }.associateBy { it.id }
+                if (p.fingerprints.any { (id, hash) -> current[id]?.let(::fingerprint) != hash }) {
+                    // Leave a stale proposal available for manual reanalysis; don't interrupt browsing.
+                    consumeOffer(p)
+                    return
+                }
+                try {
+                    show(onAutoApplied, automatic = true)
+                } catch (_: android.view.WindowManager.BadTokenException) {
+                    sheet.dismiss(immediate = true)
+                }
+            }
+            scheduleOffer()
+        }
+    }
+    private fun scheduleOffer() {
+        handler.removeCallbacks(offerTick)
+        if (foreground && !destroyed && auto && pending?.autoOfferPending == true)
+            handler.postDelayed(offerTick, 2_000L)
+    }
+    private fun consumeOffer(p: Preview) {
+        if (!p.autoOfferPending) return
+        p.autoOfferPending = false
+        save()
+        handler.removeCallbacks(offerTick)
+    }
     private var observedOwner = AuthManager.account(activity)
     private val stopObserve = AuthManager.observeAccount(activity) {
         val owner = AuthManager.account(activity)
         if (owner == observedOwner) return@observeAccount
         observedOwner = owner
+        handler.removeCallbacks(offerTick)
         analysisJob?.cancel()
         policyLoaded = false; auto = false; learning = false; first = 0L; success = 0L; attempt = 0L
         seen = emptySet(); rules = emptyList(); undoRules = null
@@ -138,7 +173,7 @@ internal class SmartOrganizerController(
         .put("groups", JSONArray().apply { p.groups.forEach { g -> put(JSONObject().put("name", g.name)
             .put("selected", g.selected).put("ids", JSONArray(g.ids.map { it.toString() }))) } })
         .put("excluded", JSONArray(p.excluded.map { it.toString() }))
-        .put("localFallback", p.localFallback)
+        .put("localFallback", p.localFallback).put("autoOfferPending", p.autoOfferPending)
         .put("original", JSONObject().apply { p.original.forEach { (id, name) -> put(id.toString(), name) } })
     private fun decode(o: JSONObject): Preview? {
         val owner = o.optString("owner")
@@ -153,7 +188,7 @@ internal class SmartOrganizerController(
         val ex = o.optJSONArray("excluded") ?: JSONArray()
         val original = o.optJSONObject("original")?.let { m -> m.keys().asSequence().associate { it.toLong() to m.getString(it) } }
             ?: groups.flatMap { g -> g.ids.map { it to g.name } }.toMap()
-        return Preview(owner, hashes, groups, MutableList(ex.length()) { ex.getString(it).toLong() }.toMutableSet(), original, o.optBoolean("localFallback"))
+        return Preview(owner, hashes, groups, MutableList(ex.length()) { ex.getString(it).toLong() }.toMutableSet(), original, o.optBoolean("localFallback"), o.optBoolean("autoOfferPending", false))
     }
     private fun load() {
         if (loaded) return
@@ -223,12 +258,13 @@ internal class SmartOrganizerController(
         foreground = true
         handler.postDelayed(tick, 1_500L)
     }
-    fun pause() { foreground = false; handler.removeCallbacks(tick) }
+    fun pause() { foreground = false; handler.removeCallbacks(tick); handler.removeCallbacks(offerTick) }
     private fun checkAutomatic() {
         if (!foreground || !allowed() || busy || sheet.isShowing) return
         val owner = AuthManager.account(activity) ?: return
         loadPolicy(); load()
-        if (!auto || pending != null) return
+        if (pending != null) { scheduleOffer(); return }
+        if (!auto) return
         val items = tabs.getAll().mapNotNull { item(it) }
         if (items.size !in 2..100) return
         val now = System.currentTimeMillis()
@@ -309,11 +345,17 @@ internal class SmartOrganizerController(
                 // An invalid result without safe local suggestions must not discard a previous pending preview
                 // or mark the analysis as successful. The existing retry/backoff policy still applies.
                 if (ai == null && p.groups.isEmpty()) throw SummitCloud.Failure("organizer_invalid_result")
+                p.autoOfferPending = automatic
                 pending = p.takeIf { it.groups.isNotEmpty() }; save()
                 success = System.currentTimeMillis(); attempt = success
                 seen = items.map { "${it.id}:${it.fingerprint}" }.toSet(); savePolicy()
-                if (!automatic && pending != null && foreground && allowed() && sheet.isShowing) previewMode = true
-                if (pending == null) error = "AI đã nhận ${items.size} tab hợp lệ nhưng chưa tìm thấy nhóm phù hợp. Không có tab nào bị thay đổi."
+                if (pending != null && foreground && allowed() && sheet.isShowing) {
+                    // If Organizer was opened manually during an automated request, leave
+                    // its current screen intact; the new result is available right there.
+                    if (!automatic) previewMode = true
+                    consumeOffer(p)
+                }
+                if (pending == null) error = "Chưa tìm thấy nhóm phù hợp."
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 val code = (e as? SummitCloud.Failure)?.code
@@ -325,7 +367,11 @@ internal class SmartOrganizerController(
                     else -> if (e is IllegalArgumentException || e is org.json.JSONException) "Kết quả phân loại không đúng định dạng." else SummitCloud.message(e)
                 } + " · ${items.size} tab đủ điều kiện"
                 if (!automatic && foreground) toast(error.orEmpty())
-            } finally { busy = false; automaticRequest = false; if (allowed() && sheet.isShowing) redraw?.invoke() }
+            } finally {
+                busy = false; automaticRequest = false
+                if (allowed() && sheet.isShowing) redraw?.invoke()
+                scheduleOffer()
+            }
         }
     }
     private fun payload(items: List<Item>): JSONObject = JSONObject().put("tabs", JSONArray().apply { items.forEachIndexed { i, it ->
@@ -371,9 +417,13 @@ internal class SmartOrganizerController(
         redraw?.invoke()
     }
 
-    fun show(onChanged: () -> Unit) {
-        if (!allowed()) return
-        load(); loadPolicy(); previewMode = false; changed = onChanged
+    fun show(onChanged: () -> Unit, automatic: Boolean = false) {
+        if (!allowed() || sheet.isShowing) return
+        load(); loadPolicy()
+        if (automatic && (!foreground || !auto || pending?.autoOfferPending != true)) return
+        previewMode = pending != null
+        changed = onChanged
+        val tones = mutableListOf<(Int?) -> Unit>()
         val page = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; isFocusableInTouchMode = true }
         val scroll = ScrollView(activity).apply { isFillViewport = false; isVerticalScrollBarEnabled = false }
         val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(24)) }
@@ -390,11 +440,45 @@ internal class SmartOrganizerController(
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
         fun action(parent: LinearLayout, label: String, primary: Boolean = false, run: () -> Unit): TextView {
-            val button = text(label, 16f).apply {
-                gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD; minimumHeight = dp(48)
-                background = GlassSystem.sheetControlBackground(activity.resources.displayMetrics.density, accentFill = if (primary) accent else null)
+            val density = activity.resources.displayMetrics.density
+            val button = TextView(activity).apply {
+                text = label; textSize = 15f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.CENTER; minimumHeight = dp(48)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                if (primary) {
+                    // Match the standard Notify Me sheet control in both tones and enabled states.
+                    GlassSystem.preserveForegroundPalette(this)
+                    isForceDarkAllowed = false
+                    backgroundTintList = null
+                    val states = arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf())
+                    var appliedDark: Boolean? = null
+                    val update: (Int?) -> Unit = { color ->
+                        val dark = GlassSystem.isDarkPage(color)
+                        if (appliedDark != dark) {
+                            val fill = ColorStateList(states, intArrayOf(
+                                if (dark) Color.rgb(63, 65, 73) else Color.rgb(224, 225, 230),
+                                if (dark) Color.WHITE else Color.rgb(25, 26, 30)))
+                            background = GlassSystem.localControlBackground(density, PILL_RADIUS_DP, fill)
+                            foreground = null
+                            backgroundTintList = null
+                            setTextColor(ColorStateList(states, intArrayOf(
+                                if (dark) Color.rgb(202, 204, 212) else Color.rgb(82, 82, 88),
+                                if (dark) Color.rgb(25, 26, 30) else Color.WHITE)))
+                            refreshDrawableState()
+                            appliedDark = dark
+                        }
+                    }
+                    update(GlassSystem.currentPageBackground())
+                    tones += update
+                } else {
+                    val update: (Int?) -> Unit = { color -> setTextColor(GlassSystem.pagePrimaryText(color)) }
+                    update(GlassSystem.currentPageBackground())
+                    tones += update
+                    background = GlassSystem.sheetControlBackground(density)
+                }
                 AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
-                if (primary) setTextColor(Color.WHITE); setOnClickListener { run() }; isFocusable = true
+                setOnClickListener { if (allowed()) run() }; isFocusable = true
             }
             val lp = if (parent.orientation == LinearLayout.HORIZONTAL) {
                 LinearLayout.LayoutParams(0, -1, 1f).apply {
@@ -406,16 +490,8 @@ internal class SmartOrganizerController(
         }
         fun render() {
             if (!allowed()) return
+            tones.clear()
             body.removeAllViews(); footer.removeAllViews()
-            val icon = ImageView(activity).apply {
-                setImageResource(if (busy) R.drawable.ic_visual_sense_nebula_active else R.drawable.ic_visual_sense_nebula_idle)
-                imageTintList = ColorStateList.valueOf(if (GlassSystem.isDarkPage()) Color.rgb(190,166,250) else Color.rgb(130,96,197))
-                addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                    override fun onViewAttachedToWindow(v: View) { (drawable as? Animatable)?.start() }
-                    override fun onViewDetachedFromWindow(v: View) { (drawable as? Animatable)?.stop() }
-                })
-            }
-            body.addView(icon, LinearLayout.LayoutParams(dp(70), dp(70)).apply { gravity = Gravity.CENTER_HORIZONTAL })
             val p = pending
             if (!previewMode || p == null) {
                 previewMode = false
@@ -443,29 +519,32 @@ internal class SmartOrganizerController(
                                 if (allowed() && sheet.isShowing && AuthManager.account(activity) == consentOwner) { auto = true; savePolicy(); redraw?.invoke() }
                             }
                         }
-                    } else { auto = false; if (automaticRequest) analysisJob?.cancel(); if (!savePolicy()) redraw?.invoke() }
+                    } else {
+                        auto = false
+                        if (automaticRequest) analysisJob?.cancel()
+                        pending?.let(::consumeOffer)
+                        handler.removeCallbacks(offerTick)
+                        if (!savePolicy()) redraw?.invoke()
+                    }
                 }
-                toggle("Thông minh hơn sau mỗi lần sửa", learning) { value ->
+                toggle("Học từ cách sắp xếp", learning) { value ->
                     if (AuthManager.account(activity) == null) { toast("Đăng nhập Google trước"); redraw?.invoke() }
                     else { learning = value; if (!value) { rules = emptyList(); undoRules = null }; if (!savePolicy()) redraw?.invoke() }
                 }
-                if (busy) body.addView(text("Nebula đang phân tích…", secondary = true))
-                else if (p != null) action(body, "Xem đề xuất · ${p.groups.size} nhóm") { previewMode = true; render() }
-                else if (hasUndo()) action(body, "Hoàn tác lần sắp xếp trước") { undoLast(onChanged); render() }
+                if (!busy && p != null) action(body, "Xem đề xuất · ${p.groups.size} nhóm") { previewMode = true; consumeOffer(p); render() }
+                else if (!busy && hasUndo()) action(body, "Hoàn tác lần sắp xếp trước") { undoLast(onChanged); render() }
                 error?.let { body.addView(text(it, secondary = true)) }
                 action(footer, if (busy) "Đang phân tích…" else "Phân loại ngay", true) {
                     if (!busy) requestConsent()
                 }.apply {
                     isEnabled = !busy
-                    alpha = if (busy) .55f else 1f
                 }
                 return
             }
-            body.addView(text("${p.groups.size} nhóm đề xuất · ${p.fingerprints.size} tab", 18f).apply { typeface = Typeface.DEFAULT_BOLD })
-            if (p.localFallback) body.addView(text("Đây là đề xuất trên máy theo chủ đề và tên miền vì AI chưa có kết quả dùng được.", secondary = true))
-            body.addView(text("Chưa thay đổi nhóm nào. Chọn các tab, sửa tên hoặc chạm tab để chuyển sang nhóm đề xuất khác. Tên trùng nhóm hiện có sẽ đưa tab vào nhóm đó.", secondary = true))
             val current = tabs.getAll().filterNot { it.isPrivate }.associateBy { it.id }
-            val count = text("", secondary = true).apply { gravity = Gravity.CENTER }
+            val count = text("", 18f).apply { typeface = Typeface.DEFAULT_BOLD }
+            body.addView(count)
+            if (p.localFallback) body.addView(text("Đề xuất trên máy", 13f, true))
             // Only the two preview actions remain, side by side in the pinned row.
             val actions = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -476,16 +555,14 @@ internal class SmartOrganizerController(
                 sheet.confirm("Bỏ đề xuất?", "Các tab hiện tại không bị thay đổi.", "Bỏ đề xuất") {
                     pending = null; previewMode = false; save(); error = null; render()
                 }
-            }.apply { textSize = 14f }
-            val applyButton = action(actions, "Sắp xếp tab", true) { apply(p) }
+            }
+            val applyButton = action(actions, "Sắp xếp", true) { apply(p) }
             fun updateCount() {
                 val chosen = p.groups.filter { it.selected }
                 val selectedGroups = chosen.count { it.ids.any { id -> id !in p.excluded } }
                 val selectedTabs = chosen.sumOf { it.ids.count { id -> id !in p.excluded } }
-                count.text = "$selectedGroups nhóm · $selectedTabs tab được chọn"
-                applyButton.text = if (selectedTabs > 0) "Sắp xếp $selectedTabs tab" else "Chọn tab để sắp xếp"
+                count.text = "$selectedGroups nhóm · $selectedTabs tab"
                 applyButton.isEnabled = selectedTabs > 0
-                applyButton.alpha = if (selectedTabs > 0) 1f else .55f
             }
             p.groups.forEachIndexed { index, g ->
                 val card = LinearLayout(activity).apply {
@@ -553,13 +630,15 @@ internal class SmartOrganizerController(
                 check.setOnCheckedChangeListener { _, checked -> g.selected = checked; updateCount() }
                 card.addView(members); body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             }
-            body.addView(count); updateCount()
+            updateCount()
         }
         redraw = { render() }
         render()
         page.requestFocus()
         sheet.show("Smart Organizer", page, onDismiss = { if (pending != null) save(); redraw = null; changed = null; previewMode = false },
+            onPageToneChanged = { color -> tones.toList().forEach { it(color) } },
             pinnedFooter = footer,
-            onCloseRequest = { if (previewMode) { save(); previewMode = false; render(); true } else false })
+            onCloseRequest = { if (!automatic && previewMode) { save(); previewMode = false; render(); true } else false })
+        if (sheet.isShowing && previewMode) pending?.let(::consumeOffer)
     }
 }

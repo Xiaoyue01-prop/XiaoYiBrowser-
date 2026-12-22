@@ -1271,6 +1271,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onResume() {
         if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
         super.onResume()
+        organizerTouchDown = false
+        organizerLastInteractionAt = SystemClock.uptimeMillis()
         gripResumed = true
         syncAutomaticGrip()
         if (::menu.isInitialized) menu.resumeOrganizer()
@@ -1292,6 +1294,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
+        organizerTouchDown = false
+        organizerLastInteractionAt = SystemClock.uptimeMillis()
         if (!hasFocus) {
             toolbar.cancelReachMove()
             readerModeController?.cancelGripMove()
@@ -1507,6 +1511,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                             if (smartGripDelegate.isInitialized()) smartGrip.observe(owner, event)
                         }
                         view.gripScrollObserver = { owner ->
+                            if (::web.isInitialized && owner === web) organizerLastInteractionAt = SystemClock.uptimeMillis()
                             if (smartGripDelegate.isInitialized()) smartGrip.observeScroll(owner)
                         }
                         view.onGripSelection = ::markGripUiOwned
@@ -1873,7 +1878,8 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             diagnostics = menuDiagnostics,
             menuTabsPanel = menuTabsPanel,
             createBrowserTools = { createMenuBrowserTools(menuDensity, menuForeground) },
-            createOrganizer = { SmartOrganizerController(this, tabManager, accent, ::toast) },
+            createOrganizer = { SmartOrganizerController(this, tabManager, accent, ::toast,
+                ::canAutoShowOrganizer, tabManager::syncGroupToActive) },
             onOrganizerApplied = tabManager::syncGroupToActive,
             d = menuDensity,
             isNight = { GlassSystem.isDarkPage() },
@@ -2111,6 +2117,19 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     /** Vuốt viên thuốc để đổi tab: thanh đang hiện, không gõ địa chỉ và không có chuyển trang nào đang chạy. */
     private fun tabSwipeAvailable(): Boolean =
         !dockEdge.isSide && ::pageTransition.isInitialized && !pageTransition.isRunning && !barHidden && overlaysIdle()
+
+    // Prevent an automatic Organizer proposal from interrupting a gesture, fling, or another UI.
+    private var organizerTouchDown = false
+    private var organizerLastInteractionAt = 0L
+
+    private fun canAutoShowOrganizer(): Boolean =
+        browserStarted && !isActivityDestroyed && !isFinishing && gripResumed &&
+            ::web.isInitialized && ::menu.isInitialized && toolbar.isCreated &&
+            ::tabSwitcherController.isInitialized && ::tabSwipe.isInitialized && ::pageTransition.isInitialized &&
+            !tabManager.isPrivateMode && tabManager.getForWebView(web)?.isPrivate == false &&
+            !organizerTouchDown && SystemClock.uptimeMillis() - organizerLastInteractionAt >= 2_000L &&
+            readerModeController?.isActive != true && !hasOpenBrowserWindows() &&
+            gripUiBlock() == null && !holdsMenuTabsChrome(web) && webNavigationFade?.holds(web) != true
 
     private fun overlaysIdle(): Boolean =
         readerModeController?.isActive != true &&
@@ -2907,6 +2926,11 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        organizerLastInteractionAt = SystemClock.uptimeMillis()
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> organizerTouchDown = true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> organizerTouchDown = false
+        }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) webNavigationFade?.cancel()
         if (smartGripDelegate.isInitialized()) {
             smartGrip.observeWindowTouch(ev.actionMasked)
