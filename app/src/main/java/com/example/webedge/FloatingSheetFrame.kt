@@ -19,6 +19,23 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         private set
     val contentBottom: Int get() = bottom - contentBottomInset
 
+    // Opt-in action row. Keep its normal layout slot (so the scroll viewport
+    // reserves its height), but counter-translate it to the visible shell bottom.
+    private var pinnedFooter: View? = null
+    val pinnedFooterHeight: Int get() = pinnedFooter?.height ?: 0
+
+    fun pinFooter(view: View?) {
+        pinnedFooter?.translationY = 0f
+        pinnedFooter = view
+        updatePinnedFooter(surface.translationY)
+    }
+
+    private fun updatePinnedFooter(translation: Float) {
+        val footer = pinnedFooter ?: return
+        val target = -visibleBottomOffset(translation)
+        if (footer.translationY != target) footer.translationY = target
+    }
+
     /**
      * Khoảng dịch xuống tối đa mà khung còn "co" theo màn hình (= offset của nấc thấp nhất).
      * Trong khoảng này đáy khung luôn nằm trên mép màn hình và được bo tròn, nội dung tràn tới đáy khung.
@@ -28,6 +45,7 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         set(value) {
             if (field == value) return
             field = value
+            updatePinnedFooter(surface.translationY)
             surface.invalidateOutline()
         }
 
@@ -37,10 +55,11 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
     )
 
     /** Đáy nhìn thấy của thẻ, dùng chung cho outline cắt nội dung và viền kính để hai thứ luôn khớp nhau. */
-    private fun shellBottom(view: View): Int {
-        val shift = view.translationY.coerceIn(0f, slideLimit)
-        return (view.height - contentBottomInset - shift).toInt()
-    }
+    private fun visibleBottomOffset(translation: Float): Float =
+        contentBottomInset + translation.coerceIn(0f, slideLimit)
+
+    private fun shellBottom(view: View): Int =
+        (view.height - visibleBottomOffset(view.translationY)).toInt()
 
     val surface: FrameLayout = object : FrameLayout(context) {
         init {
@@ -66,6 +85,7 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         override fun setTranslationY(translationY: Float) {
             if (this.translationY == translationY) return
             super.setTranslationY(translationY)
+            updatePinnedFooter(translationY)
             invalidateOutline()
         }
 
@@ -126,6 +146,7 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         val newInset = if (imeUp) 0 else bars.bottom
         if (newInset != contentBottomInset) {
             contentBottomInset = newInset
+            updatePinnedFooter(surface.translationY)
             surface.invalidateOutline()
         }
         val top = bars.top + dp(TOP_GAP_DP)

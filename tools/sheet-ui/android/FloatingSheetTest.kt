@@ -325,6 +325,81 @@ class FloatingSheetTest {
         }
     }
 
+    @Test fun pinnedOrganizerActionFollowsVisibleBottomAndReceivesTouches() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val owner = BrowserBottomSheet(activity, 1f, GlassSystem::isDarkPage, Color.BLACK, Color.BLUE)
+            val page = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            val scroll = ScrollView(activity)
+            val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            repeat(40) { index ->
+                body.addView(TextView(activity).apply { text = "Tab $index"; minHeight = 48 })
+            }
+            scroll.addView(body)
+            page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            var applied = 0
+            var discarded = 0
+            val footer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 8, 12, 12) }
+            val actions = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val discard = TextView(activity).apply {
+                text = "Bỏ đề xuất /\nphân tích lại"
+                minHeight = 48
+                gravity = android.view.Gravity.CENTER
+                setOnClickListener { discarded++ }
+            }
+            actions.addView(discard, LinearLayout.LayoutParams(0, -1, 1f))
+            val button = TextView(activity).apply {
+                text = "Sắp xếp 40 tab"
+                minHeight = 48
+                gravity = android.view.Gravity.CENTER
+                setOnClickListener { applied++ }
+            }
+            actions.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = 8 })
+            footer.addView(actions, LinearLayout.LayoutParams(-1, -2))
+            page.addView(footer, LinearLayout.LayoutParams(-1, -2))
+            owner.show("Smart Organizer", page, pinnedFooter = footer)
+            val frame = latestFrame()
+            layout(frame, 420, 880, insets(nav = 24, gestures = 28))
+            assertTrue(frame.surface.translationY > 0f)
+            assertTrue(footer.translationY < 0f)
+            assertEquals(frame.surface.height.toFloat() - frame.contentBottomInset - frame.surface.translationY,
+                footer.y + footer.height, 1f)
+            assertEquals(frame.contentBottomInset + frame.surface.translationY.toInt(),
+                scroll.paddingBottom)
+            val root = sheetRoot(frame)
+            fun tapButton(target: TextView) {
+                val rootPos = IntArray(2)
+                val buttonPos = IntArray(2)
+                root.getLocationOnScreen(rootPos)
+                target.getLocationOnScreen(buttonPos)
+                val x = buttonPos[0] - rootPos[0] + target.width / 2f
+                val y = buttonPos[1] - rootPos[1] + target.height / 2f
+                val down = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(down, down, action, x, y, 0)
+                    assertTrue(root.dispatchTouchEvent(event))
+                    event.recycle()
+                }
+                main.idleFor(Duration.ofMillis(50))
+            }
+            assertEquals(2, actions.childCount)
+            assertEquals(discard.height, button.height)
+            tapButton(discard)
+            tapButton(button)
+            assertEquals(1, discarded)
+            assertEquals(1, applied)
+            for (translation in listOf(frame.slideLimit / 2f, 0f, frame.slideLimit + 40f)) {
+                frame.surface.translationY = translation
+                val expected = frame.surface.height - frame.contentBottomInset - translation.coerceIn(0f, frame.slideLimit)
+                assertEquals(expected, footer.y + footer.height, 1f)
+            }
+            layout(frame, 420, 880, insets(nav = 24, gestures = 28, ime = 300))
+            assertEquals(frame.surface.height.toFloat() - frame.contentBottomInset -
+                frame.surface.translationY.coerceIn(0f, frame.slideLimit), footer.y + footer.height, 1f)
+            owner.dismiss(immediate = true)
+        }
+    }
+
     private fun latestFrame() = descendants(ShadowDialog.getLatestDialog().window!!.decorView)
         .filterIsInstance<FloatingSheetFrame>().single()
 

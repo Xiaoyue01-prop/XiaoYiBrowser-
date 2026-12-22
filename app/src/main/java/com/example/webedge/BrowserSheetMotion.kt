@@ -89,7 +89,8 @@ internal object BrowserSheetMotion {
             val height = (fullHeight() - frame.contentBottomInset).coerceAtLeast(1f)
             val landscape = surface.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val fractions = if (landscape && height < dp(420)) SHORT_LANDSCAPE_DETENTS else DETENT_FRACTIONS
-            val minVisibleHeight = dp(HEADER_HEIGHT_DP + 56)
+            // Keep room for header, a short scroll region and the opted-in primary action.
+            val minVisibleHeight = dp(HEADER_HEIGHT_DP + 56) + frame.pinnedFooterHeight
             return (height - maxOf(height * fractions[i], minVisibleHeight.toFloat())).coerceAtLeast(0f)
         }
 

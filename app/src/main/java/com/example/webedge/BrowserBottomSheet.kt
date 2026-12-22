@@ -92,6 +92,8 @@ class BrowserBottomSheet(
         onChromeReady: ((Chrome) -> Unit)? = null,
         /** Optional subtitle uses the existing header; other sheets remain unchanged. */
         subtitle: String? = null,
+        /** Optional bottom action row belonging to content; follows the visible sheet bottom. */
+        pinnedFooter: View? = null,
         /** Chạm nút X hoặc bấm Back: trả true nếu đã tự xử lý (vd. thoát chế độ chọn) thì sheet không đóng. */
         onCloseRequest: (() -> Boolean)? = null
     ) {
@@ -106,6 +108,8 @@ class BrowserBottomSheet(
         val primaryScroll = (content as? ViewGroup)?.getChildAt(0)
             ?.takeIf { it is ScrollView || it is ListView } as? ViewGroup
         val floating = FloatingSheetFrame(activity, ::dp)
+        floating.pinFooter(pinnedFooter)
+        pinnedFooter?.setBackgroundColor(GlassSystem.pageSurfaceColor())
 
         // The controls sample a separate content target. The sheet's own rounded outline clips
         // the overflowing content at the bottom edge; no bottom fade is applied.
@@ -422,6 +426,7 @@ class BrowserBottomSheet(
         GlassSystem.observePageTone(windowRoot) { color ->
             val dark = GlassSystem.isDarkPage(color)
             refreshSheetSurface(color)
+            pinnedFooter?.setBackgroundColor(GlassSystem.pageSurfaceColor(color))
             updateSurfaceGlass()
             if (primaryScroll == null) {
                 dragZone.setBackgroundColor(GlassSystem.pageSurfaceColor(color))

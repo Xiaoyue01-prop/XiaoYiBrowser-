@@ -378,19 +378,31 @@ internal class SmartOrganizerController(
         val scroll = ScrollView(activity).apply { isFillViewport = false; isVerticalScrollBarEnabled = false }
         val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(24)) }
         scroll.addView(body); page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val footer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), dp(14)) }
+        val footer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(4), dp(18), dp(14))
+            // A scrolling card behind the pinned action must not intercept its touches.
+            isClickable = true
+        }
         page.addView(footer, LinearLayout.LayoutParams(-1, -2))
         fun text(s: String, size: Float = 15f, secondary: Boolean = false) = TextView(activity).apply {
             text = s; textSize = size; setTextColor(if (secondary) GlassSystem.pageSecondaryText() else GlassSystem.pagePrimaryText())
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
-        fun action(parent: LinearLayout, label: String, primary: Boolean = false, run: () -> Unit) {
-            parent.addView(text(label, 16f).apply {
+        fun action(parent: LinearLayout, label: String, primary: Boolean = false, run: () -> Unit): TextView {
+            val button = text(label, 16f).apply {
                 gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD; minimumHeight = dp(48)
                 background = GlassSystem.sheetControlBackground(activity.resources.displayMetrics.density, accentFill = if (primary) accent else null)
                 AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
                 if (primary) setTextColor(Color.WHITE); setOnClickListener { run() }; isFocusable = true
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            }
+            val lp = if (parent.orientation == LinearLayout.HORIZONTAL) {
+                LinearLayout.LayoutParams(0, -1, 1f).apply {
+                    if (parent.childCount > 0) marginStart = dp(8)
+                }
+            } else LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+            parent.addView(button, lp)
+            return button
         }
         fun render() {
             if (!allowed()) return
@@ -441,8 +453,11 @@ internal class SmartOrganizerController(
                 else if (p != null) action(body, "Xem đề xuất · ${p.groups.size} nhóm") { previewMode = true; render() }
                 else if (hasUndo()) action(body, "Hoàn tác lần sắp xếp trước") { undoLast(onChanged); render() }
                 error?.let { body.addView(text(it, secondary = true)) }
-                action(footer, "Phân loại ngay", true) {
+                action(footer, if (busy) "Đang phân tích…" else "Phân loại ngay", true) {
                     if (!busy) requestConsent()
+                }.apply {
+                    isEnabled = !busy
+                    alpha = if (busy) .55f else 1f
                 }
                 return
             }
@@ -451,7 +466,27 @@ internal class SmartOrganizerController(
             body.addView(text("Chưa thay đổi nhóm nào. Chọn các tab, sửa tên hoặc chạm tab để chuyển sang nhóm đề xuất khác. Tên trùng nhóm hiện có sẽ đưa tab vào nhóm đó.", secondary = true))
             val current = tabs.getAll().filterNot { it.isPrivate }.associateBy { it.id }
             val count = text("", secondary = true).apply { gravity = Gravity.CENTER }
-            fun updateCount() { count.text = "${p.groups.count { it.selected && it.ids.any { id -> id !in p.excluded } }} nhóm · ${p.groups.filter { it.selected }.sumOf { it.ids.count { id -> id !in p.excluded } }} tab được chọn" }
+            // Only the two preview actions remain, side by side in the pinned row.
+            val actions = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            footer.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            action(actions, "Bỏ đề xuất /\nphân tích lại") {
+                sheet.confirm("Bỏ đề xuất?", "Các tab hiện tại không bị thay đổi.", "Bỏ đề xuất") {
+                    pending = null; previewMode = false; save(); error = null; render()
+                }
+            }.apply { textSize = 14f }
+            val applyButton = action(actions, "Sắp xếp tab", true) { apply(p) }
+            fun updateCount() {
+                val chosen = p.groups.filter { it.selected }
+                val selectedGroups = chosen.count { it.ids.any { id -> id !in p.excluded } }
+                val selectedTabs = chosen.sumOf { it.ids.count { id -> id !in p.excluded } }
+                count.text = "$selectedGroups nhóm · $selectedTabs tab được chọn"
+                applyButton.text = if (selectedTabs > 0) "Sắp xếp $selectedTabs tab" else "Chọn tab để sắp xếp"
+                applyButton.isEnabled = selectedTabs > 0
+                applyButton.alpha = if (selectedTabs > 0) 1f else .55f
+            }
             p.groups.forEachIndexed { index, g ->
                 val card = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -519,17 +554,12 @@ internal class SmartOrganizerController(
                 card.addView(members); body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             }
             body.addView(count); updateCount()
-            action(footer, "Áp dụng sắp xếp", true) { apply(p) }
-            action(body, "Để sau") { save(); sheet.dismiss() }
-            action(body, "Cài đặt Organizer") { save(); previewMode = false; render() }
-            action(body, "Bỏ đề xuất / phân tích lại") {
-                sheet.confirm("Bỏ đề xuất?", "Các tab hiện tại không bị thay đổi.", "Bỏ đề xuất") { pending = null; previewMode = false; save(); error = null; render() }
-            }
         }
         redraw = { render() }
         render()
         page.requestFocus()
         sheet.show("Smart Organizer", page, onDismiss = { if (pending != null) save(); redraw = null; changed = null; previewMode = false },
+            pinnedFooter = footer,
             onCloseRequest = { if (previewMode) { save(); previewMode = false; render(); true } else false })
     }
 }
