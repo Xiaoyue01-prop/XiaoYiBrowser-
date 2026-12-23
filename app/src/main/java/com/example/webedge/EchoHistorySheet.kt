@@ -26,7 +26,6 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import androidx.core.widget.doAfterTextChanged
-import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -36,6 +35,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,7 +122,7 @@ internal class EchoHistorySheet(
             details.addView(excerpt, LayoutParams(-1, -2).apply { topMargin = dp(7) })
             surface.addView(arrow, LayoutParams(dp(16), dp(16)).apply { gravity = Gravity.CENTER_VERTICAL; marginStart = dp(8) })
         }
-        fun bind(result: Result, query: String, tone: Int?) {
+        fun bind(result: Result, tokens: List<String>, tone: Int?) {
             val primary = GlassSystem.pagePrimaryText(tone)
             val secondary = GlassSystem.pageSecondaryText(tone)
             surface.background = RippleDrawable(ColorStateList.valueOf(GlassSystem.pageDividerColor(tone)),
@@ -131,7 +132,7 @@ internal class EchoHistorySheet(
             badge.text = result.host.firstOrNull()?.uppercaseChar()?.toString() ?: "•"
             title.setTextColor(primary)
             val name = result.entry.title.ifBlank { result.entry.url }
-            title.text = emphasized(name, EchoResultText.highlights(name, query), primary)
+            title.text = emphasized(name, EchoResultText.highlightsFor(name, tokens), primary)
             metadata.setTextColor(secondary)
             metadata.text = "${result.host} · ${dateLabel(result.entry.time)}"
             excerpt.setTextColor(secondary)
@@ -203,11 +204,12 @@ internal class EchoHistorySheet(
         val rows = object : BaseAdapter() {
             var entries: List<Result> = emptyList()
             var currentRequest = "" to 0L
+            var currentTokens = emptyList<String>()
             override fun getCount() = entries.size
             override fun getItem(position: Int) = entries[position]
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-                (convertView as? ResultRow ?: ResultRow()).apply { bind(getItem(position), currentRequest.first, tone) }
+                (convertView as? ResultRow ?: ResultRow()).apply { bind(getItem(position), currentTokens, tone) }
         }
         val emptyIcon = icon()
         val emptyTitle = label(16f, true).apply { gravity = Gravity.CENTER }
@@ -283,26 +285,30 @@ internal class EchoHistorySheet(
         }
         scope.launch {
             combine(store.echoHistoryEntries(), store.echoHistoryPresentation, query) { history, index, request ->
+                Triple(history, index, request)
+            }.collectLatest { (history, index, request) ->
                 val text = request.first
-                val matches = withContext(Dispatchers.Default) {
-                    EchoHistorySearch.find(history, index.folded, text).map { entry ->
-                        val host = runCatching { URI(entry.url).host }.getOrNull().orEmpty().removePrefix("www.").ifBlank { entry.url }
+                val (tokens, matches) = withContext(Dispatchers.Default) {
+                    val words = EchoHistorySearch.tokens(text)
+                    val ranked = EchoHistorySearch.ranked(history, index.folded, words) { ensureActive() }
+                    words to ranked.map { match ->
+                        ensureActive()
+                        val entry = match.entry
+                        val host = match.host.removePrefix("www.").ifBlank { entry.url }
                         val body = index.original[EchoHistorySearch.visit(entry)].orEmpty()
-                        val snippet = EchoResultText.snippet(body, text)
-                        val bodyMatch = snippet == null && text.isNotBlank() && EchoHistorySearch.find(listOf(entry), emptyMap(), text).isEmpty()
-                        Result(entry, host, snippet, bodyMatch)
+                        val snippet = EchoResultText.snippetFor(body, words)
+                        Result(entry, host, snippet, snippet == null && match.requiresBody)
                     }
                 }
-                matches to request
-            }.collect { (matches, request) ->
-                val text = request.first
                 if (!allowed()) {
                     dismiss()
-                    return@collect
+                    return@collectLatest
                 }
-                if (query.value != request) return@collect
+                // Keep the snapshot identity guard on Main, including deletion during a search.
+                if (query.value != request) return@collectLatest
                 rows.currentRequest = request
-                rows.entries = matches.filter { store.hasEchoVisit(it.entry) }
+                rows.currentTokens = tokens
+                rows.entries = if (store.isCurrentEchoHistory(history)) matches else emptyList()
                 count.text = if (text.isBlank()) "Đã ghé thăm · ${rows.count} trang" else "${rows.count} kết quả"
                 emptyTitle.text = if (text.isBlank()) "Chưa có ký ức" else "Không tìm thấy kết quả"
                 emptyDetail.text = if (text.isBlank()) "Những trang bạn ghé thăm sẽ xuất hiện ở đây."

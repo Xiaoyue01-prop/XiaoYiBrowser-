@@ -667,7 +667,7 @@ internal class SmartOrganizerController(
 
                 fun rename(value: String) {
                     if (!proposalActive()) return
-                    val normalized = value.trim().replace(Regex("\s+"), " ")
+                    val normalized = value.trim().replace(Regex("\\s+"), " ")
                     if (normalized.isBlank() || normalized.length > 24 ||
                         normalized.any { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) {
                         toast("Tên nhóm cần từ 1 đến 24 ký tự")

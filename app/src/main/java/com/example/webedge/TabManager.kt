@@ -126,7 +126,7 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
     internal fun clearOnChangeListener() { listener = null }
 
     /** Toàn bộ tab ở cả hai chế độ; chỉ dùng cho cleanup/quản lý tài nguyên toàn cục. */
-    fun getAll(): List<Tab> = normalTabs.toList() + privateTabs.toList()
+    fun getAll(): List<Tab> = normalTabs + privateTabs
 
     /** Danh sách tab mà MenuTabs và thao tác vuốt được phép hiển thị ở chế độ hiện tại. */
     fun getCurrentTabs(): List<Tab> =
@@ -139,7 +139,7 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
     private fun findTab(id: Long): Tab? =
         normalTabs.firstOrNull { it.id == id } ?: privateTabs.firstOrNull { it.id == id }
     internal fun owns(tab: Tab): Boolean = listFor(tab).any { it === tab }
-    fun count(): Int = getCurrentTabs().size
+    fun count(): Int = if (privateMode) privateTabs.size else normalTabs.count { it.groupId == currentGroupId }
     fun privateCount(): Int = privateTabs.size
 
     /** Chuyển danh sách đang xem; nếu vùng riêng tư chưa có tab thì mở một tab trống đầu tiên. */
@@ -268,7 +268,8 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
 
     /** Tab nền còn WebView sống nhưng lâu không dùng nhất. Chỉ tab đang thực sự hiển thị được giữ. */
     fun staleLiveTabs(max: Int): List<Tab> {
-        val live = getAll().filter { it.webView != null }
+        val live = normalTabs.filterTo(ArrayList()) { it.webView != null }
+        privateTabs.filterTo(live) { it.webView != null }
         if (live.size <= max) return emptyList()
         val active = getActive()
         return live.filter { it !== active }.sortedBy { it.lastActiveAt }.take(live.size - max)
@@ -304,7 +305,10 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
         // Nhóm mặc định luôn có (giữ tên người dùng đã đổi); nhóm trùng id bị bỏ.
         groups.clear()
         groups.add(Group(MAIN_GROUP_ID, savedGroups.firstOrNull { it.id == MAIN_GROUP_ID }?.name?.ifBlank { null } ?: MAIN_GROUP_NAME))
-        savedGroups.forEach { g -> if (g.id != MAIN_GROUP_ID && g.name.isNotBlank() && groups.none { it.id == g.id }) groups.add(g.copy()) }
+        val groupIds = hashSetOf(MAIN_GROUP_ID)
+        for (group in savedGroups) {
+            if (group.name.isNotBlank() && groupIds.add(group.id)) groups.add(group.copy())
+        }
         currentGroupId = MAIN_GROUP_ID
         if (saved.isEmpty()) {
             normalTabs.add(Tab(isActive = true))
@@ -331,7 +335,7 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
                     thumbnailVersion = item.thumbnailVersion,
                     desktop = item.desktop,
                     // Tab cũ chưa có nhóm, hoặc nhóm đã mất, rơi về nhóm mặc định.
-                    groupId = item.groupId.takeIf { gid -> groups.any { it.id == gid } } ?: MAIN_GROUP_ID
+                    groupId = item.groupId.takeIf { it in groupIds } ?: MAIN_GROUP_ID
                 ).also { tab ->
                     tab.readingPosition = item.readingPosition?.takeIf { it.url == tab.url }
                     if (sharedPreviews) tab.sharePreview()
@@ -396,8 +400,8 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
             val next = if (removed.isPrivate) {
                 if (idx < tabs.size) tabs[idx] else tabs.last()
             } else {
-                tabs.drop(idx).firstOrNull { it.groupId == removed.groupId }
-                    ?: tabs.take(idx).lastOrNull { it.groupId == removed.groupId }
+                tabs.subList(idx, tabs.size).firstOrNull { it.groupId == removed.groupId }
+                    ?: tabs.subList(0, idx).lastOrNull { it.groupId == removed.groupId }
                     ?: (if (idx < tabs.size) tabs[idx] else tabs.last())
             }
             tabs.forEach { it.isActive = (it === next) }

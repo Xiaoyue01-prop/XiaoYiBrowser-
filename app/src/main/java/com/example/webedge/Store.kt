@@ -89,12 +89,15 @@ class Store private constructor(context: Context) {
         private set
 
     internal fun echoHistoryEntries(): StateFlow<List<Entry>> {
-        list("history")
+        mutableEntries("history")
         return echoHistory.asStateFlow()
     }
 
     internal val echoHistoryBodies get() = echoHistoryIndex.bodies
     internal val echoHistoryPresentation get() = echoHistoryIndex.presentation
+
+    internal fun isCurrentEchoHistory(snapshot: List<Entry>): Boolean =
+        !ProtectedRecords.failed && echoHistory.value === snapshot
 
     internal fun hasEchoVisit(entry: Entry): Boolean =
         !ProtectedRecords.failed && echoHistory.value.any { it === entry }
@@ -436,18 +439,30 @@ class Store private constructor(context: Context) {
         notifyEchoHistory(l)
         return entry
     }
-    fun remove(key: String, url: String) {
-        val l = mutableEntries(key)
+    fun remove(key: String, url: String) = removeEntries(key, setOf(url))
+
+    @androidx.annotation.MainThread
+    internal fun removeEntries(key: String, urls: Set<String>) {
+        if (urls.isEmpty()) return
+        val entries = mutableEntries(key)
         if (ProtectedRecords.failed) return
-        l.removeAll { it.url == url }
+        entries.removeAll { it.url in urls }
+        val now = System.currentTimeMillis()
         when (key) {
-            "history" -> { ReaderSpeechResume.clear(appContext, url); mutateSync { it.removeHistory(url, System.currentTimeMillis()) } }
-            "bookmarks" -> mutateSync { it.bookmark(null, url, System.currentTimeMillis()) }
+            "history" -> {
+                ReaderSpeechResume.clearUrls(appContext, urls)
+                mutateSync { it.removeHistoryBatch(urls, now) }
+            }
+            "bookmarks" -> mutateSync { it.removeBookmarkBatch(urls, now) }
         }
-        save(key, l)
         if (key == "history") {
+            // This write also covers any visits still waiting for the delayed flush.
+            historyDirty = !writeList(key)
+            if (!historyDirty) handler.removeCallbacks(persistHistory)
             echoDeletionVersion++
-            notifyEchoHistory(l, afterDelete = true)
+            notifyEchoHistory(entries, afterDelete = true)
+        } else {
+            save(key, entries)
         }
     }
     fun clearHistory() {
@@ -480,7 +495,7 @@ class Store private constructor(context: Context) {
         if (list(CLOSED_TABS_KEY).isEmpty()) return
         save(CLOSED_TABS_KEY, emptyList())
     }
-    fun isBookmarked(url: String): Boolean = list("bookmarks").any { it.url == url }
+    fun isBookmarked(url: String): Boolean = mutableEntries("bookmarks").any { it.url == url }
     @androidx.annotation.MainThread
     internal fun ensureBookmark(title: String, url: String): Boolean =
         isBookmarked(url) || (toggleBookmark(title, url) && !ProtectedRecords.failed)

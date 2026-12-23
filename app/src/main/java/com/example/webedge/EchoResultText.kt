@@ -4,16 +4,13 @@ package com.example.webedge
 internal object EchoResultText {
     private val words = Regex("[\\p{L}\\p{M}\\p{N}]+")
     private val spaces = Regex("\\s+")
-    private val queryWords = Regex("[\\p{L}\\p{N}]+")
 
     data class Snippet(val text: String, val matches: List<IntRange>)
 
-    private fun tokens(query: String) = queryWords.findAll(EchoHistorySearch.fold(query))
-        .map { it.value }.distinct().toList()
+    fun highlights(text: String, query: String): List<IntRange> =
+        highlightsFor(text, EchoHistorySearch.tokens(query))
 
-    fun highlights(text: String, query: String): List<IntRange> = highlightsFor(text, tokens(query))
-
-    private fun highlightsFor(text: String, tokens: List<String>): List<IntRange> {
+    fun highlightsFor(text: String, tokens: List<String>): List<IntRange> {
         if (tokens.isEmpty()) return emptyList()
         return words.findAll(text).filter { word ->
             val folded = EchoHistorySearch.fold(word.value)
@@ -21,8 +18,9 @@ internal object EchoResultText {
         }.map { it.range }.toList()
     }
 
-    fun snippet(body: String, query: String): Snippet? {
-        val tokens = tokens(query)
+    fun snippet(body: String, query: String): Snippet? = snippetFor(body, EchoHistorySearch.tokens(query))
+
+    fun snippetFor(body: String, tokens: List<String>): Snippet? {
         if (tokens.isEmpty() || body.isBlank()) return null
         val clean = spaces.replace(body, " ").trim()
         val first = words.findAll(clean).firstOrNull { word ->

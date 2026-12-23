@@ -1118,6 +1118,9 @@ function foregroundSearchField(field){
 }
 
 function findSearchOverlay(I){
+  // Every selector below targets an input. Check the live DOM on each scan
+  // so a search box inserted by a single-page app is picked up immediately.
+  if (!document.querySelector('input')) return null;
   var fields = document.querySelectorAll(searchFieldSelector + (youtubePage
     ? ',input#search,ytm-search-box-renderer input,yt-searchbox input' : ''));
   var width = window.innerWidth, height = window.innerHeight;

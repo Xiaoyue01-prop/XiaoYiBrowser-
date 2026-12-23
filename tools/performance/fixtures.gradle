@@ -1,0 +1,10 @@
+beforeProject { project ->
+    if (project.name != 'app') return
+    project.plugins.withId('com.android.application') {
+        project.android.sourceSets.test.java.srcDir(project.rootProject.file("tools/performance/android"))
+        project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.16.1')
+        project.tasks.withType(Test).configureEach {
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+        }
+    }
+}

@@ -53,6 +53,32 @@ internal data class SyncData(
         val t = next(now)
         return copy(removedUrls = removedUrls + (hash(url) to t), clock = t).normalized()
     }
+    // One copy and one normalization per action. Keep the same ordered logical
+    // stamps as applying individual deletions at the instant of the action.
+    fun removeHistoryBatch(urls: Set<String>, now: Long): SyncData {
+        if (urls.none(::allowed)) return this
+        val removed = removedUrls.toMutableMap()
+        var stamp = clock
+        for (url in urls) {
+            if (!allowed(url)) continue
+            stamp = maxOf(now, stamp + 1, 1)
+            removed[hash(url)] = stamp
+        }
+        return copy(removedUrls = removed, clock = stamp).normalized()
+    }
+
+    fun removeBookmarkBatch(urls: Set<String>, now: Long): SyncData {
+        if (urls.none(::allowed)) return this
+        val updated = bookmarks.toMutableMap()
+        var stamp = clock
+        for (url in urls) {
+            if (!allowed(url)) continue
+            stamp = maxOf(now, stamp + 1, 1)
+            updated[hash(url)] = SyncBookmark(null, stamp)
+        }
+        return copy(bookmarks = updated, clock = stamp)
+    }
+
     fun clearHistory(now: Long): SyncData {
         val t = next(now)
         return copy(clearedAt = t, clock = t).normalized()
@@ -78,12 +104,14 @@ internal data class SyncData(
     }
     private fun normalized(): SyncData {
         val removed = removedUrls.filterValues { it > clearedAt && it > historyFloor }
+        val cutoff = maxOf(clearedAt, historyFloor)
         val live = visits.filterValues { v ->
-            v.stamp > maxOf(clearedAt, historyFloor, removed[hash(v.entry.url)] ?: 0)
+            v.stamp > cutoff && (removed.isEmpty() || v.stamp > (removed[hash(v.entry.url)] ?: 0L))
         }
         // Retention is a monotonic watermark, so old offline snapshots cannot refill discarded visits.
         val floor = if (live.size > HISTORY_LIMIT) maxOf(historyFloor,
             live.values.map { it.stamp }.sortedDescending()[HISTORY_LIMIT]) else historyFloor
+        if (floor == historyFloor) return copy(visits = live, removedUrls = removed)
         return copy(visits = live.filterValues { it.stamp > floor }, historyFloor = floor,
             removedUrls = removed.filterValues { it > floor })
     }

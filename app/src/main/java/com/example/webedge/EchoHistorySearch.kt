@@ -21,11 +21,13 @@ internal object EchoHistorySearch {
 
     fun visit(entry: Entry) = Visit(entry.url, entry.time)
 
-    fun canOpen(url: String): Boolean {
-        val uri = parse(url) ?: return false
-        return (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) &&
-            !uri.host.isNullOrBlank() && uri.rawUserInfo == null
+    private fun openHost(url: String): String? {
+        val uri = parse(url) ?: return null
+        if (uri.rawUserInfo != null || !(uri.scheme.equals("https", true) || uri.scheme.equals("http", true))) return null
+        return uri.host?.takeIf { it.isNotBlank() }
     }
+
+    fun canOpen(url: String): Boolean = openHost(url) != null
 
     fun canCapture(url: String, isPrivate: Boolean?): Boolean {
         if (isPrivate != false) return false
@@ -44,26 +46,40 @@ internal object EchoHistorySearch {
         accents.replace(Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD), "")
             .replace('đ', 'd')
 
-    fun find(history: List<Entry>, foldedBodies: Map<Visit, String>, query: String): List<Entry> {
-        val words = token.findAll(fold(query)).map { it.value }.distinct().toList()
-        return history.asSequence()
-            .filter { canOpen(it.url) }
-            .mapNotNull { entry ->
-                if (words.isEmpty()) return@mapNotNull entry to 0
+    fun tokens(query: String): List<String> =
+        token.findAll(fold(query)).map { it.value }.distinct().toList()
+
+    data class Match(val entry: Entry, val host: String, val rank: Int) {
+        val requiresBody: Boolean get() = rank == 2
+    }
+
+    fun find(history: List<Entry>, foldedBodies: Map<Visit, String>, query: String): List<Entry> =
+        ranked(history, foldedBodies, tokens(query)).map { it.entry }
+
+    fun ranked(
+        history: List<Entry>,
+        foldedBodies: Map<Visit, String>,
+        words: List<String>,
+        checkActive: () -> Unit = {}
+    ): List<Match> {
+        val matches = ArrayList<Match>()
+        for (entry in history) {
+            checkActive()
+            val host = openHost(entry.url) ?: continue
+            val rank = if (words.isEmpty()) 0 else {
                 val title = fold(entry.title)
-                val url = fold(entry.url)
-                val body = foldedBodies[visit(entry)].orEmpty()
-                val rank = when {
-                    words.all(title::contains) -> 0
-                    words.all { it in title || it in url } -> 1
-                    words.all { it in title || it in url || it in body } -> 2
-                    else -> return@mapNotNull null
+                if (words.all(title::contains)) 0 else {
+                    val url = fold(entry.url)
+                    if (words.all { it in title || it in url }) 1 else {
+                        val body = foldedBodies[visit(entry)] ?: continue
+                        if (!words.all { it in title || it in url || it in body }) continue
+                        2
+                    }
                 }
-                entry to rank
             }
-            .sortedWith(compareBy<Pair<Entry, Int>> { it.second }.thenByDescending { it.first.time })
-            .map { it.first }
-            .distinctBy { it.url }
-            .toList()
+            matches.add(Match(entry, host, rank))
+        }
+        matches.sortWith(compareBy<Match> { it.rank }.thenByDescending { it.entry.time })
+        return matches.distinctBy { it.entry.url }
     }
 }

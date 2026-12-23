@@ -496,8 +496,11 @@ class TabSwitcherController(
             iconColor = GlassSystem.pagePrimaryText(menuTone),
             hintText = "Tìm trong tab",
             onQueryChange = { q ->
-                tabQuery = q
-                onQueryChanged()
+                val next = q.trim()
+                if (tabQuery != next) {
+                    tabQuery = next
+                    onQueryChanged()
+                }
             },
             onSelect = { onSelectRequested() },
             onSelectAll = { onSelectAllRequested() },
@@ -591,7 +594,10 @@ class TabSwitcherController(
         // Repack the existing staggered cards in tab order.
         // Reparent only cards that actually change slot; preserve their thumbnail and view state.
         fun placeCards(tabs: List<TabManager.Tab>) {
-            val ids = tabs.map { it.id }.filter { it in cardViews && it in packingHeights }
+            val ids = ArrayList<Long>(cardViews.size)
+            for (tab in tabs) {
+                if (tab.id in cardViews && tab.id in packingHeights) ids.add(tab.id)
+            }
             val sides = TabGridPacking.columns(ids.map { packingHeights.getValue(it) }, gridColumns.size)
             val offsets = IntArray(gridColumns.size)
             ids.forEachIndexed { index, id ->
@@ -699,13 +705,10 @@ class TabSwitcherController(
             // không nhảy chiều cao khi đang gõ.
             val allTabs = tabManager.getCurrentTabs()
             if (tabManager.isPrivateMode || allTabs.any { it.isPrivate }) samplingTargetHasPrivateHistory = true
-            val q = tabQuery.trim()
-            val visibleTabs = if (q.isEmpty()) allTabs else allTabs.filter {
-                it.title.contains(q, ignoreCase = true) || it.url.contains(q, ignoreCase = true)
-            }
-            if (visibleTabs.isEmpty()) showEmptyCards()
-            for (tab in visibleTabs) {
-                val thisIndex = allTabs.indexOfFirst { it.id == tab.id }
+            val q = tabQuery
+            for ((thisIndex, tab) in allTabs.withIndex()) {
+                if (q.isNotEmpty() && !tab.title.contains(q, ignoreCase = true) &&
+                    !tab.url.contains(q, ignoreCase = true)) continue
                 val previewHeight = previewHeights[thisIndex % previewHeights.size]
                 val card = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
@@ -840,7 +843,7 @@ class TabSwitcherController(
                             MenuTabsTrace.begin() else null
                         closingTrace = trace
                         dismissAnimated(beforeClose = {
-                            if (tabManager.getAll().any { it === tab } && tab.isPrivate == tabManager.isPrivateMode) {
+                            if (tabManager.owns(tab) && tab.isPrivate == tabManager.isPrivateMode) {
                                 activatingTrace = trace
                                 try {
                                     onActivateTab(tab)
@@ -861,7 +864,8 @@ class TabSwitcherController(
                 }, delay)
                 packingHeights[tab.id] = previewHeight + 68
             }
-            placeCards(visibleTabs)
+            // placeCards ignores filtered-out IDs and preserves the original tab order.
+            if (cardViews.isEmpty()) showEmptyCards() else placeCards(allTabs)
         }
         onQueryChanged = { renderCards() }
 
@@ -1694,8 +1698,8 @@ class TabSwitcherController(
                 if (selection.active) exitSelectMode(animate = false)
                 dismissGroupMenu(false)
                 dismissPopup(false)
-                searchPill.collapse(animate = false)
                 tabQuery = ""
+                searchPill.collapse(animate = false)
                 updateGroupPill()
                 countLabel?.text = "${tabManager.count()} tab"
                 renderCards()

@@ -35,6 +35,7 @@ internal class SakuraWelcomeView(context: Context) : View(context) {
     private val measure = PathMeasure()
     private val segment = Path()
     private var startedAt = SystemClock.uptimeMillis()
+    private val nextFrame = Runnable { invalidate() }
 
     private val petal = parse("M0,9 C-4,7 -9,1 -8,-5 C-7.5,-9 -3.5,-10 -1,-8.6 L0,-7.8 L1,-8.6 C3.5,-10 7.5,-9 8,-5 C9,1 4,7 0,9Z")
 
@@ -100,7 +101,16 @@ internal class SakuraWelcomeView(context: Context) : View(context) {
     }
 
     fun restart() { startedAt = SystemClock.uptimeMillis(); invalidate() }
-    fun skipToEnd() { startedAt = SystemClock.uptimeMillis() - end; invalidate() }
+    fun skipToEnd() {
+        removeCallbacks(nextFrame)
+        startedAt = SystemClock.uptimeMillis() - end
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(nextFrame)
+        super.onDetachedFromWindow()
+    }
 
     override fun onDraw(canvas: Canvas) {
         val elapsed = SystemClock.uptimeMillis() - startedAt
@@ -112,13 +122,18 @@ internal class SakuraWelcomeView(context: Context) : View(context) {
         drawSide(canvas, t)
         drawTop(canvas, t)
         canvas.restore()
-        if (elapsed < end) postInvalidateDelayed(STEP / 2)
+        // External redraws must not create additional animation loops.
+        removeCallbacks(nextFrame)
+        if (elapsed < end) {
+            val nextStep = startedAt + min(end, (elapsed / STEP + 1) * STEP)
+            postDelayed(nextFrame, (nextStep - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+        }
     }
 
     private fun drawSide(c: Canvas, t: Float) {
         val alpha = 1f - seg(t, 12200f, 12800f)
         if (alpha <= 0f) return
-        val layer = c.saveLayerAlpha(-400f, -400f, 800f, 900f, (alpha * 255).toInt())
+        val layer = if (alpha >= 1f) c.save() else c.saveLayerAlpha(-400f, -400f, 800f, 900f, (alpha * 255).toInt())
         val k = eio(seg(t, 10800f, 12000f))
         val z = 1f + .9f * k
         c.translate(180f, 210f); c.scale(z, z); c.translate(-(180f + 66f * k), -(210f + 40f * k))
@@ -148,7 +163,7 @@ internal class SakuraWelcomeView(context: Context) : View(context) {
     private fun drawTop(c: Canvas, t: Float) {
         val alpha = seg(t, 12400f, 13000f)
         if (alpha <= 0f) return
-        val layer = c.saveLayerAlpha(-400f, -400f, 800f, 900f, (alpha * 255).toInt())
+        val layer = if (alpha >= 1f) c.save() else c.saveLayerAlpha(-400f, -400f, 800f, 900f, (alpha * 255).toInt())
         c.translate(180f, 215f)
         drawPen(c, ring, eio(seg(t, ring.from, ring.to)))
         ticks.forEach { drawPen(c, it, eio(seg(t, it.from, it.to))) }

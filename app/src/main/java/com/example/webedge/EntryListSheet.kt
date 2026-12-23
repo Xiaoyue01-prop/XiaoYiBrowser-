@@ -137,18 +137,7 @@ class EntryListSheet(
         sheet.show(
             title,
             page,
-            onDismiss = {
-                closeRowMenu(animated = false)
-                sheetChrome = null
-                openRow = null
-                expandedRow = null
-                shown = false
-                pill?.hideKeyboard()
-                pill = null
-                trashButton = null
-                titleView = null
-                blurSync = null
-            },
+            onDismiss = { if (listHolder === list) releaseContent() },
             onPageToneChanged = { color ->
                 if (shown) {
                     val primary = GlassSystem.pagePrimaryText(color)
@@ -160,7 +149,33 @@ class EntryListSheet(
             onChromeReady = { chrome -> buildChrome(chrome) },
             onCloseRequest = { handleCloseRequest() }
         )
-        shown = true
+        shown = sheet.isShowing
+        if (!shown) releaseContent()
+    }
+
+    // MenuController keeps this sheet for the Activity lifetime. Drop the detached
+    // hierarchy and all history/selection data, including on a refused show.
+    private fun releaseContent() {
+        shown = false
+        closeRowMenu(animated = false)
+        listHolder = null
+        bodyView = null
+        sheetChrome = null
+        openRow = null
+        expandedRow = null
+        moreButton = null
+        pill?.hideKeyboard()
+        pill = null
+        trashButton = null
+        titleView = null
+        blurSync?.cancel()
+        blurSync = null
+        visible = emptyList()
+        selected.clear()
+        checks.clear()
+        query = ""
+        shownCount = 0
+        selecting = false
     }
 
     // ---------------- Tiêu đề: viên ba chấm + nút xóa kính nhẹ ----------------
@@ -179,8 +194,10 @@ class EntryListSheet(
             iconColor = primary,
             hintText = "Tìm trong ${title.lowercase()}",
             onQueryChange = { q ->
-                query = q
-                if (listHolder != null) renderList()
+                if (sheetChrome === chrome && query != q) {
+                    query = q
+                    renderList(queryChanged = true)
+                }
             },
             onSelect = { enterSelect() },
             onSelectAll = { toggleSelectAll() },
@@ -294,8 +311,9 @@ class EntryListSheet(
     private fun toggleSelectAll() {
         if (!selecting) return
         val everything = visible.isNotEmpty() && visible.all { it.url in selected }
-        if (everything) selected.removeAll(visible.map { it.url }.toSet())
-        else selected.addAll(visible.map { it.url })
+        for (entry in visible) {
+            if (everything) selected.remove(entry.url) else selected.add(entry.url)
+        }
         checks.forEach { (url, frame) -> styleCheck(frame, url in selected) }
         refreshSelectionUi()
     }
@@ -313,7 +331,7 @@ class EntryListSheet(
             return
         }
         val n = selected.size
-        selected.toList().forEach { store.remove(key, it) }
+        store.removeEntries(key, selected)
         toast("Đã xóa $n mục")
         exitSelect()
     }
@@ -350,18 +368,23 @@ class EntryListSheet(
 
     // ---------------- Danh sách ----------------
 
-    private fun renderList() {
+    private fun renderList(queryChanged: Boolean = false) {
         val holder = listHolder ?: return
+        val q = query.trim()
+        val all = store.list(key)
+        val next = if (q.isEmpty()) all else all.filter {
+            it.title.contains(q, ignoreCase = true) || it.url.contains(q, ignoreCase = true)
+        }
+        // Keep rows only if no swipe, expansion, deletion or pagination needs resetting.
+        if (queryChanged && next.isNotEmpty() && next == visible &&
+            shownCount == minOf(CHUNK, next.size) && openRow == null && expandedRow == null &&
+            holder.childCount == shownCount + (if (moreButton == null) 0 else 1)) return
         openRow = null
         expandedRow = null
         holder.removeAllViews()
         checks.clear()
         moreButton = null
-        val q = query.trim()
-        val all = store.list(key).toList()
-        visible = if (q.isEmpty()) all else all.filter {
-            it.title.contains(q, ignoreCase = true) || it.url.contains(q, ignoreCase = true)
-        }
+        visible = next
         shownCount = 0
         if (visible.isEmpty()) {
             val empty = cardBox()
@@ -538,6 +561,7 @@ class EntryListSheet(
         AnimationSystem.spring(row, DynamicAnimation.TRANSLATION_X, -width, AnimationSystem.DISMISS)
         AnimationSystem.fade(row, 0f, AnimationSystem.DISMISS)
         row.postDelayed({
+            if (row.parent !== listHolder || !row.isAttachedToWindow) return@postDelayed
             val lp = row.layoutParams ?: return@postDelayed
             row.clipChildren = true // co chiều cao thì nội dung phải bị cắt theo, không đè lên dòng dưới
             AnimationSystem.springFloat(
@@ -545,12 +569,18 @@ class EntryListSheet(
                 to = 0f,
                 spec = AnimationSystem.DISMISS,
                 onUpdate = { v ->
-                    lp.height = v.toInt().coerceAtLeast(0)
-                    row.layoutParams = lp
+                    val height = v.toInt().coerceAtLeast(0)
+                    if (row.isAttachedToWindow && lp.height != height) {
+                        lp.height = height
+                        row.layoutParams = lp
+                    }
                 },
                 onEnd = { _, _, _ ->
-                    listHolder?.removeView(row)
-                    if (visible.isEmpty()) renderList()
+                    val holder = listHolder
+                    if (holder != null && row.parent === holder) {
+                        holder.removeView(row)
+                        if (visible.isEmpty()) renderList()
+                    }
                 }
             )
         }, DELETE_COLLAPSE_DELAY_MS)
@@ -804,6 +834,7 @@ class EntryListSheet(
                 return
             }
             val box = a as? LinearLayout ?: return
+            if (p == 0f && fusionProgress == 0f && box.visibility == View.INVISIBLE) return
             box.clipChildren = false
             box.clipToPadding = false
             fusionProgress = p
@@ -951,8 +982,11 @@ class EntryListSheet(
                 to = target.toFloat(),
                 spec = AnimationSystem.SETTLE,
                 onUpdate = { h ->
-                    lp.height = h.toInt().coerceAtLeast(dp(40))
-                    front.layoutParams = lp
+                    val height = h.toInt().coerceAtLeast(dp(40))
+                    if (lp.height != height) {
+                        lp.height = height
+                        front.layoutParams = lp
+                    }
                 },
                 onEnd = { canceled, _, _ ->
                     if (!canceled) {
@@ -961,6 +995,14 @@ class EntryListSheet(
                     }
                 }
             )
+        }
+
+        override fun onDetachedFromWindow() {
+            tracker?.recycle()
+            tracker = null
+            heightAnim?.cancel()
+            heightAnim = null
+            super.onDetachedFromWindow()
         }
 
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {

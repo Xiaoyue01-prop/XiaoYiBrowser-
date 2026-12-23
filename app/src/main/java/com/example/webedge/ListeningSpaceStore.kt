@@ -81,7 +81,13 @@ internal object ListeningSpaceStore {
     }
     @Synchronized fun clear(c: Context, url: String? = null) {
         if (url == null) { prefs(c).edit().clear().apply(); return }
+        clearUrls(c, setOf(url))
+    }
+
+    @Synchronized fun clearUrls(c: Context, urls: Set<String>) {
+        val removed = urls.mapTo(HashSet(), ::normalized)
         val items = read(c)
-        write(c, items.filterNot { normalized(it.url) == normalized(url) })
+        val remaining = items.filterNot { normalized(it.url) in removed }
+        if (remaining.size != items.size) write(c, remaining)
     }
 }

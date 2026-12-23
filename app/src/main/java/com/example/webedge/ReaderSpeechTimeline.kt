@@ -25,7 +25,7 @@ internal object ReaderSpeechTimeline {
         return lo.coerceAtMost(ends.lastIndex)
     }
     fun fingerprint(text: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+        .digest(text.toByteArray(Charsets.UTF_8)).toHexString()
     fun restore(ends: List<Long>, index: Int, fraction: Float): Long {
         if (index !in ends.indices || !fraction.isFinite()) return 0L
         val start = if (index == 0) 0L else ends[index - 1]

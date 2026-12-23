@@ -1633,7 +1633,7 @@ internal class MenuController(
 
         fun visibleItems(): List<Entry> = state.visible { store.list(key) }
 
-        var allItems = visibleItems()
+        var allItems = emptyList<Entry>()
         var displayedCount = 0
         val chunkSize = 30 // Chỉ tải 30 mục mỗi lần
         val checks = HashMap<String, FrameLayout>()
@@ -1885,7 +1885,7 @@ internal class MenuController(
                 if (urls.isEmpty()) {
                     host.toast("Chưa chọn mục nào")
                 } else {
-                    urls.forEach { store.remove(key, it) }
+                    store.removeEntries(key, urls.toSet())
                     host.toast("Đã xóa ${urls.size} mục")
                     exitSelect()
                 }

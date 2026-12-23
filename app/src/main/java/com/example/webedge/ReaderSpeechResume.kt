@@ -18,7 +18,8 @@ internal object ReaderSpeechResume {
         Point(fields[0].toInt(), fields[1].toFloat(), fields[2].toLong())
     }.getOrNull()?.takeIf { it.index >= 0 && it.fraction.isFinite() && it.fraction in 0f..1f &&
         System.currentTimeMillis() - it.updated in 0L..TTL }
-    fun load(context: Context, key: String): Point? = parse(prefs(context).all[key])
+    fun load(context: Context, key: String): Point? =
+        parse(try { prefs(context).getString(key, null) } catch (_: ClassCastException) { null })
     fun save(context: Context, key: String, index: Int, fraction: Float) {
         val sp = prefs(context)
         val editor = sp.edit()
@@ -29,6 +30,23 @@ internal object ReaderSpeechResume {
         editor.putString(key, "$index:$fraction:${System.currentTimeMillis()}").apply()
     }
     fun remove(context: Context, key: String) { prefs(context).edit().remove(key).apply() }
+    fun clearUrls(context: Context, urls: Set<String>) {
+        if (urls.isEmpty()) return
+        if (urls.size == 1) return clear(context, urls.first())
+        epoch++
+        runCatching { ListeningSpaceStore.clearUrls(context, urls) }
+        val sp = prefs(context)
+        val keys = sp.all.keys
+        if (keys.isEmpty()) return
+        val prefixes = urls.mapTo(HashSet(), ::prefix)
+        val editor = sp.edit()
+        for (key in keys) {
+            val separator = key.indexOf(':')
+            if (separator >= 0 && key.substring(0, separator + 1) in prefixes) editor.remove(key)
+        }
+        editor.apply()
+    }
+
     fun clear(context: Context, url: String? = null) {
         epoch++ // Prevent an existing playback session from recreating cleared history.
         runCatching { ListeningSpaceStore.clear(context, url) }
