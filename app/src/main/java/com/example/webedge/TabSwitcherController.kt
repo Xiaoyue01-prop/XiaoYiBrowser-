@@ -60,6 +60,11 @@ class TabSwitcherController(
         private set
     internal var samplingTarget: BlurTarget? = null
         private set
+    // A retained GPU display list can contain an earlier private grid. Only a
+    // target that has never hosted private thumbnails may back a tool sheet.
+    private var samplingTargetHasPrivateHistory = true
+    internal val normalSheetSamplingTarget: BlurTarget?
+        get() = samplingTarget?.takeIf { !samplingTargetHasPrivateHistory && !tabManager.isPrivateMode }
     private var activeClose: (() -> Unit)? = null
     private var activeRotationDismiss: (() -> Unit)? = null
     private var previousLightStatusBars: Boolean? = null
@@ -388,6 +393,7 @@ class TabSwitcherController(
         // the grid's glass controls, independent from the webpage behind the grid.
         val sheet = View(activity)
         target.addView(sheet, FrameLayout.LayoutParams(-1, -1))
+        samplingTargetHasPrivateHistory = tabManager.isPrivateMode
         samplingTarget = target
         container.addView(target, FrameLayout.LayoutParams(-1, -1))
         val glassOverlay = FrameLayout(activity).apply {
@@ -692,6 +698,7 @@ class TabSwitcherController(
             // Lọc theo tiêu đề / URL; chiều cao xem trước tính theo vị trí trong danh sách đầy đủ để thẻ
             // không nhảy chiều cao khi đang gõ.
             val allTabs = tabManager.getCurrentTabs()
+            if (tabManager.isPrivateMode || allTabs.any { it.isPrivate }) samplingTargetHasPrivateHistory = true
             val q = tabQuery.trim()
             val visibleTabs = if (q.isEmpty()) allTabs else allTabs.filter {
                 it.title.contains(q, ignoreCase = true) || it.url.contains(q, ignoreCase = true)

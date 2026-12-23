@@ -34,6 +34,7 @@ class GlassDialogController(
     private val fg: Int,
     private val accent: Int,
     private val overlayTarget: () -> BlurTarget? = { null },
+    private val inputWindow: () -> android.view.Window = { activity.window },
     private val onSecureChanged: (Boolean) -> Unit = {}
 ) {
     private class Request(
@@ -396,7 +397,7 @@ class GlassDialogController(
         activeInput?.let { input ->
             input.post {
                 input.requestFocus()
-                WindowCompat.getInsetsController(activity.window, input).show(WindowInsetsCompat.Type.ime())
+                WindowCompat.getInsetsController(inputWindow(), input).show(WindowInsetsCompat.Type.ime())
             }
         }
     }
@@ -410,7 +411,7 @@ class GlassDialogController(
         val text = if (confirmed) input?.text?.toString() else null
         val password = if (confirmed) activePassword?.text?.toString().orEmpty() else ""
         if (input != null && layer != null) {
-            WindowCompat.getInsetsController(activity.window, layer).hide(WindowInsetsCompat.Type.ime())
+            WindowCompat.getInsetsController(inputWindow(), layer).hide(WindowInsetsCompat.Type.ime())
         }
 
         // Trả kết quả ngay để trang không phải chờ hiệu ứng đóng.

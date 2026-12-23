@@ -51,7 +51,7 @@ internal class EchoHistorySheet(
     private val allowed: () -> Boolean,
     private val openUrl: (String) -> Unit
 ) {
-    private val sheet = BrowserBottomSheet(activity, density, isNight, foreground, accent, secureContent = true)
+    private val sheet = BrowserBottomSheet(activity, density, isNight, foreground, accent, secureContent = true, allowSecureDestinationGlass = true)
     private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private fun dp(value: Int) = (density * value + 0.5f).toInt()
     private fun fill(color: Int, radius: Int) = GradientDrawable().apply {

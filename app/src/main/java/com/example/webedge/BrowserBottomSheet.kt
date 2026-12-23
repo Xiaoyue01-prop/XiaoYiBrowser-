@@ -29,7 +29,9 @@ class BrowserBottomSheet(
     private val isNight: () -> Boolean,
     private val foreground: Int,
     private val accent: Int,
-    private val secureContent: Boolean = false
+    private val secureContent: Boolean = false,
+    // Only explicitly opted-in protected destinations may sample an ordinary browser source.
+    private val allowSecureDestinationGlass: Boolean = false
 ) {
     private var dialog: Dialog? = null
     private var sheetView: View? = null
@@ -69,6 +71,16 @@ class BrowserBottomSheet(
                      detail: String? = null, destructive: Boolean = false, secure: Boolean = false, onConfirm: () -> Unit) {
         glassDialog?.showStyled(title, message, positive, negative, detail = detail,
             destructive = destructive, secure = secure) { if (it) onConfirm() }
+    }
+
+    /** Use Summit's own glass prompt, with the sheet window owning IME focus. */
+    internal fun prompt(title: String, message: String, initial: String,
+                        neutral: String? = null, onNeutral: (() -> Unit)? = null,
+                        onConfirm: (String) -> Unit) {
+        glassDialog?.show(title, message, "Lưu", "Hủy", defaultInput = initial,
+            neutral = neutral, onNeutral = onNeutral) { ok, value ->
+            if (ok && value != null) onConfirm(value)
+        }
     }
 
     internal fun showForm(anchor: View, heading: String, form: View): Boolean =
@@ -140,23 +152,9 @@ class BrowserBottomSheet(
         // The sheet owns its own local glass layer. Header controls still sample only contentTarget.
         // Never point the new glass at the dialog's blurTarget (which contains the sheet).
         val browser = activity as? MainActivity
-        val source = if (!secureContent) browser?.toolSheetBackdropTarget() else null
         val tint = ColorDrawable(Color.TRANSPARENT)
-        val surfaceGlass = source?.let { target ->
-            LiquidGlassBlurView(activity, density, dp(FloatingSheetFrame.CORNER_RADIUS_DP).toFloat()).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                isClickable = false
-                isFocusable = false
-                visibility = View.INVISIBLE
-                // The view has an opaque graphite fallback underneath it. Only this child
-                // samples the Activity's WebView target, not the entire dialog window.
-                foreground = tint
-                setupWith(target, 1f, false)
-                configureLocalBackdropBlur(10f)
-                setMaterialTint(Color.TRANSPARENT)
-                setBlurEnabled(false)
-            }.also { surface.addView(it, FrameLayout.LayoutParams(-1, -1)) }
-        }
+        var source: BlurTarget? = null
+        var surfaceGlass: LiquidGlassBlurView? = null
         floating.setContent(sheet)
 
         // Header remains on its own layer and keeps the original top fade.
@@ -234,11 +232,14 @@ class BrowserBottomSheet(
         // Padding ở ScrollView (không phải margin của sheet) sẽ cuộn đi cùng nội dung.
         (content.parent as? ViewGroup)?.removeView(content)
         val contentLp = FrameLayout.LayoutParams(-1, -1).apply {
-            if (primaryScroll == null) topMargin = headerPx
+            // Pinned controls use a real measured body between the header and
+            // footer. Non-pinned pages retain the existing full-size underlay.
+            if (primaryScroll == null || pinnedFooter != null) topMargin = headerPx
         }
         primaryScroll?.let { scroll ->
+            val headerOverlapPx = if (pinnedFooter != null) 0 else headerPx
             scroll.setPadding(
-                scroll.paddingLeft, scroll.paddingTop + content.paddingTop + headerPx + fadeExtraPx,
+                scroll.paddingLeft, scroll.paddingTop + content.paddingTop + headerOverlapPx + fadeExtraPx,
                 scroll.paddingRight, scroll.paddingBottom
             )
             content.setPadding(content.paddingLeft, 0, content.paddingRight, content.paddingBottom)
@@ -296,55 +297,126 @@ class BrowserBottomSheet(
         }
         var glassActive = false
         var disposedGlass = false
+        var secureModalActive = false
+        var attachPending = false
+        var failedSource: BlurTarget? = null
+        val canUseGlass = browser != null && (!secureContent || allowSecureDestinationGlass)
         val debugBackdrop = (activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         var lastReportedGlass: Boolean? = null
-        if (debugBackdrop && surfaceGlass == null) {
-            android.util.Log.d("SummitSheetGlass", "opaque fallback: no permitted browser source")
-        }
+
         fun refreshSheetSurface(color: Int? = GlassSystem.currentPageBackground()) {
             val surfaceColor = GlassSystem.pageSurfaceColor(color)
             (surface.background as? GradientDrawable)?.setColor(surfaceColor)
-            // Fixed local graphite tint, independent of the global optical tint animation.
+            // Preserve the V3 local graphite material rather than altering global optics.
             tint.color = (surfaceColor and 0x00ffffff) or 0xA6000000.toInt()
         }
-        fun updateSurfaceGlass() {
-            val glass = surfaceGlass ?: return
-            val window = dlg.window
+        fun refreshChromeSurface(color: Int? = GlassSystem.currentPageBackground()) {
+            val fill = if (glassActive) Color.TRANSPARENT else GlassSystem.pageSurfaceColor(color)
+            pinnedFooter?.setBackgroundColor(fill)
+            if (primaryScroll == null) dragZone.setBackgroundColor(fill)
+            // Preserve the content fade, but do not mask the entire glass header.
+            topFade?.alpha = if (!glassActive) 1f else if (pinnedFooter != null) .45f else .72f
+            navigation.setBackdropGlassActive(glassActive)
+        }
+        fun eligibleSource(): BlurTarget? {
+            val window = dlg.window ?: return null
             val secureFlag = WindowManager.LayoutParams.FLAG_SECURE
-            val allowed = !disposedGlass && !secureContent && window != null &&
-                (window.attributes.flags and secureFlag) == 0 &&
-                (activity.window.attributes.flags and secureFlag) == 0 &&
-                BrowserLockPolicy.allowBrowserWindow(activity) &&
-                source != null && browser?.toolSheetBackdropTarget() === source &&
-                source.width > 0 && source.height > 0 && source.isHardwareAccelerated &&
-                glass.isAttachedToWindow && glass.isHardwareAccelerated &&
-                SummitBackdrop.displayList(source).hasDisplayList()
-            // This records eligibility, not proof that the GPU rendered the source pixels.
-            // No URLs or page content in diagnostics; only on initial state or a transition.
+            val destinationSecure = (window.attributes.flags and secureFlag) != 0
+            // Secure is a destination protection, not permission to sample a secure source.
+            val destinationAllowed = if (secureContent)
+                allowSecureDestinationGlass && destinationSecure else !destinationSecure
+            if (disposedGlass || !canUseGlass || secureModalActive || !destinationAllowed ||
+                (activity.window.attributes.flags and secureFlag) != 0 ||
+                !BrowserLockPolicy.allowBrowserWindow(activity)) return null
+            return browser?.visibleToolSheetBackdropTarget()?.takeIf { target ->
+                target.width > 0 && target.height > 0 && target.isHardwareAccelerated &&
+                    SummitBackdrop.displayList(target).hasDisplayList()
+            }
+        }
+        fun setGlassActive(allowed: Boolean) {
+            // Diagnostics report eligibility only, not proof of GPU composition.
             if (debugBackdrop && lastReportedGlass != allowed) {
                 lastReportedGlass = allowed
                 android.util.Log.d("SummitSheetGlass", if (allowed)
                     "local backdrop eligible; tint=65%; blurDp=10"
                 else "opaque fallback: source or window not eligible")
             }
-            if (allowed != glassActive) {
-                glassActive = allowed
+            if (allowed == glassActive) return
+            glassActive = allowed
+            surfaceGlass?.let { glass ->
                 glass.setBlurEnabled(allowed)
                 glass.visibility = if (allowed) View.VISIBLE else View.INVISIBLE
             }
+            refreshChromeSurface()
         }
-        // BlurView registers the screen origins at pre-draw, so the source stays fixed
-        // when the sheet is moved between detents. No PixelCopy or per-frame bitmap.
+        fun detachSurfaceGlass() {
+            setGlassActive(false)
+            surfaceGlass?.let { glass ->
+                glass.setBlurEnabled(false)
+                glass.visibility = View.INVISIBLE
+                surface.removeView(glass)
+            }
+            surfaceGlass = null
+            source = null
+        }
+        fun updateSurfaceGlass() {
+            if (disposedGlass) return
+            val target = eligibleSource()
+            if (target == null || target !== source) {
+                // Disable stale display lists before drawing another frame.
+                if (surfaceGlass != null) detachSurfaceGlass()
+                else setGlassActive(false)
+                if (target == null || attachPending || target === failedSource) return
+                // A missing source at show() is not permanent. Install only after the
+                // source is ready, outside pre-draw; use a single posted attach, not polling.
+                attachPending = true
+                windowRoot.post {
+                    attachPending = false
+                    if (disposedGlass || eligibleSource() !== target || surfaceGlass != null) return@post
+                    val glass = LiquidGlassBlurView(activity, density,
+                        dp(FloatingSheetFrame.CORNER_RADIUS_DP).toFloat()).apply {
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        isClickable = false
+                        isFocusable = false
+                        visibility = View.INVISIBLE
+                        foreground = tint
+                    }
+                    try {
+                        glass.setupWith(target, 1f, false)
+                        glass.configureLocalBackdropBlur(10f)
+                        glass.setMaterialTint(Color.TRANSPARENT)
+                        glass.setBlurEnabled(false)
+                        // Always below the sheet content, including on delayed attachment.
+                        surface.addView(glass, 0, FrameLayout.LayoutParams(-1, -1))
+                        source = target
+                        surfaceGlass = glass
+                        failedSource = null
+                        windowRoot.postInvalidateOnAnimation()
+                    } catch (_: RuntimeException) {
+                        glass.setBlurEnabled(false)
+                        if (glass.parent === surface) surface.removeView(glass)
+                        failedSource = target
+                        if (debugBackdrop) android.util.Log.d("SummitSheetGlass", "opaque fallback: local glass unavailable")
+                    }
+                }
+                return
+            }
+            val glass = surfaceGlass ?: return
+            setGlassActive(glass.isAttachedToWindow && glass.isHardwareAccelerated &&
+                glass.width > 0 && glass.height > 0)
+        }
+        // Revalidate before every dialog draw. No PixelCopy or per-frame bitmap.
         val sheetGlassPreDraw = ViewTreeObserver.OnPreDrawListener {
             updateSurfaceGlass()
             true
         }
-        // Invalidate the dialog glass when the underlying Activity actually draws.
-        // No polling timer, and never ask the source to redraw from this callback.
+        // Observe Activity draws, even when the WebView wasn't ready at sheet creation.
+        // This does not sample the decor, trigger its draws, or install a timer.
         val sourceDraw = ViewTreeObserver.OnDrawListener {
             if (!disposedGlass && windowRoot.isShown && windowRoot.windowVisibility == View.VISIBLE) {
                 if (glassActive) surfaceGlass?.postInvalidateOnAnimation()
-                else if (browser?.toolSheetBackdropTarget() === source) windowRoot.postInvalidateOnAnimation()
+                else if (!attachPending && eligibleSource()?.let { it !== failedSource } == true)
+                    windowRoot.postInvalidateOnAnimation()
             }
         }
         var sourceObserver: ViewTreeObserver? = null
@@ -355,9 +427,8 @@ class BrowserBottomSheet(
             dialogObserver?.takeIf { it.isAlive }?.removeOnPreDrawListener(sheetGlassPreDraw)
             sourceObserver = null
             dialogObserver = null
-            surfaceGlass?.setBlurEnabled(false)
-            surfaceGlass?.visibility = View.INVISIBLE
-            surfaceGlass?.let { surface.removeView(it) }
+            detachSurfaceGlass()
+            failedSource = null
         }
         var secureOwnedByDialog = false
         val gd = GlassDialogController(
@@ -368,7 +439,9 @@ class BrowserBottomSheet(
             isNight = isNight,
             fg = foreground,
             accent = accent,
+            inputWindow = { dlg.window ?: activity.window },
             onSecureChanged = { secure ->
+                secureModalActive = secure
                 val flag = WindowManager.LayoutParams.FLAG_SECURE
                 dlg.window?.let { window ->
                     if (secure && (window.attributes.flags and flag) == 0) {
@@ -418,19 +491,19 @@ class BrowserBottomSheet(
         closing = false
         (activity as? BiometricBrowserActivity)?.registerBrowserWindow(dlg) { dismiss(immediate = true) }
         dlg.show()
-        if (!released && surfaceGlass != null && source != null) {
+        if (!released && canUseGlass) {
             dialogObserver = windowRoot.viewTreeObserver.also { it.addOnPreDrawListener(sheetGlassPreDraw) }
-            sourceObserver = source.viewTreeObserver.also { it.addOnDrawListener(sourceDraw) }
+            sourceObserver = activity.window.decorView.viewTreeObserver.also { it.addOnDrawListener(sourceDraw) }
         }
+        refreshSheetSurface()
+        updateSurfaceGlass()
         GlassSystem.bindForegroundRoot(windowRoot)
         GlassSystem.observePageTone(windowRoot) { color ->
             val dark = GlassSystem.isDarkPage(color)
             refreshSheetSurface(color)
-            pinnedFooter?.setBackgroundColor(GlassSystem.pageSurfaceColor(color))
             updateSurfaceGlass()
-            if (primaryScroll == null) {
-                dragZone.setBackgroundColor(GlassSystem.pageSurfaceColor(color))
-            } else {
+            refreshChromeSurface(color)
+            if (primaryScroll != null) {
                 topFade?.background = GlassSystem.topFadeGradient(dark, GlassSystem.pageSurfaceColor(color))
             }
             (grabber.background as? GradientDrawable)?.setColor(GlassSystem.pageSheetGrabberColor(color))

@@ -94,6 +94,7 @@ class TabWebViewLifecycleController(
         if (view === current) return
         tab.url = view.url ?: tab.url
         tab.title = view.title ?: tab.title
+        runCatching { tab.captureOrganizerFavicon(view) }
         tab.webView = null
         destroy(view)
     }

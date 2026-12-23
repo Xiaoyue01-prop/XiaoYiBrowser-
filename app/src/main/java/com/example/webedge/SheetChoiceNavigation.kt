@@ -3,6 +3,8 @@ package com.example.webedge
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
+import android.graphics.Color
+import android.graphics.Rect
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -40,6 +42,46 @@ internal class SheetChoiceNavigation(
     private var baseTitleSize = title.textSize
     private var baseMaxLines = title.maxLines
     private var disposed = false
+    private var backdropGlassActive = false
+    private var savedParentClip: Rect? = null
+    private var clipsParent = false
+
+    fun setBackdropGlassActive(active: Boolean) {
+        if (backdropGlassActive == active) return
+        backdropGlassActive = active
+        page?.let { child ->
+            child.setBackgroundColor(pageFill())
+            updateParentClip(child)
+        }
+    }
+
+    private fun pageFill(color: Int? = GlassSystem.currentPageBackground()): Int =
+        if (backdropGlassActive) Color.TRANSPARENT else GlassSystem.pageSurfaceColor(color)
+
+    // Transparent pages share the backdrop; during horizontal navigation clip
+    // the outgoing content at the incoming page's edge so text never overlaps.
+    private fun updateParentClip(child: View) {
+        if (!backdropGlassActive || animation == null) {
+            restoreParentClip()
+            return
+        }
+        if (!clipsParent) {
+            savedParentClip = parentContent.clipBounds
+            clipsParent = true
+        }
+        val edge = (child.left + child.translationX - parentContent.left -
+            parentContent.translationX).toInt().coerceIn(0, parentContent.width)
+        val bounds = Rect(savedParentClip ?: Rect(0, 0, parentContent.width, parentContent.height))
+        bounds.right = minOf(bounds.right, maxOf(bounds.left, edge))
+        parentContent.clipBounds = bounds
+    }
+
+    private fun restoreParentClip() {
+        if (!clipsParent) return
+        parentContent.clipBounds = savedParentClip
+        savedParentClip = null
+        clipsParent = false
+    }
     val hasPage: Boolean get() = page != null
 
     private fun colorText(view: TextView) {
@@ -63,7 +105,7 @@ internal class SheetChoiceNavigation(
         baseTitle = title.text; baseTitleSize = title.textSize; baseMaxLines = title.maxLines
         val child = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(GlassSystem.pageSurfaceColor())
+            setBackgroundColor(pageFill())
             isClickable = true; isFocusableInTouchMode = true
             setPadding(dp(16), dp(10), dp(16), 0)
         }
@@ -117,7 +159,7 @@ internal class SheetChoiceNavigation(
         sheet.addView(child, index + 1, FrameLayout.LayoutParams(-1, -1).apply { topMargin = headerPx })
         child.requestFocus()
         GlassSystem.observePageTone(child) { color ->
-            child.setBackgroundColor(GlassSystem.pageSurfaceColor(color))
+            child.setBackgroundColor(pageFill(color))
             field.background = roundedDrawable(dp(16).toFloat(), GlassSystem.pageSheetButtonColor(color))
             field.setHintTextColor(GlassSystem.pagePrimaryText(color))
         }
@@ -141,6 +183,7 @@ internal class SheetChoiceNavigation(
                 child.translationX = (1f - p) * w
                 parentContent.translationX = -.25f * w * p
                 parentContent.alpha = 1f - .15f * p
+                updateParentClip(child)
                 val progress = if (forward) p else 1f - p
                 title.alpha = kotlin.math.abs(2f * progress - 1f)
                 if (!titleSwapped && progress >= .5f) {
@@ -158,6 +201,7 @@ internal class SheetChoiceNavigation(
                 override fun onAnimationEnd(a: android.animation.Animator) {
                     if (animation !== a) return
                     animation = null; title.alpha = 1f
+                    restoreParentClip()
                     if (!disposed) end()
                 }
             })
@@ -178,6 +222,7 @@ internal class SheetChoiceNavigation(
         }
     }
     private fun clearPage() {
+        restoreParentClip()
         page?.let { GlassSystem.removePageToneObserver(it); sheet.removeView(it) }
         page = null; search = null
         backButton?.let { header.removeView(it) }; backButton = null

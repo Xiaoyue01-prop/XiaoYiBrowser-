@@ -325,7 +325,7 @@ class FloatingSheetTest {
         }
     }
 
-    @Test fun pinnedOrganizerActionFollowsVisibleBottomAndReceivesTouches() {
+    @Test fun pinnedOrganizerViewportScrollsAndBothActionsReceiveTouches() {
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             val owner = BrowserBottomSheet(activity, 1f, GlassSystem::isDarkPage, Color.BLACK, Color.BLUE)
@@ -335,21 +335,21 @@ class FloatingSheetTest {
             repeat(40) { index ->
                 body.addView(TextView(activity).apply { text = "Tab $index"; minHeight = 48 })
             }
-            scroll.addView(body)
+            scroll.addView(body, FrameLayout.LayoutParams(-1, -2))
             page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             var applied = 0
             var discarded = 0
             val footer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 8, 12, 12) }
             val actions = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             val discard = TextView(activity).apply {
-                text = "Bỏ đề xuất /\nphân tích lại"
+                text = "Bỏ đề xuất"
                 minHeight = 48
                 gravity = android.view.Gravity.CENTER
                 setOnClickListener { discarded++ }
             }
             actions.addView(discard, LinearLayout.LayoutParams(0, -1, 1f))
             val button = TextView(activity).apply {
-                text = "Sắp xếp 40 tab"
+                text = "Sắp xếp"
                 minHeight = 48
                 gravity = android.view.Gravity.CENTER
                 setOnClickListener { applied++ }
@@ -360,13 +360,65 @@ class FloatingSheetTest {
             owner.show("Smart Organizer", page, pinnedFooter = footer)
             val frame = latestFrame()
             layout(frame, 420, 880, insets(nav = 24, gestures = 28))
-            assertTrue(frame.surface.translationY > 0f)
-            assertTrue(footer.translationY < 0f)
-            assertEquals(frame.surface.height.toFloat() - frame.contentBottomInset - frame.surface.translationY,
-                footer.y + footer.height, 1f)
-            assertEquals(frame.contentBottomInset + frame.surface.translationY.toInt(),
-                scroll.paddingBottom)
             val root = sheetRoot(frame)
+            fun relayout() {
+                root.measure(View.MeasureSpec.makeMeasureSpec(420, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(880, View.MeasureSpec.EXACTLY))
+                root.layout(0, 0, 420, 880)
+            }
+            fun assertViewport() {
+                // Test real measured bounds, not only the translated footer's visual position.
+                val surfacePos = IntArray(2)
+                val footerPos = IntArray(2)
+                frame.surface.getLocationOnScreen(surfacePos)
+                footer.getLocationOnScreen(footerPos)
+                val expected = frame.surface.height - frame.contentBottomInset -
+                    frame.surface.translationY.coerceIn(0f, frame.slideLimit)
+                assertEquals(surfacePos[1] + expected, (footerPos[1] + footer.height).toFloat(), 1f)
+                assertEquals(0f, footer.translationY, 0f)
+                assertEquals(footer.top, scroll.bottom)
+                assertEquals(0, scroll.paddingBottom)
+                assertTrue(scroll.height > 0)
+            }
+            relayout()
+            assertTrue(frame.surface.translationY > 0f)
+            assertViewport()
+            fun swipeList() {
+                scroll.scrollTo(0, 0)
+                assertTrue("Compact detent must expose a real scroll range", scroll.canScrollVertically(1))
+                val rootPos = IntArray(2)
+                val scrollPos = IntArray(2)
+                root.getLocationOnScreen(rootPos)
+                scroll.getLocationOnScreen(scrollPos)
+                val x = scrollPos[0] - rootPos[0] + scroll.width / 2f
+                val y = scrollPos[1] - rootPos[1]
+                val down = SystemClock.uptimeMillis()
+                fun send(action: Int, dt: Long, fraction: Float) {
+                    val e = MotionEvent.obtain(down, down + dt, action, x, y + scroll.height * fraction, 0)
+                    assertTrue(root.dispatchTouchEvent(e))
+                    e.recycle()
+                }
+                send(MotionEvent.ACTION_DOWN, 0, .82f)
+                send(MotionEvent.ACTION_MOVE, 120, .60f)
+                send(MotionEvent.ACTION_MOVE, 240, .30f)
+                send(MotionEvent.ACTION_UP, 420, .30f)
+                assertTrue("A real swipe must move the list", scroll.scrollY > 0)
+                // Reach the end; the entire last item must be above both buttons.
+                scroll.scrollTo(0, body.height + scroll.paddingTop)
+                assertFalse(scroll.canScrollVertically(1))
+                val last = body.getChildAt(body.childCount - 1)
+                val lastRect = Rect()
+                val footerRect = Rect()
+                assertTrue(last.getGlobalVisibleRect(lastRect))
+                assertTrue(footer.getGlobalVisibleRect(footerRect))
+                assertEquals(last.height.toFloat(), lastRect.height().toFloat(), 1f)
+                assertTrue(lastRect.bottom <= footerRect.top)
+            }
+            swipeList()
+            // A list short enough to fit the full sheet still needs to scroll at 48%.
+            body.removeViews(8, body.childCount - 8)
+            relayout()
+            swipeList()
             fun tapButton(target: TextView) {
                 val rootPos = IntArray(2)
                 val buttonPos = IntArray(2)
@@ -388,14 +440,16 @@ class FloatingSheetTest {
             tapButton(button)
             assertEquals(1, discarded)
             assertEquals(1, applied)
+            AnimationSystem.cancel(frame.surface)
             for (translation in listOf(frame.slideLimit / 2f, 0f, frame.slideLimit + 40f)) {
                 frame.surface.translationY = translation
-                val expected = frame.surface.height - frame.contentBottomInset - translation.coerceIn(0f, frame.slideLimit)
-                assertEquals(expected, footer.y + footer.height, 1f)
+                relayout()
+                assertViewport()
+                if (translation == 0f) assertFalse(scroll.canScrollVertically(1))
             }
             layout(frame, 420, 880, insets(nav = 24, gestures = 28, ime = 300))
-            assertEquals(frame.surface.height.toFloat() - frame.contentBottomInset -
-                frame.surface.translationY.coerceIn(0f, frame.slideLimit), footer.y + footer.height, 1f)
+            relayout()
+            assertViewport()
             owner.dismiss(immediate = true)
         }
     }

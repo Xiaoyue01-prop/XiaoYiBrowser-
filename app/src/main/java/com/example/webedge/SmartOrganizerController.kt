@@ -9,16 +9,14 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.Job
-import android.text.Editable
-import android.text.InputFilter
-import android.text.TextWatcher
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
-import android.widget.CheckBox
-import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.doOnLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +26,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.util.IdentityHashMap
 import java.util.Locale
 
 /** V2: semantic AI proposals and conservative on-device validation; never automatic group mutation. */
@@ -48,7 +47,7 @@ internal class SmartOrganizerController(
                                var autoOfferPending: Boolean = false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val sheet = BrowserBottomSheet(activity, activity.resources.displayMetrics.density,
-        { GlassSystem.isDarkPage() }, GlassSystem.pagePrimaryText(), accent, secureContent = true)
+        { GlassSystem.isDarkPage() }, GlassSystem.pagePrimaryText(), accent, secureContent = true, allowSecureDestinationGlass = true)
     private var pending: Preview? = null
     private var loaded = false
     private var busy = false
@@ -424,14 +423,23 @@ internal class SmartOrganizerController(
         previewMode = pending != null
         changed = onChanged
         val tones = mutableListOf<(Int?) -> Unit>()
+        // Suggested is mutable: identity, rather than its name/member hash, keys expansion.
+        val expandedGroups = IdentityHashMap<Suggested, Boolean>()
+        var expandedFor: Preview? = null
+        var renderEpoch = 0
         val page = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; isFocusableInTouchMode = true }
-        val scroll = ScrollView(activity).apply { isFillViewport = false; isVerticalScrollBarEnabled = false }
+        val scroll = ScrollView(activity).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+        }
         val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(24)) }
-        scroll.addView(body); page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        // Measure the entire list at wrap-content height inside a bounded viewport.
+        scroll.addView(body, android.widget.FrameLayout.LayoutParams(-1, -2))
+        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val footer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(4), dp(18), dp(14))
-            // A scrolling card behind the pinned action must not intercept its touches.
+            // The action row is a normal sibling, not an overlay on the list.
             isClickable = true
         }
         page.addView(footer, LinearLayout.LayoutParams(-1, -2))
@@ -490,10 +498,18 @@ internal class SmartOrganizerController(
         }
         fun render() {
             if (!allowed()) return
+            val p = pending
+            val keepPosition = previewMode && p != null && expandedFor === p
+            val scrollPosition = if (keepPosition) scroll.scrollY else 0
+            val epoch = ++renderEpoch
+            if (!keepPosition) {
+                expandedGroups.clear()
+                expandedFor = if (previewMode) p else null
+            }
             tones.clear()
             body.removeAllViews(); footer.removeAllViews()
-            val p = pending
             if (!previewMode || p == null) {
+                scroll.scrollTo(0, 0)
                 previewMode = false
                 fun toggle(label: String, checked: Boolean, set: (Boolean) -> Unit) {
                     val row = LinearLayout(activity).apply {
@@ -542,7 +558,9 @@ internal class SmartOrganizerController(
                 return
             }
             val current = tabs.getAll().filterNot { it.isPrivate }.associateBy { it.id }
-            val count = text("", 18f).apply { typeface = Typeface.DEFAULT_BOLD }
+            val count = text("", 14f, true).apply {
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
             body.addView(count)
             if (p.localFallback) body.addView(text("Đề xuất trên máy", 13f, true))
             // Only the two preview actions remain, side by side in the pinned row.
@@ -551,7 +569,7 @@ internal class SmartOrganizerController(
                 gravity = Gravity.CENTER_VERTICAL
             }
             footer.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-            action(actions, "Bỏ đề xuất /\nphân tích lại") {
+            action(actions, "Bỏ đề xuất") {
                 sheet.confirm("Bỏ đề xuất?", "Các tab hiện tại không bị thay đổi.", "Bỏ đề xuất") {
                     pending = null; previewMode = false; save(); error = null; render()
                 }
@@ -564,71 +582,217 @@ internal class SmartOrganizerController(
                 count.text = "$selectedGroups nhóm · $selectedTabs tab"
                 applyButton.isEnabled = selectedTabs > 0
             }
+            fun proposalActive() = allowed() && sheet.isShowing && previewMode && pending === p
+            fun observeTone(update: (Int?) -> Unit) {
+                update(GlassSystem.currentPageBackground())
+                tones += update
+            }
+            fun glyph(path: String, color: Int): ImageView = ImageView(activity).apply {
+                setImageDrawable(PathIcon(path, color))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            fun titleLabel(value: String, size: Float, secondary: Boolean = false) = TextView(activity).apply {
+                text = value
+                textSize = size
+                ellipsize = TextUtils.TruncateAt.END
+                maxLines = 2
+                if (!secondary) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                observeTone { color -> setTextColor(if (secondary) GlassSystem.pageSecondaryText(color) else GlassSystem.pagePrimaryText(color)) }
+            }
             p.groups.forEachIndexed { index, g ->
+                val cardSurface = GradientDrawable().apply { cornerRadius = dp(22).toFloat() }
                 val card = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8))
-                    background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(SenseSheetStyle.cardColor()) }
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(6), dp(10), dp(6))
+                    background = cardSurface
+                    GlassSystem.preserveForegroundPalette(this)
                 }
-                val header = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-                val check = CheckBox(activity).apply { isChecked = g.selected; buttonTintList = ColorStateList.valueOf(accent); contentDescription = "Chọn nhóm ${g.name}" }
-                header.addView(check)
-                val name = EditText(activity).apply {
-                    setText(g.name); textSize = 16f; setTextColor(GlassSystem.pagePrimaryText()); setSingleLine(true)
-                    filters = arrayOf(InputFilter.LengthFilter(24)); hint = "Tên nhóm"
+                observeTone { color -> cardSurface.setColor(SenseSheetStyle.cardColor(color)) }
+
+                val header = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(64)
                 }
-                header.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-                val expand = text("▾", 20f).apply {
-                    contentDescription = "Mở hoặc thu gọn nhóm"; isFocusable = true
-                    minWidth = dp(40); minHeight = dp(40); gravity = Gravity.CENTER
-                    background = GlassSystem.sheetControlBackground(activity.resources.displayMetrics.density)
-                    AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
+                val nameArea = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(48)
+                    isFocusable = true
                 }
-                header.addView(expand); card.addView(header)
-                val detail = text("", 13f, true)
+                val topic = glyph(OrganizerPresentation.topicIcon(g.name), GlassSystem.pagePrimaryText()).apply {
+                    setPadding(dp(2), dp(2), dp(2), dp(2))
+                }
+                nameArea.addView(topic, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(10) })
+                val nameColumn = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, dp(4))
+                }
+                val name = titleLabel(g.name, 16f)
+                val detail = titleLabel("", 13f, true).apply { maxLines = 2 }
+                nameColumn.addView(name, LinearLayout.LayoutParams(-1, -2))
+                nameColumn.addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+                nameArea.addView(nameColumn, LinearLayout.LayoutParams(0, -2, 1f))
+                header.addView(nameArea, LinearLayout.LayoutParams(0, -2, 1f))
+                val check = OrganizerSelectionMark(activity, g.selected)
+                observeTone { color -> check.setTone(color) }
+                header.addView(check, LinearLayout.LayoutParams(dp(48), dp(48)))
+                val chevron = glyph(Icons.ARROW_DOWN, GlassSystem.pageSecondaryText()).apply {
+                    setPadding(dp(14), dp(14), dp(14), dp(14))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                    isFocusable = true
+                }
+                observeTone { color -> chevron.setImageDrawable(PathIcon(Icons.ARROW_DOWN, GlassSystem.pageSecondaryText(color))) }
+                header.addView(chevron, LinearLayout.LayoutParams(dp(48), dp(48)))
+                card.addView(header, LinearLayout.LayoutParams(-1, -2))
+
                 fun updateTarget() {
+                    name.text = g.name
+                    check.contentDescription = "Chọn nhóm ${g.name}"
                     val existing = tabs.getGroups().firstOrNull { it.name.equals(cleanName(g.name), true) }
-                    detail.text = "${g.ids.size} tab · " + when { existing?.id == TabManager.MAIN_GROUP_ID -> "Không thể dùng nhóm Chính"; existing != null -> "Nhóm hiện có"; else -> "Nhóm mới" }
+                    detail.text = "${g.ids.size} tab" + when {
+                        existing?.id == TabManager.MAIN_GROUP_ID -> " · Không thể dùng nhóm Chính"
+                        existing != null -> " · Nhóm hiện có"
+                        else -> ""
+                    }
+                    nameArea.contentDescription = "Đổi tên nhóm ${g.name}, ${detail.text}"
+                    topic.setImageDrawable(PathIcon(OrganizerPresentation.topicIcon(g.name), GlassSystem.pagePrimaryText()))
                 }
-                card.addView(detail); updateTarget()
-                val existingGroups = tabs.getGroups().filter { it.id != TabManager.MAIN_GROUP_ID }
-                if (existingGroups.isNotEmpty()) {
-                    card.addView(text("Chọn nhóm hiện có ›", 13f).apply {
-                        GlassSystem.setGlassTextPalette(this)
-                        minHeight = dp(44); gravity = Gravity.CENTER
-                        background = GlassSystem.sheetControlBackground(activity.resources.displayMetrics.density)
-                        AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
-                        setOnClickListener {
-                            sheet.chooseMenu(this, "Nhóm hiện có", existingGroups.map { it.name }, -1) { j ->
-                                existingGroups.getOrNull(j)?.let { name.setText(it.name) }
+                observeTone { color ->
+                    topic.setImageDrawable(PathIcon(OrganizerPresentation.topicIcon(g.name), GlassSystem.pagePrimaryText(color)))
+                }
+                updateTarget()
+
+                fun rename(value: String) {
+                    if (!proposalActive()) return
+                    val normalized = value.trim().replace(Regex("\s+"), " ")
+                    if (normalized.isBlank() || normalized.length > 24 ||
+                        normalized.any { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) {
+                        toast("Tên nhóm cần từ 1 đến 24 ký tự")
+                        return
+                    }
+                    g.name = normalized
+                    updateTarget()
+                }
+                nameArea.setOnClickListener {
+                    if (!proposalActive()) return@setOnClickListener
+                    val existingGroups = tabs.getGroups().filter { it.id != TabManager.MAIN_GROUP_ID }
+                    val useExisting: (() -> Unit)? = if (existingGroups.isEmpty()) null else ({
+                        if (proposalActive()) {
+                            sheet.choosePage("Nhóm hiện có", existingGroups.map { it.name },
+                                existingGroups.indexOfFirst { it.name.equals(g.name, true) }) { j ->
+                                existingGroups.getOrNull(j)?.let { rename(it.name) }
                             }
                         }
                     })
+                    sheet.prompt("Đổi tên nhóm", "Tối đa 24 ký tự.", g.name,
+                        neutral = if (useExisting != null) "Nhóm hiện có" else null,
+                        onNeutral = useExisting, onConfirm = ::rename)
                 }
-                name.addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { g.name = s.toString(); updateTarget() }
-                    override fun afterTextChanged(s: Editable?) {}
-                })
-                val members = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; visibility = if (index == 0) View.VISIBLE else View.GONE }
-                expand.setOnClickListener { members.visibility = if (members.visibility == View.VISIBLE) View.GONE else View.VISIBLE; expand.text = if (members.visibility == View.VISIBLE) "▾" else "▸" }
-                expand.text = if (index == 0) "▾" else "▸"
+                AnimationSystem.press(nameArea, Constants.PRESS_SCALE_ROW)
+
+                val members = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    clipChildren = true
+                    clipToPadding = true
+                    setPadding(0, 0, 0, dp(4))
+                }
+                val divider = View(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+                observeTone { color -> divider.setBackgroundColor(GlassSystem.pageDividerColor(color)) }
+                members.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(4) })
                 g.ids.toList().forEach { id ->
-                    val tab = current[id]; val row = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-                    val tick = CheckBox(activity).apply { isChecked = id !in p.excluded; buttonTintList = ColorStateList.valueOf(accent); contentDescription = "Chọn tab" }
-                    tick.setOnCheckedChangeListener { _, checked -> if (checked) p.excluded.remove(id) else p.excluded.add(id); updateCount() }
-                    row.addView(tick)
-                    val label = text(tab?.webView?.title ?: tab?.title ?: "Tab không còn mở", 14f).apply { maxLines = 2 }
-                    row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
-                    label.setOnClickListener {
-                        val others = p.groups.filter { it !== g }
-                        if (others.isNotEmpty()) sheet.chooseMenu(label, "Chuyển tab sang nhóm", others.map { it.name.ifBlank { "Chưa đặt tên" } }, -1) { j ->
-                            others.getOrNull(j)?.let { target -> g.ids.remove(id); target.ids.add(id); render() }
+                    val tab = current[id]
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        minimumHeight = dp(48)
+                        setPadding(dp(2), 0, 0, 0)
+                    }
+                    val icon = ImageView(activity).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                    val favicon = tab?.let { runCatching { it.organizerFavicon() }.getOrNull() }
+                    if (favicon != null) {
+                        icon.setImageBitmap(favicon)
+                        icon.setPadding(dp(2), dp(2), dp(2), dp(2))
+                    } else {
+                        val placeholder = GradientDrawable().apply { cornerRadius = dp(8).toFloat() }
+                        icon.background = placeholder
+                        icon.setPadding(dp(5), dp(5), dp(5), dp(5))
+                        observeTone { color ->
+                            placeholder.setColor(GlassSystem.pageSheetButtonColor(color))
+                            icon.setImageDrawable(PathIcon(Icons.ORGANIZER_GLOBE, GlassSystem.pageSecondaryText(color)))
                         }
                     }
-                    members.addView(row)
+                    row.addView(icon, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) })
+                    val title = tab?.webView?.title?.takeIf { it.isNotBlank() }
+                        ?: tab?.title?.takeIf { it.isNotBlank() } ?: if (tab != null) "Tab" else "Tab không còn mở"
+                    val label = titleLabel(title, 14f).apply { setPadding(0, dp(5), 0, dp(5)); typeface = Typeface.DEFAULT }
+                    row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+                    val tick = OrganizerSelectionMark(activity, id !in p.excluded, compact = true).apply {
+                        contentDescription = "Chọn tab ${label.text}"
+                        alpha = if (g.selected) 1f else .45f
+                    }
+                    observeTone { color -> tick.setTone(color) }
+                    tick.setOnClickListener {
+                        if (!proposalActive()) return@setOnClickListener
+                        tick.toggle()
+                        if (tick.isChecked()) p.excluded.remove(id) else p.excluded.add(id)
+                        updateCount()
+                    }
+                    AnimationSystem.press(tick, Constants.PRESS_SCALE_ROW)
+                    row.addView(tick, LinearLayout.LayoutParams(dp(48), dp(48)))
+                    if (p.groups.size > 1) {
+                        row.contentDescription = "Chuyển tab ${label.text} sang nhóm"
+                        row.isFocusable = true
+                        row.setOnClickListener {
+                            if (!proposalActive()) return@setOnClickListener
+                            val others = p.groups.filter { it !== g }
+                            if (others.isNotEmpty()) sheet.chooseMenu(row, "Chuyển tab sang nhóm",
+                                others.map { it.name.ifBlank { "Chưa đặt tên" } }, -1) { j ->
+                                if (proposalActive()) others.getOrNull(j)?.let { target ->
+                                    if (g.ids.remove(id)) {
+                                        target.ids.add(id)
+                                        render()
+                                    }
+                                }
+                            }
+                        }
+                        AnimationSystem.press(row, Constants.PRESS_SCALE_ROW)
+                    }
+                    members.addView(row, LinearLayout.LayoutParams(-1, -2))
                 }
-                check.setOnCheckedChangeListener { _, checked -> g.selected = checked; updateCount() }
-                card.addView(members); body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+                check.setOnClickListener {
+                    if (!proposalActive()) return@setOnClickListener
+                    check.toggle()
+                    g.selected = check.isChecked()
+                    for (i in 0 until members.childCount) {
+                        val row = members.getChildAt(i) as? LinearLayout ?: continue
+                        (row.getChildAt(row.childCount - 1) as? OrganizerSelectionMark)?.alpha = if (g.selected) 1f else .45f
+                    }
+                    updateCount()
+                }
+                AnimationSystem.press(check, Constants.PRESS_SCALE_ROW)
+                card.addView(members, LinearLayout.LayoutParams(-1, -2))
+                val initiallyExpanded = expandedGroups[g] ?: (index == 0)
+                expandedGroups[g] = initiallyExpanded
+                val expansion = OrganizerGroupExpansion(members, chevron, initiallyExpanded) { open ->
+                    expandedGroups[g] = open
+                }
+                chevron.setOnClickListener { if (proposalActive()) expansion.toggle() }
+                AnimationSystem.press(chevron, Constants.PRESS_SCALE_ROW)
+                body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            }
+            // A move rebuilds the same proposal: keep the user's expanded cards and
+            // list position rather than jumping back to the top.
+            scroll.doOnLayout {
+                scroll.post {
+                    if (renderEpoch == epoch && pending === p && previewMode && sheet.isShowing)
+                        scroll.scrollTo(0, scrollPosition)
+                }
             }
             updateCount()
         }

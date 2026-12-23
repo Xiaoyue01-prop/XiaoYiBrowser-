@@ -64,7 +64,7 @@ class SheetGlassPolicyTest(unittest.TestCase):
         self.assertIn('setColor(GlassSystem.pageSurfaceColor())', s)
         self.assertIn('GlassSystem.createTopFade(activity, night, GlassSystem.pageSurfaceColor())', s)
         self.assertIn('detents.onInsets(insets)', s)
-        self.assertIn('surface.addView(it, FrameLayout.LayoutParams(-1, -1))', s)
+        self.assertIn('surface.addView(glass, 0, FrameLayout.LayoutParams(-1, -1))', s)
         self.assertIn('clipToOutline = true', source('FloatingSheetFrame'))
         self.assertNotIn('applyEdgeBlur(', s)
 if __name__ == '__main__': unittest.main(verbosity=2)

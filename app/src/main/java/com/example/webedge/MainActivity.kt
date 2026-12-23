@@ -3088,14 +3088,27 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         return if (!active.isPrivate && active.webView === web) active.id else -1L
     }
 
+    /** Source policy shared by the debug sampler and native tool-sheet glass. */
+    private fun allowsToolSheetBackdrop(): Boolean =
+        !isFinishing && !isDestroyed && !isLockUiActive() &&
+            ::blurTarget.isInitialized && browserTabs != null && ::web.isInitialized &&
+            !tabManager.isPrivateMode && tabManager.getForWebView(web)?.isPrivate == false &&
+            (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) == 0
+
     /** Only an attached, non-private browser source may be sampled by a tool sheet. */
     internal fun toolSheetBackdropTarget(): BlurTarget? {
-        if (isFinishing || isDestroyed || isLockUiActive() ||
-            !::blurTarget.isInitialized || browserTabs == null || !::web.isInitialized ||
-            tabManager.isPrivateMode || tabManager.getForWebView(web)?.isPrivate != false ||
-            (window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0
-        ) return null
+        if (!allowsToolSheetBackdrop()) return null
         return blurTarget.takeIf { it.isAttachedToWindow && it.isShown && web.isAttachedToWindow && web.isShown }
+    }
+
+    /** Closed-tabs and other native tool sheets sample the visible normal-tab grid,
+     * not the hidden webpage under MenuTabs. The debug sampler remains WebView-only. */
+    internal fun visibleToolSheetBackdropTarget(): BlurTarget? {
+        if (!allowsToolSheetBackdrop()) return null
+        if (menuTabsVisible()) return tabSwitcherController.normalSheetSamplingTarget?.takeIf {
+            it.isAttachedToWindow && it.isShown
+        }
+        return toolSheetBackdropTarget()
     }
 
     /** Tab đang xem có phải tab riêng tư không; false khi Activity chưa khởi tạo đủ. */

@@ -19,21 +19,41 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         private set
     val contentBottom: Int get() = bottom - contentBottomInset
 
-    // Opt-in action row. Keep its normal layout slot (so the scroll viewport
-    // reserves its height), but counter-translate it to the visible shell bottom.
+    // Opt-in footer: size the whole content viewport to the visible rounded shell.
+    // The footer remains in its normal layout slot BELOW the weighted ScrollView.
+    // Counter-translating the footer alone creates an overlapping hit region and
+    // leaves ScrollView measuring against a height that is not actually visible.
     private var pinnedFooter: View? = null
+    private var contentView: View? = null
+    val hasPinnedFooter: Boolean get() = pinnedFooter != null
     val pinnedFooterHeight: Int get() = pinnedFooter?.height ?: 0
 
     fun pinFooter(view: View?) {
-        pinnedFooter?.translationY = 0f
         pinnedFooter = view
-        updatePinnedFooter(surface.translationY)
+        updateContentViewport(surface.translationY)
     }
 
-    private fun updatePinnedFooter(translation: Float) {
-        val footer = pinnedFooter ?: return
-        val target = -visibleBottomOffset(translation)
-        if (footer.translationY != target) footer.translationY = target
+    fun observePinnedFooterHeight(onChanged: () -> Unit) {
+        pinnedFooter?.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) onChanged()
+        }
+    }
+
+    private fun updateContentViewport(translation: Float) {
+        val content = contentView ?: return
+        val params = content.layoutParams as LayoutParams
+        // Before the first detent is resolved, measure the ordinary full-height
+        // page so the footer obtains its intrinsic height. Afterwards use the
+        // exact same clamped offset as the rim/outline (round up excluded pixels).
+        val margin = when {
+            !hasPinnedFooter -> 0
+            slideLimit == Float.MAX_VALUE -> contentBottomInset
+            else -> kotlin.math.ceil(visibleBottomOffset(translation)).toInt()
+        }
+        if (params.bottomMargin != margin) {
+            params.bottomMargin = margin
+            content.layoutParams = params
+        }
     }
 
     /**
@@ -45,7 +65,7 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         set(value) {
             if (field == value) return
             field = value
-            updatePinnedFooter(surface.translationY)
+            updateContentViewport(surface.translationY)
             surface.invalidateOutline()
         }
 
@@ -85,7 +105,7 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         override fun setTranslationY(translationY: Float) {
             if (this.translationY == translationY) return
             super.setTranslationY(translationY)
-            updatePinnedFooter(translationY)
+            updateContentViewport(translationY)
             invalidateOutline()
         }
 
@@ -126,6 +146,8 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
 
     fun setContent(view: View) {
         surface.addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        contentView = view
+        updateContentViewport(surface.translationY)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -146,7 +168,7 @@ internal class FloatingSheetFrame(context: Context, private val dp: (Int) -> Int
         val newInset = if (imeUp) 0 else bars.bottom
         if (newInset != contentBottomInset) {
             contentBottomInset = newInset
-            updatePinnedFooter(surface.translationY)
+            updateContentViewport(surface.translationY)
             surface.invalidateOutline()
         }
         val top = bars.top + dp(TOP_GAP_DP)

@@ -7,10 +7,11 @@ class SheetUI(unittest.TestCase):
         s=read('BrowserBottomSheet')
         self.assertIn('val headerPx = dp(8) + dp(5) + dp(56)',s)
         self.assertIn('val fadeExtraPx = (GlassSystem.TOP_FADE_EXTRA_DP * density).toInt()',s)
-        self.assertIn('scroll.paddingTop + content.paddingTop + headerPx + fadeExtraPx',s)
+        self.assertIn('val headerOverlapPx = if (pinnedFooter != null) 0 else headerPx',s)
+        self.assertIn('scroll.paddingTop + content.paddingTop + headerOverlapPx + fadeExtraPx',s)
         self.assertIn('content.setPadding(content.paddingLeft, 0, content.paddingRight, content.paddingBottom)',s)
         self.assertIn('scroll.clipToPadding = false',s)
-        self.assertIn('if (primaryScroll == null) topMargin = headerPx',s)
+        self.assertIn('if (primaryScroll == null || pinnedFooter != null) topMargin = headerPx',s)
     def test_header_fade_is_content_only(self):
         s=read('BrowserBottomSheet')
         self.assertIn('if (primaryScroll == null) setBackgroundColor(GlassSystem.pageSurfaceColor())',s)
@@ -60,13 +61,14 @@ class SheetUI(unittest.TestCase):
         self.assertLess(s.index('pageHost.addView(topFade,'),s.index('pageHost.addView(dragZone,'))
         self.assertNotIn('GlassSystem.installTopFade(',s)
         self.assertNotIn('GlassSystem.applyEdgeBlur(',s)
-    def test_solid_surface_centralized(self):
+    def test_surface_and_opaque_fallback_centralized(self):
         s=read('BrowserBottomSheet')
         self.assertIn('background = GradientDrawable().apply { setColor(GlassSystem.pageSurfaceColor()) }',s)
         self.assertNotIn('createSheetTint',s)
         self.assertIn('val surfaceColor = GlassSystem.pageSurfaceColor(color)',s)
         self.assertIn('(surface.background as? GradientDrawable)?.setColor(surfaceColor)',s)
-        self.assertIn('dragZone.setBackgroundColor(GlassSystem.pageSurfaceColor(color))',s)
+        self.assertIn('val fill = if (glassActive) Color.TRANSPARENT else GlassSystem.pageSurfaceColor(color)',s)
+        self.assertIn('if (primaryScroll == null) dragZone.setBackgroundColor(fill)',s)
         for f in ROOT.rglob('*.kt'):
             self.assertNotIn('opaqueSurface =',f.read_text(),str(f))
             self.assertNotIn('overlayHeader =',f.read_text(),str(f))

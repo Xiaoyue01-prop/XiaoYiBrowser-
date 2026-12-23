@@ -61,13 +61,19 @@ internal object BrowserSheetMotion {
             }
 
         init {
-            surface.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-                if (shown && !dragging && !isClosing() && bottom - top != oldBottom - oldTop) {
+            fun refreshGeometry() {
+                if (shown && !dragging && !isClosing()) {
                     val offset = offsetOf(index)
                     syncSlideLimit()
                     if (offset != restOffset) moveTo(index, 0f)
                 }
             }
+            surface.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if (bottom - top != oldBottom - oldTop) refreshGeometry()
+            }
+            // Settings and a proposal use different footer heights. Recompute
+            // the detent limit when the row changes without resizing the shell.
+            frame.observePinnedFooterHeight { refreshGeometry() }
         }
 
         private fun fullHeight() = surface.height.coerceAtLeast(1).toFloat()
@@ -77,6 +83,9 @@ internal object BrowserSheetMotion {
         }
 
         private fun applyScrollPadding(offset: Float) {
+            // A pinned page already has a real, measured viewport. Adding the
+            // hidden shell height again as ScrollView padding breaks its range.
+            if (frame.hasPinnedFooter) return
             val view = scroll ?: return
             val bottom = scrollBasePadding + frame.contentBottomInset + offset.toInt()
             if (view.paddingBottom != bottom) {

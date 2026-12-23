@@ -40,6 +40,39 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
         var groupId: Long = MAIN_GROUP_ID
     ) {
         internal var readingPosition: TabReadingPosition? = null
+        // Local, memory-only site icon for Organizer. Never stored for private
+        // tabs or sent to the worker, and never reused for another URL/tab.
+        private var organizerIcon: Bitmap? = null
+        private var organizerIconUrl: String? = null
+
+        internal fun captureOrganizerFavicon(view: WebView) {
+            if (isPrivate || webView !== view || view.progress < 100) return
+            val sourceUrl = view.url?.takeIf { it.isNotBlank() && it == url } ?: return
+            val icon = view.favicon?.takeUnless { it.isRecycled } ?: return
+            runCatching {
+                val ratio = minOf(1f, 48f / maxOf(icon.width, icon.height).coerceAtLeast(1))
+                val w = (icon.width * ratio).toInt().coerceAtLeast(1)
+                val h = (icon.height * ratio).toInt().coerceAtLeast(1)
+                // Own a bounded copy; the WebView is about to be destroyed.
+                val small = Bitmap.createScaledBitmap(icon, w, h, true)
+                val owned = if (small === icon) icon.copy(Bitmap.Config.ARGB_8888, false) else small
+                if (owned != null) {
+                    organizerIcon = owned
+                    organizerIconUrl = sourceUrl
+                }
+            }
+        }
+
+        internal fun organizerFavicon(): Bitmap? {
+            if (isPrivate) return null
+            val view = webView
+            if (view != null && view.progress >= 100 && view.url == url) {
+                view.favicon?.takeUnless { it.isRecycled }?.let { return it }
+            }
+            val currentUrl = view?.url ?: url
+            return organizerIcon?.takeIf { !it.isRecycled && organizerIconUrl == currentUrl }
+        }
+
         private var publishedPreview: WeakReference<Bitmap>? = null
 
         internal fun updatePageMetadata(nextUrl: String, nextTitle: String): Boolean {
