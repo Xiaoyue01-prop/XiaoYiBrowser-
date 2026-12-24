@@ -39,6 +39,8 @@ val releaseKeyPassword = releaseSigningValue("SUMMIT_RELEASE_KEY_PASSWORD")
 // Explicit local opt-in only. Keep variant artifacts and signing separate.
 val menuTabsTrial = providers.gradleProperty("summitMenuTabsTrial").orNull == "true"
 if (menuTabsTrial) layout.buildDirectory.set(layout.projectDirectory.dir("build-menu-tabs-trial"))
+// R3.2 thumbnail reuse trial: debug-only opt-in. Release always compiles the OFF source set.
+val thumbnailReuseTrial = providers.gradleProperty("summitThumbnailReuseTrial").orNull == "true"
 val releaseSigningConfigured = !menuTabsTrial && listOf(releaseKeystorePath, releaseKeystorePassword,
     releaseKeyAlias, releaseKeyPassword).all { it != null }
 
@@ -139,9 +141,13 @@ android {
 
     sourceSets {
         getByName("debug").java.srcDir("src/withoutMenuTabs/java")
+        getByName("debug").java.srcDir(
+            if (thumbnailReuseTrial) "src/thumbnailReuseTrial/java" else "src/withoutThumbnailReuseTrial/java"
+        )
         getByName("release").java.srcDir(
             if (menuTabsTrial) "src/menuTabsTrial/java" else "src/withoutMenuTabs/java"
         )
+        getByName("release").java.srcDir("src/withoutThumbnailReuseTrial/java")
     }
 
     buildTypes {

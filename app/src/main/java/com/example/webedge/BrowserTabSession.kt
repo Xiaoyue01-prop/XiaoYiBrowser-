@@ -30,6 +30,10 @@ internal class BrowserTabSession(handler: Handler, store: Store, onTabRemoved: (
     override fun releaseRenderer(view: WebView): (() -> Long?)? {
         val tab = tabs.getForWebView(view)
         val lastUrl = view.url
+        if (ThumbnailReuseTrial.ENABLED) {
+            ThumbnailReuseSignals.forget(view)
+            tab?.invalidateThumbnailReuseKey(ThumbnailReusePolicy.MissReason.VIEW_CHANGED)
+        }
         if (tab != null) {
             if (!lastUrl.isNullOrBlank()) tab.url = lastUrl
             if (tab.webView === view) tab.webView = null

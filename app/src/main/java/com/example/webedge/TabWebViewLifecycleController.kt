@@ -29,7 +29,12 @@ class TabWebViewLifecycleController(
                 tab.webView = view
                 try {
                     configureWebView(view, tab)
+                    if (ThumbnailReuseTrial.ENABLED) {
+                        ThumbnailReuseSignals.register(view)
+                        tab.invalidateThumbnailReuseKey(ThumbnailReusePolicy.MissReason.VIEW_CHANGED)
+                    }
                 } catch (error: Exception) {
+                    if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.forget(view)
                     tab.webView = null
                     runCatching { destroy(view) }
                     throw error
@@ -46,6 +51,9 @@ class TabWebViewLifecycleController(
     ): WebView {
         val target = obtain(tab)
         if (current !== target) {
+            if (ThumbnailReuseTrial.ENABLED) {
+                tab.invalidateThumbnailReuseKey(ThumbnailReusePolicy.MissReason.VIEW_CHANGED)
+            }
             current?.let { previous ->
                 runCatching { previous.onPause() }
                 (previous.parent as? ViewGroup)?.removeView(previous)
@@ -78,6 +86,7 @@ class TabWebViewLifecycleController(
 
     /** Releases a WebView completely. The caller must save tab metadata first. */
     fun destroy(view: WebView) {
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.forget(view)
         beforeDestroy(view)
         runCatching { view.stopLoading() }
         detachCallbacks(view)
@@ -95,6 +104,9 @@ class TabWebViewLifecycleController(
         tab.url = view.url ?: tab.url
         tab.title = view.title ?: tab.title
         runCatching { tab.captureOrganizerFavicon(view) }
+        if (ThumbnailReuseTrial.ENABLED) {
+            tab.invalidateThumbnailReuseKey(ThumbnailReusePolicy.MissReason.VIEW_CHANGED)
+        }
         tab.webView = null
         destroy(view)
     }
@@ -106,6 +118,9 @@ class TabWebViewLifecycleController(
     /** Recycles transient thumbnails and destroys all live tab WebViews exactly once. */
     fun destroyAll(manager: TabManager) {
         manager.getAll().forEach { tab ->
+            if (ThumbnailReuseTrial.ENABLED) {
+                tab.invalidateThumbnailReuseKey(ThumbnailReusePolicy.MissReason.VIEW_CHANGED)
+            }
             tab.releasePreview()
         }
         val views = manager.getAll().mapNotNull { it.webView }.distinct()

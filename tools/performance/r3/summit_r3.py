@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,11 @@ EXIT_EMPTY = 3
 EXIT_TOOL_OR_DATA_ERROR = 4
 EXIT_UNEXPECTED_MARKERS = 5
 EXIT_AMBIGUOUS = 6
+
+CAPTURE_TIMEOUT = 90
+PULL_TIMEOUT = 60
+CLEANUP_TIMEOUT = 15
+REMOTE_TRACE_DIR = "/data/misc/perfetto-traces"
 
 # p99 is not reported as a result when there are fewer than 100 samples.
 P99_MIN_SAMPLES = 100
@@ -429,6 +435,24 @@ def resolve_trace_processor() -> str | None:
 
 def _run(cmd: list[str], timeout: int = 30) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+
+
+def _run_capture(
+    cmd: list[str], config_bytes: bytes, timeout: int = CAPTURE_TIMEOUT
+) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(
+        cmd,
+        input=config_bytes,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+    )
+    return subprocess.CompletedProcess(
+        proc.args,
+        proc.returncode,
+        (proc.stdout or b"").decode("utf-8", errors="replace"),
+        (proc.stderr or b"").decode("utf-8", errors="replace"),
+    )
 
 
 def scan_source_markers() -> dict[str, Any]:
@@ -2332,7 +2356,10 @@ def write_analysis_outputs(run_dir: Path, result: dict[str, Any]) -> None:
 def _sanitize_text(text: str, serial: str | None) -> str:
     if serial:
         text = text.replace(serial, "<device>")
-    # Keep logs bounded and free of possible trace payload lines.
+    text = re.sub(r"https?://\S+", "<url>", text)
+    text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", text)
+    text = re.sub(r"(?<![A-Za-z0-9_.-])/(?:[A-Za-z0-9_.-]+/?)+", "<path>", text)
+    # Keep logs bounded and free of possible config or trace payload lines.
     return text[:20000]
 
 
@@ -2356,18 +2383,24 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _save_error_run(run_dir: Path, scenario: str, error_code: str, message: str) -> None:
-    _write_json(
-        run_dir / "run.json",
-        {
-            "schema": "summit-r3-run-v1",
-            "scenario": scenario,
-            "status": error_code,
-            "generated_at_utc": utc_now(),
-            "error": {"code": error_code, "message": message},
-            "synthetic": False,
-        },
-    )
+def _save_error_run(
+    run_dir: Path,
+    scenario: str,
+    error_code: str,
+    message: str,
+    warnings: list[str] | None = None,
+) -> None:
+    payload: dict[str, Any] = {
+        "schema": "summit-r3-run-v1",
+        "scenario": scenario,
+        "status": error_code,
+        "generated_at_utc": utc_now(),
+        "error": {"code": error_code, "message": message},
+        "synthetic": False,
+    }
+    if warnings:
+        payload["warnings"] = list(warnings)
+    _write_json(run_dir / "run.json", payload)
 
 
 def cmd_capture(args: argparse.Namespace) -> int:
@@ -2399,12 +2432,24 @@ def cmd_capture(args: argparse.Namespace) -> int:
     if not config.is_file():
         _save_error_run(run_dir, scenario, "CONFIG_MISSING", "Thiếu cấu hình Perfetto")
         return EXIT_TOOL_OR_DATA_ERROR
+    try:
+        config_bytes = config.read_bytes()
+    except FileNotFoundError:
+        _save_error_run(run_dir, scenario, "CONFIG_MISSING", "Thiếu cấu hình Perfetto")
+        return EXIT_TOOL_OR_DATA_ERROR
+    except OSError:
+        _save_error_run(
+            run_dir, scenario, "CONFIG_READ_FAILED", "Không đọc được cấu hình Perfetto cục bộ"
+        )
+        return EXIT_TOOL_OR_DATA_ERROR
 
-    run_id = run_dir.name
-    remote_cfg = f"/data/local/tmp/summit-r3-{run_id}.pbtxt"
-    remote_trace = f"/data/local/tmp/summit-r3-{run_id}.pftrace"
+    remote_trace = f"{REMOTE_TRACE_DIR}/summit-r3-{secrets.token_hex(8)}.pftrace"
     local_trace = run_dir / "trace.pftrace"
     log_lines: list[str] = []
+    warnings: list[str] = []
+    error_code: str | None = None
+    error_message = ""
+    error_exit = EXIT_TOOL_OR_DATA_ERROR
 
     def record(step: str, proc: subprocess.CompletedProcess[str]) -> None:
         log_lines.append(f"## {step} (exit={proc.returncode})")
@@ -2416,45 +2461,90 @@ def cmd_capture(args: argparse.Namespace) -> int:
     def write_capture_log() -> None:
         (run_dir / "capture.log").write_text("\n".join(log_lines).rstrip() + "\n", encoding="utf-8")
 
-    try:
-        push = _run([adb_path, "-s", serial, "push", str(config), remote_cfg], timeout=30)
-        record("push perfetto config", push)
-        if push.returncode != 0:
-            write_capture_log()
-            _save_error_run(run_dir, scenario, "CONFIG_PUSH_FAILED", "Không đẩy được cấu hình Perfetto lên thiết bị")
-            return EXIT_TOOL_OR_DATA_ERROR
+    def discard_local_trace() -> None:
+        try:
+            local_trace.unlink(missing_ok=True)
+        except OSError:
+            warnings.append("Không xóa được tệp trace cục bộ dở dang")
 
+    try:
         sys.stderr.write("Bắt đầu thu trace (cấu hình 20 giây). Thao tác trên thiết bị thử:\n" + instructions + "\n")
         sys.stderr.flush()
-        capture = _run(
-            [adb_path, "-s", serial, "shell", "perfetto", "--txt", "-c", remote_cfg, "-o", remote_trace],
-            timeout=90,
-        )
-        record("perfetto capture", capture)
-        write_capture_log()
-        if capture.returncode != 0:
-            _save_error_run(run_dir, scenario, "PERFETTO_FAILED", f"perfetto thoát mã {capture.returncode}")
-            return EXIT_TOOL_OR_DATA_ERROR
+        try:
+            capture = _run_capture(
+                [
+                    adb_path,
+                    "-s",
+                    serial,
+                    "shell",
+                    "-T",
+                    "perfetto",
+                    "--txt",
+                    "-c",
+                    "-",
+                    "-o",
+                    remote_trace,
+                ],
+                config_bytes,
+                timeout=CAPTURE_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            log_lines.append(f"## perfetto capture (timeout={CAPTURE_TIMEOUT}s)")
+            error_code = "PERFETTO_TIMEOUT"
+            error_message = f"perfetto quá thời gian {CAPTURE_TIMEOUT} giây"
+        except (OSError, subprocess.SubprocessError) as error:
+            error_code = "ADB_FAILED"
+            error_message = f"Lỗi chạy adb: {error.__class__.__name__}"
+        else:
+            record("perfetto capture", capture)
+            if capture.returncode != 0:
+                error_code = "PERFETTO_FAILED"
+                error_message = f"perfetto thoát mã {capture.returncode}"
 
-        pull = _run([adb_path, "-s", serial, "pull", remote_trace, str(local_trace)], timeout=60)
-        record("pull trace", pull)
-        write_capture_log()
-        if pull.returncode != 0 or not local_trace.is_file() or local_trace.stat().st_size == 0:
-            if local_trace.exists():
-                local_trace.unlink()
-            _save_error_run(run_dir, scenario, "EMPTY_TRACE", "Trace rỗng hoặc không kéo được từ thiết bị")
-            return EXIT_EMPTY
-    except (OSError, subprocess.SubprocessError) as error:
-        write_capture_log()
-        _save_error_run(run_dir, scenario, "ADB_FAILED", f"Lỗi chạy adb: {error.__class__.__name__}")
-        return EXIT_TOOL_OR_DATA_ERROR
+        if error_code is None:
+            try:
+                pull = _run(
+                    [adb_path, "-s", serial, "pull", remote_trace, str(local_trace)],
+                    timeout=PULL_TIMEOUT,
+                )
+            except subprocess.TimeoutExpired:
+                discard_local_trace()
+                error_code = "PULL_FAILED"
+                error_message = f"adb pull quá thời gian {PULL_TIMEOUT} giây"
+            except (OSError, subprocess.SubprocessError) as error:
+                discard_local_trace()
+                error_code = "PULL_FAILED"
+                error_message = f"Lỗi chạy adb pull: {error.__class__.__name__}"
+            else:
+                record("pull trace", pull)
+                if pull.returncode != 0:
+                    discard_local_trace()
+                    error_code = "PULL_FAILED"
+                    error_message = f"adb pull thoát mã {pull.returncode}"
+                elif not local_trace.is_file() or local_trace.stat().st_size == 0:
+                    discard_local_trace()
+                    error_code = "EMPTY_TRACE"
+                    error_message = "Tệp trace rỗng hoặc thiếu sau khi kéo"
+                    error_exit = EXIT_EMPTY
     finally:
         try:
-            cleanup = _run([adb_path, "-s", serial, "shell", "rm", "-f", remote_cfg, remote_trace], timeout=15)
-            if cleanup.returncode == 0:
-                pass
-        except (OSError, subprocess.SubprocessError):
-            pass
+            cleanup = _run(
+                [adb_path, "-s", serial, "shell", "rm", "-f", remote_trace],
+                timeout=CLEANUP_TIMEOUT,
+            )
+            if cleanup.returncode != 0:
+                warnings.append(f"Không xóa được trace tạm trên thiết bị (exit={cleanup.returncode})")
+        except subprocess.TimeoutExpired:
+            warnings.append(f"Không xóa được trace tạm trên thiết bị (quá thời gian {CLEANUP_TIMEOUT} giây)")
+        except (OSError, subprocess.SubprocessError) as error:
+            warnings.append(f"Không xóa được trace tạm trên thiết bị ({error.__class__.__name__})")
+        for warning in warnings:
+            log_lines.append("Cảnh báo: " + warning)
+        write_capture_log()
+
+    if error_code is not None:
+        _save_error_run(run_dir, scenario, error_code, error_message, warnings=warnings)
+        return error_exit
 
     trace_bytes = local_trace.stat().st_size
     digest = hashlib.sha256(local_trace.read_bytes()).hexdigest()
@@ -2470,6 +2560,8 @@ def cmd_capture(args: argparse.Namespace) -> int:
         "config": "tools/rendering-v4/perfetto.pbtxt" if config == PERFETTO_CONFIG else "custom-config",
         "policy": "Không cài APK, không xóa dữ liệu, không force-stop, không đổi cấu hình thiết bị.",
     }
+    if warnings:
+        run_meta["warnings"] = list(warnings)
     _write_json(run_dir / "run.json", run_meta)
     result, code = analyze_trace_path(local_trace, scenario, meminfo_paths=[Path(p) for p in (args.meminfo or [])])
     write_analysis_outputs(run_dir, result)

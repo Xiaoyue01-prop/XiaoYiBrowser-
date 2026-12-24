@@ -158,6 +158,7 @@ internal class BrowserWebViewClient(
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
         if (!request.isForMainFrame || host.isDestroyed) return
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDocument(view)
         val failedUrl = request.url.toString()
         if (host.isMounted(view)) fadeEvents?.onError(view, failedUrl)
         val description = error.description?.toString()
@@ -188,6 +189,7 @@ internal class BrowserWebViewClient(
     }
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDocument(view)
         echoLoads[view]?.takeIf { it.url == error.url }?.failed = true
         if (!host.isDestroyed && host.isMounted(view)) fadeEvents?.onError(view, error.url)
         handler.cancel()
@@ -211,6 +213,7 @@ internal class BrowserWebViewClient(
 
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
         if (request.isForMainFrame && response.statusCode >= 400) {
+            if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDocument(view)
             val url = request.url.toString()
             echoLoads[view]?.takeIf { it.url == url }?.failed = true
             if (!host.isDestroyed && host.isMounted(view)) {
@@ -220,7 +223,13 @@ internal class BrowserWebViewClient(
         }
     }
 
+    override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
+        super.onScaleChanged(view, oldScale, newScale)
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.onScaleChanged(view, newScale)
+    }
+
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDocument(view)
         visibleDocuments.remove(view)
         echoLoads.remove(view)
         if (EchoHistorySearch.canCapture(url, host.tabs.tabPrivacy(view))) {
@@ -341,6 +350,7 @@ internal class BrowserWebViewClient(
             load.deletionVersion == host.visitHistory.echoDeletionVersion && host.visitHistory.hasEchoVisit(entry)
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDocument(view)
         visibleDocuments.remove(view)
         echoLoads.remove(view)
         YouTubeAdBlocker.forget(view)

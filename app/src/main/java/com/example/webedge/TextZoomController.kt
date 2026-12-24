@@ -30,7 +30,10 @@ internal class TextZoomController(
     /** Áp cỡ chữ đã lưu của website cho [view]; gọi khi bắt đầu tải trang và khi đổi tab. */
     fun apply(view: WebView, url: String?) {
         val percent = percentFor(view, url)
-        if (view.settings.textZoom != percent) view.settings.textZoom = percent
+        if (view.settings.textZoom != percent) {
+            view.settings.textZoom = percent
+            if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDisplay(view)
+        }
     }
 
     /** Tăng/giảm một bậc; trả về phần trăm mới (không đổi nếu đã ở đầu mút hoặc trang không có tên miền). */

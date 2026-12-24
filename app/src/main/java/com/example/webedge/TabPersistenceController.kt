@@ -44,6 +44,11 @@ class TabPersistenceController(
         tabManager.saveState(webView, withThumbnail, captureContent)
     }
 
+    /** Grid-open path only. Other saves keep calling [captureActiveTab]. */
+    fun captureActiveTabForGrid(webView: WebView, captureContent: Boolean = true, darkTheme: Boolean = false) {
+        tabManager.saveStateForGrid(webView, captureContent, darkTheme)
+    }
+
     /** Flushes the UI debounce. Durability follows on the writer, independent of this Activity. */
     fun enqueueActiveTabSave(webView: WebView, captureContent: Boolean = true) {
         if (closed) return

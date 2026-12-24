@@ -1271,6 +1271,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     override fun onResume() {
         if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
         super.onResume()
+        updateThumbnailReuseForeground(true)
         organizerTouchDown = false
         organizerLastInteractionAt = SystemClock.uptimeMillis()
         gripResumed = true
@@ -1294,6 +1295,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
+        updateThumbnailReuseForeground(hasFocus)
         organizerTouchDown = false
         organizerLastInteractionAt = SystemClock.uptimeMillis()
         if (!hasFocus) {
@@ -1316,6 +1318,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
+        invalidateThumbnailReuseDisplay()
         webNavigationFade?.cancel()
         if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)
         rotationDiagnostics.mark("CONFIG_ENTER", "newConfig=${newConfig.orientation} swDp=${newConfig.screenWidthDp} shDp=${newConfig.screenHeightDp}")
@@ -1941,7 +1944,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             hostRoot = root,
             isNight = { GlassSystem.isDarkPage() },
             accentColor = accent,
-            captureActiveTab = { captureActiveTab() },
+            captureActiveTab = { captureActiveTabForGrid() },
             onActivateTab = ::activateTab,
             onCloseTab = ::closeBrowserTab,
             onCreateTab = ::createBrowserTab,
@@ -1987,6 +1990,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(dockDisplayListener, handler)
         root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                invalidateThumbnailReuseDisplay()
                 if (smartGripDelegate.isInitialized()) gripWeb()?.let(smartGrip::layoutChanged)
                 rotationDiagnostics.mark("ROOT_LAYOUT_ENTER", "oldW=${oldRight - oldLeft} oldH=${oldBottom - oldTop} newW=${right - left} newH=${bottom - top}")
                 toolbar.cancelReachMove()
@@ -2483,6 +2487,20 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::web.isInitialized) tabPersistence.captureActiveTab(web, withThumbnail, canCaptureTabContent())
     }
 
+    private fun captureActiveTabForGrid() {
+        if (::web.isInitialized) {
+            tabPersistence.captureActiveTabForGrid(web, canCaptureTabContent(), store.webDarkMode)
+        }
+    }
+
+    private fun updateThumbnailReuseForeground(foreground: Boolean) {
+        if (ThumbnailReuseTrial.ENABLED) browserTabs?.tabs?.setForeground(foreground)
+    }
+
+    private fun invalidateThumbnailReuseDisplay() {
+        if (ThumbnailReuseTrial.ENABLED) browserTabs?.tabs?.invalidateAllThumbnailReuseDisplay()
+    }
+
     private fun canCaptureTabContent(): Boolean =
         (!::tabPresentation.isInitialized || tabPresentation.canCapture(web)) &&
             web.url?.let { !client.isErrorPage(web, it) } == true
@@ -2673,6 +2691,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
      */
     private fun rebuildWebViewsForDarkMode() {
         if (!::web.isInitialized) return
+        invalidateThumbnailReuseDisplay()
         val active = tabManager.getActive() ?: return
         val darkBg = if (store.webDarkMode) 0xFF141416.toInt() else Color.WHITE
         root.setBackgroundColor(darkBg)
@@ -3117,6 +3136,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             tabManager.getForWebView(web)?.isPrivate == true
 
     override fun onStop() {
+        updateThumbnailReuseForeground(false)
         homeAfterIdlePending = false
         explicitStartupRequest = false
         if (!isChangingConfigurations && browserStarted && ::web.isInitialized) {
@@ -3155,6 +3175,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onPause() {
+        updateThumbnailReuseForeground(false)
         webNavigationFade?.cancel()
         if (MenuTabsTrace.ENABLED) closeChromeTrace()
         if (DeveloperTools.ENABLED && ::blurTarget.isInitialized) DeveloperTools.resetBlur(blurTarget)

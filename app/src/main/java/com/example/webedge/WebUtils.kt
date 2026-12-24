@@ -144,7 +144,25 @@ class SummitWebView(context: android.content.Context) : WebView(context) {
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDisplay(this)
         if (l != oldl || t != oldt) gripScrollObserver?.invoke(this)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (ThumbnailReuseTrial.ENABLED && (w != oldw || h != oldh)) {
+            ThumbnailReuseSignals.invalidateDisplay(this)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDisplay(this)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDisplay(this)
     }
 
     override fun startActionMode(callback: android.view.ActionMode.Callback, type: Int): android.view.ActionMode? {
@@ -161,6 +179,7 @@ class SummitWebView(context: android.content.Context) : WebView(context) {
     internal var onReloadRequested: (() -> Unit)? = null
 
     override fun reload() {
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDocument(this)
         onReloadRequested?.invoke()
         super.reload()
     }
@@ -170,21 +189,28 @@ class SummitWebView(context: android.content.Context) : WebView(context) {
     internal fun loadPreparedUrl(url: String, beforeLoad: ((String) -> Unit)? = null) {
         val target = beforePageNavigation?.invoke(url) ?: url
         beforeLoad?.invoke(target)
+        if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDocument(this)
         super.loadUrl(target)
     }
 
     override fun goBack() {
         val history = copyBackForwardList()
-        if (history.currentIndex > 0) history.getItemAtIndex(history.currentIndex - 1)?.url?.let {
-            beforePageNavigation?.invoke(it)
+        if (history.currentIndex > 0) {
+            history.getItemAtIndex(history.currentIndex - 1)?.url?.let {
+                beforePageNavigation?.invoke(it)
+            }
+            if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDocument(this)
         }
         super.goBack()
     }
 
     override fun goForward() {
         val history = copyBackForwardList()
-        if (history.currentIndex + 1 < history.size) history.getItemAtIndex(history.currentIndex + 1)?.url?.let {
-            beforePageNavigation?.invoke(it)
+        if (history.currentIndex + 1 < history.size) {
+            history.getItemAtIndex(history.currentIndex + 1)?.url?.let {
+                beforePageNavigation?.invoke(it)
+            }
+            if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDocument(this)
         }
         super.goForward()
     }
