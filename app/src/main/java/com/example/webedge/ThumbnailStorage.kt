@@ -31,7 +31,9 @@ internal class ThumbnailStorage(private val directory: File) {
         null
     }
     private fun key(create: Boolean): SecretKey {
-        val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
+        val store = browserStartupTrace("Summit thumbnail keystore key") {
+            KeyStore.getInstance(PROVIDER).apply { load(null) }
+        }
         if (store.containsAlias(ALIAS)) return checkNotNull(store.getKey(ALIAS, null) as? SecretKey)
         check(create)
         // Do not recreate a missing key while there are unreadable/encrypted cache files.
@@ -48,9 +50,12 @@ internal class ThumbnailStorage(private val directory: File) {
         }.generateKey()
     }
     private fun load(ref: PreviewFileKey): ByteArray? {
-        val raw = read(file(ref)) ?: return null
-        return if (ref.version == null && ThumbnailCipher.isLegacy(raw)) raw
-        else ThumbnailCipher.open(key(false), ref.id, raw, ref.version)
+        val raw = browserStartupTrace("Summit thumbnail read file") { read(file(ref)) } ?: return null
+        if (ref.version == null && ThumbnailCipher.isLegacy(raw)) return raw
+        val key = browserStartupTrace("Summit thumbnail get key") { key(false) }
+        return browserStartupTrace("Summit thumbnail decrypt") {
+            ThumbnailCipher.open(key, ref.id, raw, ref.version)
+        }
     }
     fun load(id: Long, version: Long): ByteArray? =
         load(PreviewFileKey(id, version)) ?: load(PreviewFileKey(id))

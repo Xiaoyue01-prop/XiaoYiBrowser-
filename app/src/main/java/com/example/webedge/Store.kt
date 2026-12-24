@@ -71,8 +71,10 @@ class Store private constructor(context: Context) {
     internal fun pendingTabSnapshot(): TabSnapshot? = tabWriter.latest
 
     private fun persistTabSnapshot(snapshot: TabSnapshot, retry: () -> Boolean) {
-        var result = saveTabs(snapshot)
-        if (result == TabSaveResult.RETRY && retry()) result = saveTabs(snapshot)
+        var result = browserStartupTrace("Summit tab writer persist") { saveTabs(snapshot) }
+        if (result == TabSaveResult.RETRY && retry()) {
+            result = browserStartupTrace("Summit tab writer persist") { saveTabs(snapshot) }
+        }
         // Preserve pending state after a bounded retry; never retry unreadable protected data.
         check(result == TabSaveResult.COMMITTED) { "Tab snapshot not fully committed: $result" }
         if (!legacyMigrationRun && retry()) {
@@ -342,8 +344,10 @@ class Store private constructor(context: Context) {
     }
 
     @androidx.annotation.MainThread
-    internal fun loadTabs(): List<PersistedTab> {
-        val arr = ProtectedRecords.readArray(sp, "saved_tabs", strictSchema = true)
+    internal fun loadTabs(): List<PersistedTab> = browserStartupTrace("Summit load saved tabs") {
+        val arr = browserStartupTrace("Summit read saved tabs metadata") {
+            ProtectedRecords.readArray(sp, "saved_tabs", strictSchema = true)
+        }
         val result = mutableListOf<PersistedTab>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -354,7 +358,9 @@ class Store private constructor(context: Context) {
                     title = obj.optString("title", ""),
                     isActive = obj.optBoolean("active", false),
                     thumbnail = obj.optLong("id", 0L).takeIf { it > 0L }?.let { id ->
-                        thumbnails.load(id, obj.optLong("thumbnailVersion", 0L))
+                        browserStartupTrace("Summit load saved thumbnail") {
+                            thumbnails.load(id, obj.optLong("thumbnailVersion", 0L))
+                        }
                     },
                     thumbnailUrl = obj.optString("thumbnailUrl", ""),
                     thumbnailVersion = obj.optLong("thumbnailVersion", 0L),
@@ -366,11 +372,11 @@ class Store private constructor(context: Context) {
                 )
             )
         }
-        return result
+        result
     }
 
     @androidx.annotation.MainThread
-    internal fun loadTabGroups(): List<TabManager.Group> {
+    internal fun loadTabGroups(): List<TabManager.Group> = browserStartupTrace("Summit load tab groups") {
         val arr = ProtectedRecords.readArray(sp, "tab_groups", strictSchema = true)
         val out = mutableListOf<TabManager.Group>()
         for (i in 0 until arr.length()) {
@@ -379,7 +385,7 @@ class Store private constructor(context: Context) {
             val name = o.optString("name", "")
             if (id != 0L && name.isNotBlank()) out.add(TabManager.Group(id, name))
         }
-        return out
+        out
     }
     /** Return a snapshot to UI consumers. The entry cache and its mutators are main-thread confined. */
     @androidx.annotation.MainThread

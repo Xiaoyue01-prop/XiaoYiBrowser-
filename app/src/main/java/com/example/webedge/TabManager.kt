@@ -9,7 +9,12 @@ import java.lang.ref.WeakReference
 import java.util.UUID
 
 /** Quản lý hai vùng tab độc lập: thông thường và riêng tư. */
-class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
+class TabManager(
+    private val onTabRemoved: (Long) -> Unit = {},
+    private val tracer: BrowserStartupTracer = NoOpBrowserStartupTracer
+) {
+    constructor(onTabRemoved: (Long) -> Unit) : this(onTabRemoved, NoOpBrowserStartupTracer)
+
     companion object {
         private const val TAG = "TabManager"
         fun newId(): Long = UUID.randomUUID().mostSignificantBits and Long.MAX_VALUE
@@ -300,59 +305,60 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
 
     /** Khôi phục duy nhất vùng tab thường; phiên riêng tư luôn bắt đầu rỗng sau khi Activity khởi động lại. */
     fun restoreTabs(saved: List<PersistedTab>, savedGroups: List<Group> = emptyList(), sharedPreviews: Boolean = false) {
-        normalTabs.clear()
-        privateTabs.clear()
-        // Nhóm mặc định luôn có (giữ tên người dùng đã đổi); nhóm trùng id bị bỏ.
-        groups.clear()
-        groups.add(Group(MAIN_GROUP_ID, savedGroups.firstOrNull { it.id == MAIN_GROUP_ID }?.name?.ifBlank { null } ?: MAIN_GROUP_NAME))
-        val groupIds = hashSetOf(MAIN_GROUP_ID)
-        for (group in savedGroups) {
-            if (group.name.isNotBlank() && groupIds.add(group.id)) groups.add(group.copy())
-        }
-        currentGroupId = MAIN_GROUP_ID
-        if (saved.isEmpty()) {
-            normalTabs.add(Tab(isActive = true))
-            listener?.invoke()
-            return
-        }
+        browserStartupTrace(tracer, "Summit attach restored tabs") {
+            normalTabs.clear()
+            privateTabs.clear()
+            // Nhóm mặc định luôn có (giữ tên người dùng đã đổi); nhóm trùng id bị bỏ.
+            groups.clear()
+            groups.add(Group(MAIN_GROUP_ID, savedGroups.firstOrNull { it.id == MAIN_GROUP_ID }?.name?.ifBlank { null } ?: MAIN_GROUP_NAME))
+            val groupIds = hashSetOf(MAIN_GROUP_ID)
+            for (group in savedGroups) {
+                if (group.name.isNotBlank() && groupIds.add(group.id)) groups.add(group.copy())
+            }
+            currentGroupId = MAIN_GROUP_ID
+            if (saved.isEmpty()) {
+                normalTabs.add(Tab(isActive = true))
+                return@browserStartupTrace
+            }
 
-        val restored = saved.takeLast(TabSnapshot.LIMIT)
-        val ids = mutableSetOf<Long>()
-        restored.forEach { item ->
-            var id = item.id
-            if (id == 0L || id in ids) {
-                do { id = newId() } while (id in ids)
-            }
-            ids.add(id)
-            normalTabs.add(
-                Tab(
-                    id = id,
-                    url = item.url,
-                    title = item.title.ifBlank { item.url.ifBlank { "Tab mới" } },
-                    isActive = item.isActive,
-                    thumbnail = item.thumbnail,
-                    thumbnailUrl = item.thumbnailUrl.takeIf { it.isNotBlank() },
-                    thumbnailVersion = item.thumbnailVersion,
-                    desktop = item.desktop,
-                    // Tab cũ chưa có nhóm, hoặc nhóm đã mất, rơi về nhóm mặc định.
-                    groupId = item.groupId.takeIf { it in groupIds } ?: MAIN_GROUP_ID
-                ).also { tab ->
-                    tab.readingPosition = item.readingPosition?.takeIf { it.url == tab.url }
-                    if (sharedPreviews) tab.sharePreview()
+            val restored = saved.takeLast(TabSnapshot.LIMIT)
+            val ids = mutableSetOf<Long>()
+            restored.forEach { item ->
+                var id = item.id
+                if (id == 0L || id in ids) {
+                    do { id = newId() } while (id in ids)
                 }
-            )
-        }
-        if (normalTabs.none { it.isActive }) {
-            normalTabs.first().isActive = true
-        } else {
-            var foundActive = false
-            normalTabs.forEach {
-                if (it.isActive && !foundActive) foundActive = true
-                else if (it.isActive) it.isActive = false
+                ids.add(id)
+                normalTabs.add(
+                    Tab(
+                        id = id,
+                        url = item.url,
+                        title = item.title.ifBlank { item.url.ifBlank { "Tab mới" } },
+                        isActive = item.isActive,
+                        thumbnail = item.thumbnail,
+                        thumbnailUrl = item.thumbnailUrl.takeIf { it.isNotBlank() },
+                        thumbnailVersion = item.thumbnailVersion,
+                        desktop = item.desktop,
+                        // Tab cũ chưa có nhóm, hoặc nhóm đã mất, rơi về nhóm mặc định.
+                        groupId = item.groupId.takeIf { it in groupIds } ?: MAIN_GROUP_ID
+                    ).also { tab ->
+                        tab.readingPosition = item.readingPosition?.takeIf { it.url == tab.url }
+                        if (sharedPreviews) tab.sharePreview()
+                    }
+                )
             }
+            if (normalTabs.none { it.isActive }) {
+                normalTabs.first().isActive = true
+            } else {
+                var foundActive = false
+                normalTabs.forEach {
+                    if (it.isActive && !foundActive) foundActive = true
+                    else if (it.isActive) it.isActive = false
+                }
+            }
+            privateMode = false
+            normalTabs.firstOrNull { it.isActive }?.let { currentGroupId = it.groupId }
         }
-        privateMode = false
-        normalTabs.firstOrNull { it.isActive }?.let { currentGroupId = it.groupId }
         listener?.invoke()
     }
 
@@ -374,13 +380,15 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
 
     fun switchTo(id: Long): Tab? {
         val target = findTab(id) ?: return null
-        privateMode = target.isPrivate
-        val tabs = listFor(target)
-        val now = System.nanoTime()
-        tabs.forEach { if (it.isActive) it.lastActiveAt = now }
-        tabs.forEach { it.isActive = (it.id == id) }
-        target.lastActiveAt = now
-        if (!target.isPrivate) currentGroupId = target.groupId
+        browserStartupTrace(tracer, "Summit switch active tab") {
+            privateMode = target.isPrivate
+            val tabs = listFor(target)
+            val now = System.nanoTime()
+            tabs.forEach { if (it.isActive) it.lastActiveAt = now }
+            tabs.forEach { it.isActive = (it.id == id) }
+            target.lastActiveAt = now
+            if (!target.isPrivate) currentGroupId = target.groupId
+        }
         listener?.invoke()
         return target
     }
@@ -420,13 +428,15 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
     /** Lưu metadata và thumbnail của WebView trước khi rời tab. */
     fun saveState(web: WebView, withThumbnail: Boolean = true, captureContent: Boolean = true) {
         val tab = getForWebView(web) ?: return
-        tab.url = web.url ?: tab.url
-        tab.title = web.title ?: tab.title
-        if (captureContent) {
-            if (tab.url.isNotBlank() && !tab.isPrivate) {
-                tab.readingPosition = TabReadingPosition(tab.url, web.scrollX.coerceAtLeast(0), web.scrollY.coerceAtLeast(0))
+        browserStartupTrace(tracer, "Summit capture active tab") {
+            tab.url = web.url ?: tab.url
+            tab.title = web.title ?: tab.title
+            if (captureContent) {
+                if (tab.url.isNotBlank() && !tab.isPrivate) {
+                    tab.readingPosition = TabReadingPosition(tab.url, web.scrollX.coerceAtLeast(0), web.scrollY.coerceAtLeast(0))
+                }
+                if (withThumbnail) captureThumbnail(tab, web)
             }
-            if (withThumbnail) captureThumbnail(tab, web)
         }
         listener?.invoke()
     }
@@ -438,24 +448,32 @@ class TabManager(private val onTabRemoved: (Long) -> Unit = {}) {
     }
 
     private fun captureThumbnail(tab: Tab, web: WebView) {
-        try {
-            val w = web.width
-            val h = web.height
-            if (w <= 0 || h <= 0) return
-            val targetWidth = (180f * web.resources.displayMetrics.density).toInt().coerceAtLeast(1)
-            val targetHeight = (targetWidth.toFloat() * h / w).toInt().coerceAtLeast(1)
-            val scaled = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.RGB_565)
-            val canvas = Canvas(scaled)
-            canvas.drawColor(Color.WHITE)
-            canvas.scale(targetWidth.toFloat() / w, targetHeight.toFloat() / h)
-            canvas.translate(-web.scrollX.toFloat(), -web.scrollY.toFloat())
-            web.draw(canvas)
-            // A visible tab card may still own the preceding bitmap until the next layout.
-            tab.thumbnail = scaled
-            tab.thumbnailUrl = tab.url
-            tab.thumbnailVersion = maxOf(System.currentTimeMillis(), tab.thumbnailVersion + 1L)
-        } catch (e: Exception) {
-            Log.w(TAG, "Không chụp được thumbnail", e)
+        browserStartupTrace(tracer, "Summit capture thumbnail") {
+            try {
+                val w = web.width
+                val h = web.height
+                if (w <= 0 || h <= 0) return@browserStartupTrace
+                val targetWidth = (180f * web.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+                val targetHeight = (targetWidth.toFloat() * h / w).toInt().coerceAtLeast(1)
+                val scaled = browserStartupTrace(tracer, "Summit allocate thumbnail bitmap") {
+                    Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.RGB_565)
+                }
+                val canvas = Canvas(scaled)
+                canvas.drawColor(Color.WHITE)
+                canvas.scale(targetWidth.toFloat() / w, targetHeight.toFloat() / h)
+                canvas.translate(-web.scrollX.toFloat(), -web.scrollY.toFloat())
+                browserStartupTrace(tracer, "Summit thumbnail web.draw") {
+                    web.draw(canvas)
+                }
+                // A visible tab card may still own the preceding bitmap until the next layout.
+                browserStartupTrace(tracer, "Summit publish thumbnail") {
+                    tab.thumbnail = scaled
+                    tab.thumbnailUrl = tab.url
+                    tab.thumbnailVersion = maxOf(System.currentTimeMillis(), tab.thumbnailVersion + 1L)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Không chụp được thumbnail", e)
+            }
         }
     }
 

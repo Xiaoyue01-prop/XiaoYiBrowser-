@@ -1,0 +1,6 @@
+{
+  "format": "summit-r3-synthetic-v1",
+  "synthetic": true,
+  "note": "Dữ liệu tổng hợp rỗng để kiểm thử lỗi trace không có section; KHÔNG phải trace Android.",
+  "sections": []
+}

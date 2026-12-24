@@ -200,70 +200,77 @@ class TabSwipeController(
         val target: TabManager.Tab? = tabs.getOrNull(neighbour)
         // Quá tab cuối (vuốt sang trái): tab mới. Quá tab đầu: không có gì, chỉ co giãn.
         val hasTarget = target != null || neighbour == tabs.size
+        return browserStartupTrace("Summit swipe begin") {
+            // Chụp thumbnail của trang hiện tại NGAY BÂY GIỜ: trang đang nằm yên và hiện đủ nên Chromium đã
+            // vẽ trọn viewport. Để đến lúc đổi tab thì WebView đã trượt ra ngoài, tile chỉ còn vẽ một phần.
+            if (hasTarget) {
+                browserStartupTrace("Summit swipe refresh thumbnail") {
+                    tabManager.refreshThumbnail(web)
+                }
+            }
 
-        // Chụp thumbnail của trang hiện tại NGAY BÂY GIỜ: trang đang nằm yên và hiện đủ nên Chromium đã
-        // vẽ trọn viewport. Để đến lúc đổi tab thì WebView đã trượt ra ngoài, tile chỉ còn vẽ một phần.
-        if (hasTarget) tabManager.refreshThumbnail(web)
-
-        var layer: View? = null
-        var rimWeb: View? = null
-        var rimLayer: View? = null
-        var capWeb: View? = null
-        var capLayer: View? = null
-        var capped = false
-        var curColor: Int? = null
-        var tgtColor: Int? = null
-        var curDark = false
-        var tgtDark = false
-        if (hasTarget) {
-            val thumb: Bitmap? = target?.thumbnail?.takeUnless { it.isRecycled }
-            layer = ImageView(context).apply {
-                scaleType = ImageView.ScaleType.FIT_XY
-                if (thumb != null) setImageBitmap(thumb) else setBackgroundColor(pageBg())
-                isClickable = true
-                outlineProvider = rounded
-                clipToOutline = true
+            var layer: View? = null
+            var rimWeb: View? = null
+            var rimLayer: View? = null
+            var capWeb: View? = null
+            var capLayer: View? = null
+            var capped = false
+            var curColor: Int? = null
+            var tgtColor: Int? = null
+            var curDark = false
+            var tgtDark = false
+            if (hasTarget) {
+                browserStartupTrace("Summit swipe with target") {
+                    val thumb: Bitmap? = target?.thumbnail?.takeUnless { it.isRecycled }
+                    layer = ImageView(context).apply {
+                        scaleType = ImageView.ScaleType.FIT_XY
+                        if (thumb != null) setImageBitmap(thumb) else setBackgroundColor(pageBg())
+                        isClickable = true
+                        outlineProvider = rounded
+                        clipToOutline = true
+                    }
+                    val margins = web.layoutParams as? ViewGroup.MarginLayoutParams
+                    val lp = FrameLayout.LayoutParams(web.width, web.height)
+                    if (margins != null) lp.setMargins(margins.leftMargin, margins.topMargin, margins.rightMargin, margins.bottomMargin)
+                    host.addView(layer, lp)
+                    web.outlineProvider = rounded
+                    web.clipToOutline = true
+                    // Viền kính cho cả hai trang: trên nền trắng của khe hở, mép trang vẫn rõ như kính.
+                    // Dùng View riêng thay vì foreground: WebView của Chromium có lúc bỏ qua foreground.
+                    if (strip.enabled) {
+                        capped = true
+                        curColor = strip.colorFor(tabs[activeIndex], true)
+                        tgtColor = strip.colorFor(target, false)
+                        curDark = strip.isDarkPage(tabs[activeIndex], true)
+                        tgtDark = strip.isDarkPage(target, false)
+                        capLayer = newCap(tgtColor, tgtDark).also { host.addView(it, host.childCount, capLp(web, tgtColor)) }
+                        capWeb = newCap(curColor, curDark).also { host.addView(it, host.indexOfChild(web) + 1, capLp(web, curColor)) }
+                        strip.setHidden(true)
+                    }
+                    // Viền nằm trên nắp để chạy liền quanh cả thẻ.
+                    rimLayer = newRim(lp).also { host.addView(it, host.childCount, rimLp(web)) }
+                    rimWeb = newRim(lp).also {
+                        val capIndex = capWeb?.let { cap -> host.indexOfChild(cap) } ?: host.indexOfChild(web)
+                        host.addView(it, capIndex + 1, rimLp(web))
+                    }
+                }
             }
-            val margins = web.layoutParams as? ViewGroup.MarginLayoutParams
-            val lp = FrameLayout.LayoutParams(web.width, web.height)
-            if (margins != null) lp.setMargins(margins.leftMargin, margins.topMargin, margins.rightMargin, margins.bottomMargin)
-            host.addView(layer, lp)
-            web.outlineProvider = rounded
-            web.clipToOutline = true
-            // Viền kính cho cả hai trang: trên nền trắng của khe hở, mép trang vẫn rõ như kính.
-            // Dùng View riêng thay vì foreground: WebView của Chromium có lúc bỏ qua foreground.
-            if (strip.enabled) {
-                capped = true
-                curColor = strip.colorFor(tabs[activeIndex], true)
-                tgtColor = strip.colorFor(target, false)
-                curDark = strip.isDarkPage(tabs[activeIndex], true)
-                tgtDark = strip.isDarkPage(target, false)
-                capLayer = newCap(tgtColor, tgtDark).also { host.addView(it, host.childCount, capLp(web, tgtColor)) }
-                capWeb = newCap(curColor, curDark).also { host.addView(it, host.indexOfChild(web) + 1, capLp(web, curColor)) }
-                strip.setHidden(true)
+            val r = Run(web, sgn, layer, target, hasTarget)
+            r.rimWeb = rimWeb
+            r.rimLayer = rimLayer
+            r.capWeb = capWeb
+            r.capLayer = capLayer
+            r.capped = capped
+            if (capped) {
+                r.curLight = strip.isLightBar(curColor, curDark)
+                r.tgtLight = strip.isLightBar(tgtColor, tgtDark)
+                r.barLight = r.curLight
             }
-            // Viền nằm trên nắp để chạy liền quanh cả thẻ.
-            rimLayer = newRim(lp).also { host.addView(it, host.childCount, rimLp(web)) }
-            rimWeb = newRim(lp).also {
-                val capIndex = capWeb?.let { cap -> host.indexOfChild(cap) } ?: host.indexOfChild(web)
-                host.addView(it, capIndex + 1, rimLp(web))
-            }
+            current = r
+            revealAt = Long.MAX_VALUE
+            render(r, 0f)
+            true
         }
-        val r = Run(web, sgn, layer, target, hasTarget)
-        r.rimWeb = rimWeb
-        r.rimLayer = rimLayer
-        r.capWeb = capWeb
-        r.capLayer = capLayer
-        r.capped = capped
-        if (capped) {
-            r.curLight = strip.isLightBar(curColor, curDark)
-            r.tgtLight = strip.isLightBar(tgtColor, tgtDark)
-            r.barLight = r.curLight
-        }
-        current = r
-        revealAt = Long.MAX_VALUE
-        render(r, 0f)
-        return true
     }
 
     private fun rimLp(web: WebView): FrameLayout.LayoutParams {

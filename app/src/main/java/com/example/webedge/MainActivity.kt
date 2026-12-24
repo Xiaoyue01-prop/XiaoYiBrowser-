@@ -3193,7 +3193,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::web.isInitialized) {
             tabPersistence.enqueueActiveTabSave(web, canCaptureTabContent())
             if (canCaptureTabContent() && !BrowserLockPolicy.enabled(this) && tabManager.getForWebView(web)?.isPrivate != true) {
-                web.saveState(outState)
+                browserStartupTrace("Summit save instance state") {
+                    web.saveState(outState)
+                }
             }
         }
         super.onSaveInstanceState(outState)

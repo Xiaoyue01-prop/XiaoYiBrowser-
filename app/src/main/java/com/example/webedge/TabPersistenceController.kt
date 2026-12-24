@@ -16,13 +16,21 @@ class TabPersistenceController(
     private val saveRunnable = Runnable { submitSnapshot() }
 
     fun restore() {
-        val inProcess = store.pendingTabSnapshot()
+        val inProcess = browserStartupTrace("Summit pending snapshot lookup") { store.pendingTabSnapshot() }
         if (inProcess == null) {
-            tabManager.restoreTabs(store.loadTabs(), store.loadTabGroups())
+            lateinit var restoredTabs: List<PersistedTab>
+            lateinit var restoredGroups: List<TabManager.Group>
+            browserStartupTrace("Summit restore session from disk") {
+                restoredTabs = store.loadTabs()
+                restoredGroups = store.loadTabGroups()
+            }
+            tabManager.restoreTabs(restoredTabs, restoredGroups)
         } else {
             // Activity recreation may overlap a disk write. The newest accepted regular-tab
             // snapshot represents the outgoing session and owns its previews by reachability.
-            tabManager.restoreTabs(inProcess.tabs, inProcess.groups, sharedPreviews = true)
+            browserStartupTrace("Summit restore session from memory") {
+                tabManager.restoreTabs(inProcess.tabs, inProcess.groups, sharedPreviews = true)
+            }
         }
     }
 
@@ -40,12 +48,18 @@ class TabPersistenceController(
     fun enqueueActiveTabSave(webView: WebView, captureContent: Boolean = true) {
         if (closed) return
         captureActiveTab(webView, captureContent = captureContent)
-        handler.removeCallbacks(saveRunnable)
-        submitSnapshot()
+        browserStartupTrace("Summit enqueue active tab save") {
+            handler.removeCallbacks(saveRunnable)
+            submitSnapshot()
+        }
     }
 
     private fun submitSnapshot() {
-        if (!closed) store.enqueueTabSnapshot(publisher, tabManager.snapshotForPersistence())
+        if (!closed) {
+            browserStartupTrace("Summit submit tab snapshot") {
+                store.enqueueTabSnapshot(publisher, tabManager.snapshotForPersistence())
+            }
+        }
     }
 
     fun close() {

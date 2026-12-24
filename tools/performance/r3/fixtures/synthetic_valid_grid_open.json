@@ -1,0 +1,26 @@
+{
+  "format": "summit-r3-synthetic-v1",
+  "synthetic": true,
+  "note": "Dữ liệu tổng hợp để kiểm thử parser; KHÔNG phải trace Android.",
+  "sections": [
+    {"id": 1, "name": "Summit open tab grid", "ts_ns": 0, "dur_ns": 20000000, "thread": "main:1"},
+    {"id": 2, "name": "Summit capture active tab", "ts_ns": 1000000, "dur_ns": 4000000, "thread": "main:1", "parent_id": 1},
+    {"id": 3, "name": "Summit capture thumbnail", "ts_ns": 1500000, "dur_ns": 3000000, "thread": "main:1", "parent_id": 2},
+    {"id": 4, "name": "Summit allocate thumbnail bitmap", "ts_ns": 1600000, "dur_ns": 800000, "thread": "main:1", "parent_id": 3},
+    {"id": 5, "name": "Summit thumbnail web.draw", "ts_ns": 2500000, "dur_ns": 1200000, "thread": "main:1", "parent_id": 3},
+    {"id": 6, "name": "Summit publish thumbnail", "ts_ns": 4000000, "dur_ns": 400000, "thread": "main:1", "parent_id": 3},
+    {"id": 7, "name": "Summit render tab cards", "ts_ns": 6000000, "dur_ns": 10000000, "thread": "main:1", "parent_id": 1},
+    {"id": 8, "name": "Summit build tab cards", "ts_ns": 6500000, "dur_ns": 7000000, "thread": "main:1", "parent_id": 7},
+    {"id": 9, "name": "Summit place tab cards", "ts_ns": 14000000, "dur_ns": 1500000, "thread": "main:1", "parent_id": 7}
+  ],
+  "frames": [
+    {"upid": 100, "surface_frame_token": 1, "dur_ns": 16000000, "jank_type": "None"},
+    {"upid": 100, "surface_frame_token": 1, "dur_ns": 22000000, "jank_type": "App Deadline Missed"},
+    {"upid": 100, "surface_frame_token": 2, "dur_ns": 18000000, "jank_type": "None"},
+    {"upid": 100, "surface_frame_token": 3, "dur_ns": 12000000, "jank_type": "Unknown"}
+  ],
+  "pss": [
+    {"label": "after_warmup", "pss_kb": 120000, "heaps_kb": {"Native Heap": 42000, "Graphics": 18000}},
+    {"label": "after_20_cycles", "pss_kb": 126500, "heaps_kb": {"Native Heap": 44000, "Graphics": 19000}}
+  ]
+}

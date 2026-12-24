@@ -69,17 +69,21 @@ object AdBlocker {
     fun init(context: Context) {
         if (initialized) return
         val loaded = HashSet<String>()
-        for (name in LIST_FILES) {
-            try {
-                context.assets.open(name).bufferedReader().use { reader ->
-                    reader.forEachLine { line ->
-                        val domain = line.trim().lowercase()
-                        if (domain.isNotEmpty() && !domain.startsWith("#")) loaded.add(domain)
+        browserStartupTrace("Summit filter load domain files") {
+            for (name in LIST_FILES) {
+                try {
+                    context.assets.open(name).bufferedReader().use { reader ->
+                        reader.forEachLine { line ->
+                            val domain = line.trim().lowercase()
+                            if (domain.isNotEmpty() && !domain.startsWith("#")) loaded.add(domain)
+                        }
                     }
-                }
-            } catch (_: Exception) { }
+                } catch (_: Exception) { }
+            }
         }
-        WebSiteIdentity.initialize(context.assets)
+        browserStartupTrace("Summit filter initialize site identity") {
+            WebSiteIdentity.initialize(context.assets)
+        }
         blockedDomains = loaded
         hostCache.clear()
         initialized = true

@@ -5,7 +5,7 @@ import android.webkit.WebView
 
 /** The logical browser session starts after the browser's recovery and lock gates. */
 internal class BrowserTabSession(handler: Handler, store: Store, onTabRemoved: (Long) -> Unit) : WebViewTabState {
-    val tabs = TabManager(onTabRemoved)
+    val tabs = TabManager(onTabRemoved, AndroidBrowserStartupTracer)
     var revision = 0L
         private set
     val persistence = TabPersistenceController(handler, store, tabs)

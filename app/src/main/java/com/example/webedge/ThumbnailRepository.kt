@@ -19,7 +19,9 @@ internal class ThumbnailRepository(private val directory: File) {
     fun load(tabId: Long, version: Long): Bitmap? = runCatching {
         val jpeg = thumbnailStorage.load(tabId, version) ?: return@runCatching null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+        browserStartupTrace("Summit thumbnail decode bounds") {
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+        }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
 
         var sampleSize = 1
@@ -33,7 +35,9 @@ internal class ThumbnailRepository(private val directory: File) {
             inScaled = false
             inSampleSize = sampleSize
         }
-        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options)
+        browserStartupTrace("Summit thumbnail decode pixels") {
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options)
+        }
     }.getOrNull()
 
     /** Ghi thumbnail ra file riêng, dùng AtomicFile để tránh ảnh hỏng nếu app bị kill giữa lúc lưu. */

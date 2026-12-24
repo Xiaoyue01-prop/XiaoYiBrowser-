@@ -10,11 +10,18 @@ internal object WebSiteIdentity {
     fun initialize(assets: AssetManager) {
         if (suffixes != null) return
         suffixes = runCatching {
-            val platformRules = assets.open("public_suffix_platform.dat").bufferedReader().useLines(PublicSuffixRules::read)
-            assets.open("public_suffix_index.bin").use { IndexedPublicSuffixRules.read(it, platformRules) }
+            val platformRules = browserStartupTrace("Summit PSL platform read") {
+                assets.open("public_suffix_platform.dat").bufferedReader().useLines(PublicSuffixRules::read)
+            }
+            browserStartupTrace("Summit PSL index read") {
+                assets.open("public_suffix_index.bin").use { IndexedPublicSuffixRules.read(it, platformRules) }
+            }
         }.getOrElse {
-            runCatching { assets.open("public_suffix_list.dat").bufferedReader().useLines(PublicSuffixRules::read) }
-                .getOrNull()
+            runCatching {
+                browserStartupTrace("Summit PSL fallback read") {
+                    assets.open("public_suffix_list.dat").bufferedReader().useLines(PublicSuffixRules::read)
+                }
+            }.getOrNull()
         }
     }
 

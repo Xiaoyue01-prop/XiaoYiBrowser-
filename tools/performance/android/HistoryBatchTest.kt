@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], manifest = Config.NONE)
-class HistoryBatchTest {
+class HistoryBatchTest : IsolatedStoreTest() {
     @Test fun batchWritesEachChangedRecordOnceAndPreservesUnselectedItems() {
         val context = RuntimeEnvironment.getApplication()
         val store = Store.get(context)

@@ -1,0 +1,8 @@
+{
+  "format": "summit-r3-synthetic-v1",
+  "synthetic": true,
+  "note": "Dữ liệu tổng hợp cố ý thiếu marker để kiểm thử cảnh báo; KHÔNG phải trace Android.",
+  "sections": [
+    {"id": 1, "name": "Summit open tab grid", "ts_ns": 0, "dur_ns": 20000000, "thread": "main:1"}
+  ]
+}

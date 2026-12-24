@@ -2087,8 +2087,13 @@ function schedLift(){
   liftTimer = setTimeout(function(){ liftTimer = null; liftLast = Date.now(); runLift(); }, wait);
 }
 
+// Multiple native inset updates can arrive before a paint. Reuse the measured
+// header only within that paint interval. Still check geometry, color and the
+// bottom bar on every call, and cover CSSOM-only edits on the trailing frame.
+var measuredFrame = null, measuredKey = '', pendingMeasure = 0;
 var layoutInvalidated = false;
 function invalidateHeader(){
+  measuredFrame = null;
   mastheadDirty = true;
   if (topOverlay) topOverlay.dirty = true;
   if (searchOverlay) searchOverlay.dirty = true;
@@ -2114,7 +2119,36 @@ function viewportChanged(){
   refreshLayout(true);
 }
 
-window.__edgeRun = function(){ rootReserveDirty = true; invalidateHeader(); run(); runLift(); schedPageBackground(); };
+function refreshNativeInsets(){
+  var frame = document.timeline && document.timeline.currentTime;
+  var key = [window.__edgeMode, window.__edgeInset, window.__edgeScrollBottom,
+    window.__edgeBottom, window.__edgeCompact, window.innerWidth, window.innerHeight,
+    window.scrollX, window.scrollY, viewportScale()].join(',');
+  var reuse = frame != null && frame === measuredFrame && key === measuredKey &&
+    !rootReserveDirty && !layoutInvalidated && !headerStateDirty && !inFs() &&
+    activeHeader && !activeHeader.sticky && !searchOverlay && !topOverlay &&
+    observer && !observer.takeRecords().length;
+  if (!reuse) {
+    if (pendingMeasure) {
+      cancelAnimationFrame(pendingMeasure);
+      pendingMeasure = 0;
+    }
+    rootReserveDirty = true;
+    invalidateHeader();
+  } else if (!pendingMeasure) {
+    pendingMeasure = requestAnimationFrame(function(){
+      pendingMeasure = 0;
+      measuredFrame = null;
+      refreshNativeInsets();
+    });
+  }
+  run();
+  runLift();
+  schedPageBackground();
+  measuredFrame = frame;
+  measuredKey = key;
+}
+window.__edgeRun = refreshNativeInsets;
 window.__edgePageBgRun = function(){ runPageBackground(); };
 // Đổi tab: native đã bỏ qua báo cáo màu lúc trang này chạy nền, nên xoá bộ nhớ 'last' để báo lại.
 window.__edgeForceTop = function(){ last = ''; invalidateHeader(); run(); drainSelf(); };
@@ -2261,6 +2295,7 @@ try {
 try {
   var obsLast = 0, obsTimer = null;
   observer = new MutationObserver(function(records){
+    measuredFrame = null;
     if (inFs()) return;
     var treeChanged = false, changedClasses = null;
     for (var i = 0; i < records.length; i++) {
@@ -2316,6 +2351,9 @@ try {
   observeHeaderRoot(document.documentElement);
   window.addEventListener('beforeunload', function(){
     observer.disconnect();
+    if (pendingMeasure) cancelAnimationFrame(pendingMeasure);
+    pendingMeasure = 0;
+    measuredFrame = null;
     if (pageBgTimer) clearTimeout(pageBgTimer);
     pageBgTimer = null;
     styleCache = null;
