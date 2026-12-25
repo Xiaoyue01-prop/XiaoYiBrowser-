@@ -60,26 +60,39 @@ internal object AdaptiveSecurity {
         }
         return generate(alias, false).also { level(it) }
     }
-    internal fun siteWrappingKey(context: Context, createIfMissing: Boolean): SecretKey = synchronized(lock) {
-        val alias = SitePermissionVault.NAME
-        existing(store(), alias) ?: run {
-            check(createIfMissing)
-            create(context, alias)
+    internal fun siteWrappingKey(context: Context, createIfMissing: Boolean): SecretKey =
+        browserStartupLockTrace("Summit security lock wait", lock) {
+            browserStartupTrace("Summit security site wrapping key") {
+                val alias = SitePermissionVault.NAME
+                browserStartupTrace("Summit security keystore get") {
+                    existing(store(), alias)
+                } ?: run {
+                    check(createIfMissing)
+                    create(context, alias)
+                }
+            }
         }
-    }
 
     // V2: the hardware key wraps a random 256-bit data key, not large JSON records.
-    internal fun wrapRecordsKey(context: Context, encodedKey: String): String = synchronized(lock) {
-        val name = ProtectedRecords.ALIAS
-        val key = existing(store(), name) ?: create(context, name)
-        SecurityEnvelope.seal(key, name, encodedKey)
-    }
-    internal fun unwrapRecordsKey(envelope: String): String = synchronized(lock) {
-        val name = ProtectedRecords.ALIAS
-        val key = checkNotNull(existing(store(), name))
-        SecurityEnvelope.open(key, name, envelope)
-    }
-    internal fun recordsKeyLevel(): String = synchronized(lock) {
+    internal fun wrapRecordsKey(context: Context, encodedKey: String): String =
+        browserStartupLockTrace("Summit security lock wait", lock) {
+            val name = ProtectedRecords.ALIAS
+            val key = existing(store(), name) ?: create(context, name)
+            SecurityEnvelope.seal(key, name, encodedKey)
+        }
+    internal fun unwrapRecordsKey(envelope: String): String =
+        browserStartupLockTrace("Summit security lock wait", lock) {
+            browserStartupTrace("Summit security unwrap records key") {
+                val name = ProtectedRecords.ALIAS
+                val key = browserStartupTrace("Summit security keystore get") {
+                    checkNotNull(existing(store(), name))
+                }
+                browserStartupTrace("Summit security envelope open") {
+                    SecurityEnvelope.open(key, name, envelope)
+                }
+            }
+        }
+    internal fun recordsKeyLevel(): String = browserStartupLockTrace("Summit security lock wait", lock) {
         level(checkNotNull(existing(store(), ProtectedRecords.ALIAS)))
     }
 
@@ -88,8 +101,12 @@ internal object AdaptiveSecurity {
         val name = alias(secret)
         if (prefs.contains(ENCRYPTED)) {
             // Never recreate a lost key, fall back to plaintext, or delete unreadable ciphertext.
-            val key = checkNotNull(existing(store(), name))
-            val result = SecurityEnvelope.open(key, name, checkNotNull(prefs.getString(ENCRYPTED, null)))
+            val key = browserStartupTrace("Summit security keystore get") {
+                checkNotNull(existing(store(), name))
+            }
+            val result = browserStartupTrace("Summit security envelope open") {
+                SecurityEnvelope.open(key, name, checkNotNull(prefs.getString(ENCRYPTED, null)))
+            }
             if (prefs.contains(LEGACY)) check(prefs.edit().remove(LEGACY).commit())
             return result
         }
@@ -106,14 +123,18 @@ internal object AdaptiveSecurity {
         return legacy
     }
     suspend fun read(context: Context, secret: Secret): String = withContext(Dispatchers.IO) {
-        synchronized(lock) { readLocked(context, secret) }
+        browserStartupLockTrace("Summit security lock wait", lock) { readLocked(context, secret) }
     }
     /** Best-effort upgrade on main Activity startup. Failed migrations remain intact and retry on use. */
     suspend fun migrateExisting(context: Context) = withContext(Dispatchers.IO) {
-        synchronized(lock) {
-            for (secret in Secret.entries) {
-                try { readLocked(context, secret) }
-                catch (_: Exception) { /* Diagnostics and the feature UI report failures without exposing values. */ }
+        browserStartupTrace("Summit security migrate existing") {
+            browserStartupLockTrace("Summit security lock wait", lock) {
+                browserStartupTrace("Summit security migrate hold") {
+                    for (secret in Secret.entries) {
+                        try { readLocked(context, secret) }
+                        catch (_: Exception) { /* Diagnostics and the feature UI report failures without exposing values. */ }
+                    }
+                }
             }
         }
     }

@@ -54,30 +54,41 @@ internal object ProtectedRecords {
     }
     private fun readLocked(sp: SharedPreferences, name: String): String? {
         require(name in names)
-        val enabled = active(sp)
-        val value = sp.getString(name, null) ?: return null
+        var enabled = false
+        val value = browserStartupTrace("Summit records prefs read") {
+            enabled = active(sp)
+            sp.getString(name, null)
+        } ?: return null
         if (!enabled) return value
-        return RecordCipher.open(key(sp), name, value)
+        val dataKey = browserStartupTrace("Summit records open key") { key(sp) }
+        return browserStartupTrace("Summit records decrypt") { RecordCipher.open(dataKey, name, value) }
     }
-    fun read(sp: SharedPreferences, name: String): String? = synchronized(lock) {
-        try { readLocked(sp, name)?.also { RecordSchema.validate(name, it) } }
+    fun read(sp: SharedPreferences, name: String): String? = browserStartupLockTrace("Summit records lock wait", lock) {
+        try {
+            readLocked(sp, name)?.also {
+                browserStartupTrace("Summit records validate schema") { RecordSchema.validate(name, it) }
+            }
+        }
         catch (e: Exception) { markFailure(e); throw IllegalStateException("Dữ liệu cục bộ không đọc được") }
     }
     // Store always requests schema validation; the legacy low-level parser remains for existing probes.
-    fun readArray(sp: SharedPreferences, name: String, strictSchema: Boolean = false): org.json.JSONArray = synchronized(lock) {
-        try {
-            val value = readLocked(sp, name)
-            if (value != null) {
-                if (strictSchema || active(sp)) RecordSchema.validate(name, value)
-                else RecordSchema.validateSyntax(value)
+    fun readArray(sp: SharedPreferences, name: String, strictSchema: Boolean = false): org.json.JSONArray =
+        browserStartupLockTrace("Summit records lock wait", lock) {
+            try {
+                val value = readLocked(sp, name)
+                if (value != null) {
+                    browserStartupTrace("Summit records validate schema") {
+                        if (strictSchema || active(sp)) RecordSchema.validate(name, value)
+                        else RecordSchema.validateSyntax(value)
+                    }
+                }
+                browserStartupTrace("Summit records parse json") { org.json.JSONArray(value ?: "[]") }
+            } catch (e: Exception) {
+                // Keep the UI usable while blocking all record and sync writes for this process.
+                markFailure(e)
+                org.json.JSONArray()
             }
-            org.json.JSONArray(value ?: "[]")
-        } catch (e: Exception) {
-            // Keep the UI usable while blocking all record and sync writes for this process.
-            markFailure(e)
-            org.json.JSONArray()
         }
-    }
     private fun validateSyncBinding(sp: SharedPreferences) {
         check(sp.contains("sync_account_v1") == sp.contains("sync_state_v1"))
         if (sp.contains("sync_account_v1")) check(!sp.getString("sync_account_v1", null).isNullOrBlank())
@@ -85,7 +96,7 @@ internal object ProtectedRecords {
     private fun validateExisting(sp: SharedPreferences, name: String) {
         readLocked(sp, name)?.let { RecordSchema.validate(name, it) }
     }
-    fun readable(sp: SharedPreferences, name: String): Boolean = synchronized(lock) {
+    fun readable(sp: SharedPreferences, name: String): Boolean = browserStartupLockTrace("Summit records lock wait", lock) {
         try {
             check(!failed)
             if (active(sp)) key(sp, verifyWrapper = true)
@@ -96,7 +107,8 @@ internal object ProtectedRecords {
 
     /** Keep related sync values atomic, like the original Store. Explicit removals are only for disconnect. */
     fun write(sp: SharedPreferences, records: Map<String, String>, remove: Set<String> = emptySet(),
-              durableTabs: Boolean = false, extras: (SharedPreferences.Editor) -> Unit = {}): Boolean = synchronized(lock) {
+              durableTabs: Boolean = false, extras: (SharedPreferences.Editor) -> Unit = {}): Boolean =
+        browserStartupLockTrace("Summit records lock wait", lock) {
         try {
             check(!failed)
             require(records.keys.all { it in names } && remove.all { it in names })

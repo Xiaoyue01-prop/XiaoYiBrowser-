@@ -44,3 +44,23 @@ internal inline fun <T> browserStartupTrace(operation: String, block: () -> T): 
         Trace.endSection()
     }
 }
+
+/** Measures only monitor acquisition wait time before [block] runs; zero overhead when trace is off. */
+internal inline fun <T> browserStartupLockTrace(
+    waitOperation: String,
+    lock: Any,
+    block: () -> T
+): T {
+    if (!Trace.isEnabled()) return synchronized(lock, block)
+    var entered = false
+    Trace.beginSection(waitOperation)
+    return try {
+        synchronized(lock) {
+            Trace.endSection()
+            entered = true
+            block()
+        }
+    } finally {
+        if (!entered) Trace.endSection()
+    }
+}
