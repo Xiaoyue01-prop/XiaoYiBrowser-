@@ -77,7 +77,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         if (isHomeTab(active)) return
         val existing = tabManager.getCurrentTabs().firstOrNull { isHomeTab(it) }
-        captureActiveTab()
+        if (!ThumbnailReuseTrial.ENABLED) captureActiveTab()
         if (existing != null) activateTab(existing) else createBrowserTab()
     }
     private lateinit var firstRunPermissions: FirstRunPermissions
@@ -615,16 +615,6 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 else -> HapticFeedbackConstants.GESTURE_END
             }
         )
-    }
-
-    override fun onBridgeRealWebSignal(
-        owner: WebView,
-        token: String,
-        code: Int,
-        nonce: String?
-    ): String? {
-        if (!ThumbnailReuseTrial.ENABLED || !RealWebThumbnailReuseTrial.ENABLED) return null
-        return browserTabs?.tabs?.onRealWebSignal(owner, token, code, nonce)
     }
 
     private fun isFullscreenVideoShowing(): Boolean = fullscreenVideoController?.isShowing == true
@@ -1551,7 +1541,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         )
         tabOperations = TabOperationsController(
             tabManager = tabManager,
-            captureActiveTab = { captureActiveTab() },
+            captureActiveTab = { captureActiveTab(withThumbnail = !ThumbnailReuseTrial.ENABLED) },
             activateTab = ::activateTab,
             destroyWebView = tabWebViewLifecycle::destroy,
             currentWebView = { if (::web.isInitialized) web else null },
@@ -2589,7 +2579,15 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         webNavigationFade?.cancel()
         if (::pageTransition.isInitialized) pageTransition.cancelNow()
         val previous = if (::web.isInitialized) web else null
-        if (previous != null && tab.webView !== previous) selectionPill.close()
+        if (previous != null && tab.webView !== previous) {
+            selectionPill.close()
+            // Update only the outgoing tab, before detaching it and before the close
+            // animation starts. Swipe already captured while fully visible.
+            if (ThumbnailReuseTrial.ENABLED && (!::tabSwipe.isInitialized || !tabSwipe.isRunning) &&
+                tabManager.getForWebView(previous) != null) {
+                captureActiveTab()
+            }
+        }
         trace?.mark("attach_begin existing=${tab.webView != null}")
         val target = tabWebViewLifecycle.attach(tab, blurTarget, previous)
         trace?.mark("attach_end attached=${target.isAttachedToWindow} replaced=${previous !== target}")
@@ -2729,7 +2727,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             return false
         }
         val previousMode = tabManager.isPrivateMode
-        captureActiveTab()
+        captureActiveTab(withThumbnail = !ThumbnailReuseTrial.ENABLED)
         // The address bar and find field are Activity views, not part of a tab profile.
         // Clear any typed private query before switching back to a persistable normal mode.
         if (urlBar.hasFocus()) leaveEdit()

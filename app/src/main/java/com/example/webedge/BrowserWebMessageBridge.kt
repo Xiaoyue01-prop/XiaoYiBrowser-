@@ -119,21 +119,6 @@ internal class BrowserWebMessageBridge(
                 val blocked = args.booleanAt(1) ?: return
                 bridge.pullGuard(blocked)
             }
-            RealWebThumbnailReuseObserver.OP -> {
-                if (!isMainFrame || (args.length() != 4 && args.length() != 5)) return
-                val secret = args.stringAt(1, 64) ?: return
-                val token = args.stringAt(2, 64) ?: return
-                val code = args.intAt(3) ?: return
-                val nonce = if (args.length() == 5) {
-                    args.stringAt(4, 64)?.takeIf(RealWebThumbnailReuseObserver::isValidNonce) ?: return
-                } else null
-                val challenge = bridge.realWebSignal(secret, token, code, nonce) ?: return
-                // Reply only to the frame that sent the authenticated HELLO. The
-                // nonce authenticates freshness without exposing any page data.
-                runCatching {
-                    replyProxy.postMessage(RealWebThumbnailReuseObserver.challengeMessage(challenge))
-                }
-            }
             "hp" -> {
                 // Rung chỉ dành cho trang chủ nội bộ: website bên ngoài không được tự bật rung máy.
                 if (!isMainFrame || args.length() != 2 || !isSummitHome(sourceOrigin) || !canAccept(Op.HAPTIC)) return
@@ -299,11 +284,7 @@ internal class BrowserWebMessageBridge(
  * isWebOrigin() phía trên loại opaque/file/content origins, và mỗi opcode có quyền riêng.
  * Không có fallback addJavascriptInterface.
  */
-internal fun installEdgeBridge(
-    view: WebView,
-    bridge: BrowserJavascriptBridge,
-    realWebObserverScript: String? = null
-) {
+internal fun installEdgeBridge(view: WebView, bridge: BrowserJavascriptBridge) {
     val modern = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
         WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
     if (!modern) {
@@ -313,12 +294,6 @@ internal fun installEdgeBridge(
     try {
         WebViewCompat.addWebMessageListener(view, EDGE_BRIDGE_OBJECT, setOf("*"), BrowserWebMessageBridge(bridge))
         WebViewCompat.addDocumentStartJavaScript(view, EDGE_BRIDGE_SHIM_JS, setOf("*"))
-        if (realWebObserverScript != null) {
-            // Missing observer support is safe: real-web stays unknown and never reuses.
-            runCatching {
-                WebViewCompat.addDocumentStartJavaScript(view, realWebObserverScript, setOf("*"))
-            }
-        }
     } catch (e: Exception) {
         Log.w("EdgeBridge", "Không gắn được cầu nối: tắt cầu nối", e)
         runCatching { WebViewCompat.removeWebMessageListener(view, EDGE_BRIDGE_OBJECT) }

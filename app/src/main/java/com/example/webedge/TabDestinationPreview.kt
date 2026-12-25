@@ -34,8 +34,8 @@ internal class TabDestinationPreview(
 
     fun prepare(tab: TabManager.Tab, transition: MenuTabsTrace?) {
         clear { "superseded" }
-        val thumbnail = tab.thumbnail?.takeIf {
-            !it.isRecycled && tab.thumbnailUrl == tab.url && tab.isPrivate == tabs.isPrivateMode
+        val thumbnail = tab.previewForDisplay()?.takeIf {
+            tab.isPrivate == tabs.isPrivateMode
         } ?: return
         val current = tabs.getActive()?.webView ?: return
         val host = current.parent as? FrameLayout ?: return

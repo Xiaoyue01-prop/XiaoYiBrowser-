@@ -24,13 +24,8 @@ internal class BrowserTabSession(handler: Handler, store: Store, onTabRemoved: (
 
     override fun tabPrivacy(view: WebView): Boolean? = tabs.getForWebView(view)?.isPrivate
 
-    override fun updateForWebView(
-        view: WebView,
-        url: String,
-        title: String,
-        documentBoundary: Boolean,
-        resetRealWeb: Boolean
-    ) = tabs.updateForWebView(view, url, title, documentBoundary, resetRealWeb)
+    override fun updateForWebView(view: WebView, url: String, title: String, documentBoundary: Boolean) =
+        tabs.updateForWebView(view, url, title, documentBoundary)
 
     override fun releaseRenderer(view: WebView): (() -> Long?)? {
         val tab = tabs.getForWebView(view)

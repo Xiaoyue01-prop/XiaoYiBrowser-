@@ -221,7 +221,7 @@ class TabSwipeController(
             var tgtDark = false
             if (hasTarget) {
                 browserStartupTrace("Summit swipe with target") {
-                    val thumb: Bitmap? = target?.thumbnail?.takeUnless { it.isRecycled }
+                    val thumb: Bitmap? = target?.previewForDisplay()
                     layer = ImageView(context).apply {
                         scaleType = ImageView.ScaleType.FIT_XY
                         if (thumb != null) setImageBitmap(thumb) else setBackgroundColor(pageBg())

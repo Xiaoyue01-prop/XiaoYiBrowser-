@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Robolectric integration coverage for the R3.2 grid-open save path.
+ * Robolectric integration coverage for the R3 representative thumbnail grid path.
  *
  * Compile/run with -PsummitThumbnailReuseTrial=true to exercise the hit branch.
  * Without the property the same class exercises the OFF legacy branch.
@@ -137,264 +137,167 @@ class ThumbnailReuseIntegrationTest {
         }
     }
 
-    @Test
-    fun trialOnHitPreservesMetadataReadingPositionListenerAndSkipsCaptureWork() {
-        assumeTrue(ThumbnailReuseTrial.ENABLED)
-        val f = fixture()
-        try {
-            assertTrue("fixture view must be attached", f.web.isAttachedToWindow)
-            assertTrue("fixture view must be shown", f.web.isShown)
-            val target = requireNotNull(ThumbnailReusePolicy.targetSize(
-                f.web.width, f.web.height, f.web.resources.displayMetrics.density
-            ))
-            val startFirst = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-
-            val firstEvents = eventsSince(f, startFirst)
-            assertEquals(ThumbnailReusePolicy.STATIC_FIXTURE_URL, f.tab.url)
-            assertEquals("Fixture", f.tab.title)
-            assertEquals(TabReadingPosition(ThumbnailReusePolicy.STATIC_FIXTURE_URL, 0, 0), f.tab.readingPosition)
-            assertEquals(1, f.listenerCalls)
-            assertEquals(1, f.web.drawCalls)
-            val firstBitmap = requireNotNull(f.tab.thumbnail)
-            assertEquals(Bitmap.Config.RGB_565, firstBitmap.config)
-            assertEquals(target.width, firstBitmap.width)
-            assertEquals(target.height, firstBitmap.height)
-            val firstVersion = f.tab.thumbnailVersion
-            assertTrue(firstVersion > 0L)
-            assertTrue(firstEvents.contains("Summit thumbnail reuse miss no key"))
-            assertTrue(firstEvents.contains("Summit capture thumbnail"))
-            assertTrue(firstEvents.contains("Summit allocate thumbnail bitmap"))
-            assertTrue(firstEvents.contains("Summit thumbnail web.draw"))
-            assertTrue(firstEvents.contains("Summit publish thumbnail"))
-            assertNoPageDataInMarkers(firstEvents, "Fixture")
-            assertEquals(0, f.tracer.depth)
-
-            // Change only non-key metadata/position and verify the hit still performs those updates.
-            f.tab.title = "Stale"
-            f.tab.readingPosition = TabReadingPosition(ThumbnailReusePolicy.STATIC_FIXTURE_URL, 9, 9)
-            f.web.pageTitle = "Second"
-            val startSecond = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            val secondEvents = eventsSince(f, startSecond)
-
-            assertEquals(ThumbnailReusePolicy.STATIC_FIXTURE_URL, f.tab.url)
-            assertEquals("Second", f.tab.title)
-            assertEquals(TabReadingPosition(ThumbnailReusePolicy.STATIC_FIXTURE_URL, 0, 0), f.tab.readingPosition)
-            assertEquals(2, f.listenerCalls)
-            assertEquals(1, f.web.drawCalls)
-            assertSame(firstBitmap, f.tab.thumbnail)
-            assertEquals(firstVersion, f.tab.thumbnailVersion)
-            assertTrue(secondEvents.contains("Summit thumbnail reuse hit"))
-            assertFalse(secondEvents.contains("Summit capture thumbnail"))
-            assertFalse(secondEvents.contains("Summit allocate thumbnail bitmap"))
-            assertFalse(secondEvents.contains("Summit thumbnail web.draw"))
-            assertFalse(secondEvents.contains("Summit publish thumbnail"))
-            assertFalse(secondEvents.any { it.contains("Summit thumbnail reuse miss") })
-            assertNoPageDataInMarkers(secondEvents, "Second")
-            assertEquals(0, f.tracer.depth)
-
-            // A non-grid refresh (the swipe path calls this) replaces the bitmap and invalidates the key.
-            val startRefresh = f.tracer.events.size
-            f.manager.refreshThumbnail(f.web)
-            val refreshed = requireNotNull(f.tab.thumbnail)
-            assertNotSame(firstBitmap, refreshed)
-            assertTrue(f.tab.thumbnailVersion > firstVersion)
-            assertEquals(2, f.web.drawCalls)
-            assertFalse(eventsSince(f, startRefresh).contains("Summit thumbnail reuse miss"))
-
-            val startAfterRefresh = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            val afterRefreshEvents = eventsSince(f, startAfterRefresh)
-            assertTrue(afterRefreshEvents.contains("Summit thumbnail reuse miss thumbnail changed"))
-            assertEquals(3, f.web.drawCalls)
-            assertEquals(3, f.listenerCalls)
-            assertNotSame(refreshed, f.tab.thumbnail)
-            val thirdBitmap = requireNotNull(f.tab.thumbnail)
-            val thirdVersion = f.tab.thumbnailVersion
-
-            val startThird = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            assertTrue(eventsSince(f, startThird).contains("Summit thumbnail reuse hit"))
-            assertEquals(3, f.web.drawCalls)
-            assertEquals(4, f.listenerCalls)
-            assertSame(thirdBitmap, f.tab.thumbnail)
-            assertEquals(thirdVersion, f.tab.thumbnailVersion)
-            assertEquals(0, f.tracer.depth)
-        } finally {
-            f.close()
-        }
+    private fun assertNoCapture(events: List<String>) {
+        assertFalse(events.any { it in setOf(
+            "Summit capture thumbnail", "Summit allocate thumbnail bitmap",
+            "Summit thumbnail web.draw", "Summit publish thumbnail"
+        ) })
     }
 
-    @Test
-    fun trialOnCaptureFailureRecordsNoKeyAndNextAttemptReportsCaptureFailed() {
+    @Test fun gridMissingUsesFallbackThenDeparturePublishesAndLaterGridHits() {
         assumeTrue(ThumbnailReuseTrial.ENABLED)
         val f = fixture()
         try {
-            f.web.failDraw = true
-            val startFailed = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            val failedEvents = eventsSince(f, startFailed)
-            assertEquals(1, f.listenerCalls)
-            assertNull(f.tab.thumbnail)
-            assertEquals(0L, f.tab.thumbnailVersion)
-            assertNull(f.tab.thumbnailReuseSlot.key)
-            assertEquals(
-                ThumbnailReusePolicy.MissReason.CAPTURE_FAILED,
-                f.tab.thumbnailReuseSlot.clearedReason
-            )
-            assertTrue(failedEvents.contains("Summit thumbnail reuse miss no key"))
-            assertFalse(failedEvents.contains("Summit publish thumbnail"))
-            assertEquals(0, f.tracer.depth)
-
-            f.web.failDraw = false
-            val startRecover = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            val recoverEvents = eventsSince(f, startRecover)
-            assertTrue(recoverEvents.contains("Summit thumbnail reuse miss capture failed"))
-            assertTrue(recoverEvents.contains("Summit publish thumbnail"))
-            assertNotNull(f.tab.thumbnail)
-            assertNotNull(f.tab.thumbnailReuseSlot.key)
-            assertEquals(2, f.listenerCalls)
-            assertEquals(1, f.web.drawCalls)
-
+            val url = "https://example.test/real"
+            f.web.location = url
+            val first = f.tracer.events.size
+            f.manager.saveStateForGrid(f.web)
+            assertEquals(url, f.tab.url)
+            assertEquals(TabReadingPosition(url, 0, 0), f.tab.readingPosition)
+            assertEquals(0, f.web.drawCalls)
+            assertNull(f.tab.previewForDisplay())
+            assertTrue(eventsSince(f, first).contains("Summit thumbnail reuse miss thumbnail missing"))
+            assertNoCapture(eventsSince(f, first))
+            f.manager.saveState(f.web)
+            val bitmap = requireNotNull(f.tab.previewForDisplay())
             val version = f.tab.thumbnailVersion
-            val bitmap = f.tab.thumbnail
-            val startHit = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            assertTrue(eventsSince(f, startHit).contains("Summit thumbnail reuse hit"))
-            assertSame(bitmap, f.tab.thumbnail)
-            assertEquals(version, f.tab.thumbnailVersion)
             assertEquals(1, f.web.drawCalls)
-            assertEquals(3, f.listenerCalls)
-            assertEquals(0, f.tracer.depth)
-        } finally {
-            f.close()
-        }
-    }
-
-    @Test
-    fun trialOnInvalidationDuringCaptureIsKeptAndNeverOverwrittenByKeyRecord() {
-        assumeTrue(ThumbnailReuseTrial.ENABLED)
-        val f = fixture()
-        try {
-            f.web.duringDraw = {
-                f.tab.clearThumbnailReuseKey(ThumbnailReusePolicy.MissReason.DOCUMENT_CHANGED)
+            // Dynamic content/scroll/reload do not make the old representative image invalid.
+            f.web.pageTitle = "Changed"
+            ThumbnailReuseSignals.invalidateDocument(f.web)
+            ThumbnailReuseSignals.invalidateDisplay(f.web)
+            f.manager.setForeground(false)
+            f.manager.setForeground(true)
+            repeat(5) {
+                val start = f.tracer.events.size
+                f.manager.saveStateForGrid(f.web, captureContent = it % 2 == 0)
+                assertTrue(eventsSince(f, start).contains("Summit thumbnail reuse hit"))
+                assertNoCapture(eventsSince(f, start))
+                assertSame(bitmap, f.tab.previewForDisplay())
+                assertEquals(version, f.tab.thumbnailVersion)
             }
-            val start = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            assertTrue(eventsSince(f, start).contains("Summit thumbnail reuse miss no key"))
+            assertEquals("Changed", f.tab.title)
             assertEquals(1, f.web.drawCalls)
-            assertEquals(1, f.listenerCalls)
-            assertNotNull(f.tab.thumbnail)
-            assertNull(f.tab.thumbnailReuseSlot.key)
-            assertEquals(
-                ThumbnailReusePolicy.MissReason.DOCUMENT_CHANGED,
-                f.tab.thumbnailReuseSlot.clearedReason
-            )
-
-            f.web.duringDraw = null
-            val startSecond = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            val secondEvents = eventsSince(f, startSecond)
-            assertTrue(secondEvents.contains("Summit thumbnail reuse miss document changed"))
-            assertTrue(secondEvents.contains("Summit publish thumbnail"))
+            f.manager.saveState(f.web)
             assertEquals(2, f.web.drawCalls)
-            assertEquals(2, f.listenerCalls)
-            assertNotNull(f.tab.thumbnailReuseSlot.key)
-            val bitmap = f.tab.thumbnail
-            val version = f.tab.thumbnailVersion
-
-            val startThird = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            assertTrue(eventsSince(f, startThird).contains("Summit thumbnail reuse hit"))
-            assertSame(bitmap, f.tab.thumbnail)
-            assertEquals(version, f.tab.thumbnailVersion)
-            assertEquals(2, f.web.drawCalls)
-            assertEquals(3, f.listenerCalls)
+            assertNotSame(bitmap, f.tab.previewForDisplay())
+            assertTrue(f.tab.thumbnailVersion > version)
             assertEquals(0, f.tracer.depth)
-        } finally {
-            f.close()
-        }
+        } finally { f.close() }
     }
 
-    @Test
-    fun trialOnPrivateTabNeverReusesAndNeverRecordsKey() {
+    @Test fun wrongUrlRecycledAndFailedCaptureNeverDrawDuringGridOpen() {
+        assumeTrue(ThumbnailReuseTrial.ENABLED)
+        val f = fixture()
+        try {
+            f.manager.saveState(f.web)
+            val previous = requireNotNull(f.tab.previewForDisplay())
+            f.web.location = "https://example.test/other"
+            val start = f.tracer.events.size
+            f.manager.saveStateForGrid(f.web)
+            assertNull(f.tab.previewForDisplay())
+            assertTrue(eventsSince(f, start).contains("Summit thumbnail reuse miss document changed"))
+            assertNoCapture(eventsSince(f, start))
+            f.web.failDraw = true
+            f.manager.saveState(f.web)
+            assertSame(previous, f.tab.thumbnail)
+            assertNull(f.tab.previewForDisplay())
+            f.web.failDraw = false
+            f.manager.saveState(f.web)
+            requireNotNull(f.tab.previewForDisplay()).recycle()
+            val recycled = f.tracer.events.size
+            f.manager.saveStateForGrid(f.web)
+            assertNull(f.tab.previewForDisplay())
+            assertTrue(eventsSince(f, recycled).contains("Summit thumbnail reuse miss thumbnail recycled"))
+            assertNoCapture(eventsSince(f, recycled))
+            assertEquals(2, f.web.drawCalls)
+        } finally { f.close() }
+    }
+
+    @Test fun changedDocumentDuringDepartureDoesNotPublishWrongPixels() {
+        assumeTrue(ThumbnailReuseTrial.ENABLED)
+        val f = fixture()
+        try {
+            f.manager.saveState(f.web)
+            val previous = requireNotNull(f.tab.previewForDisplay())
+            val version = f.tab.thumbnailVersion
+            f.web.duringDraw = { ThumbnailReuseSignals.invalidateDocument(f.web) }
+            f.manager.saveState(f.web)
+            assertSame(previous, f.tab.previewForDisplay())
+            assertEquals(version, f.tab.thumbnailVersion)
+            f.web.duringDraw = {
+                f.web.location = "https://example.test/new"
+                f.tab.url = "https://example.test/new"
+            }
+            f.manager.saveState(f.web)
+            assertSame(previous, f.tab.thumbnail)
+            assertNull(f.tab.previewForDisplay())
+            assertEquals(version, f.tab.thumbnailVersion)
+        } finally { f.close() }
+    }
+
+    @Test fun privatePreviewStaysInMemoryAndIsNeverPersisted() {
         assumeTrue(ThumbnailReuseTrial.ENABLED)
         val f = fixture(privateMode = true)
         try {
             assertTrue(f.tab.isPrivate)
-            val start1 = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            assertTrue(eventsSince(f, start1).contains("Summit thumbnail reuse miss private"))
-            assertNull(f.tab.readingPosition)
-            assertNull(f.tab.thumbnailReuseSlot.key)
+            f.manager.saveStateForGrid(f.web)
+            assertEquals(0, f.web.drawCalls)
+            assertNull(f.tab.previewForDisplay())
+            f.manager.saveState(f.web)
+            val bitmap = requireNotNull(f.tab.previewForDisplay())
+            val start = f.tracer.events.size
+            f.manager.saveStateForGrid(f.web)
+            assertSame(bitmap, f.tab.previewForDisplay())
+            assertNoCapture(eventsSince(f, start))
             assertEquals(1, f.web.drawCalls)
-            val first = requireNotNull(f.tab.thumbnail)
-            val firstVersion = f.tab.thumbnailVersion
-
-            val start2 = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            assertTrue(eventsSince(f, start2).contains("Summit thumbnail reuse miss private"))
-            assertFalse(eventsSince(f, start2).contains("Summit thumbnail reuse hit"))
-            assertNull(f.tab.thumbnailReuseSlot.key)
-            assertEquals(2, f.web.drawCalls)
-            assertNotSame(first, f.tab.thumbnail)
-            assertTrue(f.tab.thumbnailVersion > firstVersion)
-            assertEquals(2, f.listenerCalls)
             assertNull(f.tab.readingPosition)
-            assertEquals(0, f.tracer.depth)
-        } finally {
-            f.close()
-        }
+            assertTrue(f.manager.snapshotForPersistence().tabs.none { it.id == f.tab.id || it.thumbnail === bitmap })
+        } finally { f.close() }
     }
 
-    @Test
-    fun trialOnRestoredThumbnailWithoutKeyIsReplacedBeforeAnyHit() {
+    @Test fun diskRestoredPreviewHitsBeforeFirstNewCaptureEvenIfCold() {
         assumeTrue(ThumbnailReuseTrial.ENABLED)
         val url = ThumbnailReusePolicy.STATIC_FIXTURE_URL
-        val restoredBitmap = Bitmap.createBitmap(180, 270, Bitmap.Config.RGB_565)
-        restoredBitmap.eraseColor(android.graphics.Color.MAGENTA)
-        val f = fixture(restored = listOf(
-            PersistedTab(
-                id = 42L,
-                url = url,
-                title = "Restored",
-                isActive = true,
-                thumbnail = restoredBitmap,
-                thumbnailUrl = url,
-                thumbnailVersion = 77L,
-                readingPosition = TabReadingPosition(url, 4, 8)
-            )
-        ))
+        val bitmap = Bitmap.createBitmap(180, 270, Bitmap.Config.RGB_565)
+        val f = fixture(restored = listOf(PersistedTab(
+            id = 42L, url = url, title = "Restored", isActive = true,
+            thumbnail = bitmap, thumbnailUrl = url, thumbnailVersion = 77L
+        )))
         try {
-            assertSame(restoredBitmap, f.tab.thumbnail)
+            f.web.progressValue = 10
+            f.web.location = "about:blank"
             assertNull(f.tab.thumbnailReuseSlot.key)
+            assertSame(bitmap, f.tab.previewForDisplay())
             val start = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            val events = eventsSince(f, start)
-            assertTrue(events.contains("Summit thumbnail reuse miss no key"))
+            f.manager.saveStateForGrid(f.web, captureContent = false)
+            assertTrue(eventsSince(f, start).contains("Summit thumbnail reuse hit"))
+            assertNoCapture(eventsSince(f, start))
+            assertEquals(0, f.web.drawCalls)
+            assertSame(bitmap, f.tab.previewForDisplay())
+            assertEquals(77L, f.tab.thumbnailVersion)
+            f.web.location = url
+            f.web.progressValue = 100
+            f.manager.saveState(f.web)
             assertEquals(1, f.web.drawCalls)
-            assertEquals(1, f.listenerCalls)
-            assertNotSame(restoredBitmap, f.tab.thumbnail)
-            assertTrue(f.tab.thumbnailVersion > 77L)
-            assertNotNull(f.tab.thumbnailReuseSlot.key)
-            val firstBitmap = requireNotNull(f.tab.thumbnail)
-            val version = f.tab.thumbnailVersion
-            assertTrue(f.web.scrollX == 0 && f.web.scrollY == 0)
-            assertEquals(TabReadingPosition(url, 0, 0), f.tab.readingPosition)
+            assertNotSame(bitmap, f.tab.previewForDisplay())
+        } finally { f.close() }
+    }
 
-            val startHit = f.tracer.events.size
-            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
-            assertTrue(eventsSince(f, startHit).contains("Summit thumbnail reuse hit"))
-            assertEquals(1, f.web.drawCalls)
-            assertEquals(2, f.listenerCalls)
-            assertSame(firstBitmap, f.tab.thumbnail)
-            assertEquals(version, f.tab.thumbnailVersion)
-            assertEquals(0, f.tracer.depth)
-        } finally {
-            f.close()
-        }
+    @Test fun unownedViewCannotOverwriteAnotherTabsPreview() {
+        assumeTrue(ThumbnailReuseTrial.ENABLED)
+        val f = fixture()
+        try {
+            f.manager.saveState(f.web)
+            val bitmap = requireNotNull(f.tab.previewForDisplay())
+            val foreign = FakePage(f.activity)
+            try {
+                foreign.location = f.tab.url
+                f.manager.refreshThumbnail(foreign)
+                assertSame(bitmap, f.tab.previewForDisplay())
+                assertEquals(0, foreign.drawCalls)
+            } finally { foreign.destroy() }
+        } finally { f.close() }
     }
 
     @Test

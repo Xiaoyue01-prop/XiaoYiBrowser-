@@ -39,11 +39,8 @@ val releaseKeyPassword = releaseSigningValue("SUMMIT_RELEASE_KEY_PASSWORD")
 // Explicit local opt-in only. Keep variant artifacts and signing separate.
 val menuTabsTrial = providers.gradleProperty("summitMenuTabsTrial").orNull == "true"
 if (menuTabsTrial) layout.buildDirectory.set(layout.projectDirectory.dir("build-menu-tabs-trial"))
-// R3.2 fixture thumbnail reuse trial: debug opt-in; release keeps the existing ON fixture path.
+// R3.2 thumbnail reuse trial: debug-only opt-in. Release always compiles the OFF source set.
 val thumbnailReuseTrial = providers.gradleProperty("summitThumbnailReuseTrial").orNull == "true"
-// R3.3 real-web thumbnail reuse trial: separately opt-in, default OFF for debug and release.
-val realWebThumbnailReuseTrial =
-    providers.gradleProperty("summitRealWebThumbnailReuseTrial").orNull == "true"
 val releaseSigningConfigured = !menuTabsTrial && listOf(releaseKeystorePath, releaseKeystorePassword,
     releaseKeyAlias, releaseKeyPassword).all { it != null }
 
@@ -147,18 +144,10 @@ android {
         getByName("debug").java.srcDir(
             if (thumbnailReuseTrial) "src/thumbnailReuseTrial/java" else "src/withoutThumbnailReuseTrial/java"
         )
-        getByName("debug").java.srcDir(
-            if (thumbnailReuseTrial && realWebThumbnailReuseTrial) "src/realWebThumbnailReuseTrial/java"
-            else "src/withoutRealWebThumbnailReuseTrial/java"
-        )
         getByName("release").java.srcDir(
             if (menuTabsTrial) "src/menuTabsTrial/java" else "src/withoutMenuTabs/java"
         )
         getByName("release").java.srcDir("src/thumbnailReuseTrial/java")
-        getByName("release").java.srcDir(
-            if (realWebThumbnailReuseTrial) "src/realWebThumbnailReuseTrial/java"
-            else "src/withoutRealWebThumbnailReuseTrial/java"
-        )
     }
 
     buildTypes {

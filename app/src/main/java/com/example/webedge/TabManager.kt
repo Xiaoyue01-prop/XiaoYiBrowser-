@@ -117,9 +117,14 @@ class TabManager(
             return true
         }
 
+        /** A representative screenshot, not evidence of current pixels. Never show a different URL. */
+        internal fun previewForDisplay(): Bitmap? = thumbnail?.takeIf {
+            !it.isRecycled && url.isNotBlank() && thumbnailUrl == url
+        }
+
         /** Finished preview pixels can be read by the writer or another restored Activity. */
         internal fun sharePreview(): Bitmap? {
-            val preview = thumbnail?.takeUnless { it.isRecycled } ?: return null
+            val preview = previewForDisplay() ?: return null
             if (publishedPreview?.get() !== preview) publishedPreview = WeakReference(preview)
             return preview
         }
@@ -313,7 +318,7 @@ class TabManager(
     }
 
     /** Chỉ xuất metadata tab thường. Không URL/thumbnail/tab riêng tư nào được ghi xuống Store. */
-    fun exportTabs(): List<PersistedTab> = normalTabs.map { exportTab(it, it.thumbnail?.takeUnless { b -> b.isRecycled }) }
+    fun exportTabs(): List<PersistedTab> = normalTabs.map { exportTab(it, it.previewForDisplay()) }
 
     internal fun snapshotForPersistence(): TabSnapshot {
         val first = (normalTabs.size - TabSnapshot.LIMIT).coerceAtLeast(0)
@@ -321,19 +326,22 @@ class TabManager(
         return TabSnapshot(entries, exportGroups())
     }
 
-    private fun exportTab(it: Tab, thumbnail: Bitmap?): PersistedTab =
-        PersistedTab(
+    private fun exportTab(it: Tab, thumbnail: Bitmap?): PersistedTab {
+        val url = it.webView?.url ?: it.url
+        val preview = thumbnail?.takeIf { it2 -> !it2.isRecycled && it.thumbnailUrl == url && url.isNotBlank() }
+        return PersistedTab(
             id = it.id,
-            url = it.webView?.url ?: it.url,
+            url = url,
             title = it.webView?.title ?: it.title,
             isActive = it.isActive,
-            thumbnail = thumbnail,
+            thumbnail = preview,
             thumbnailUrl = it.thumbnailUrl.orEmpty(),
             thumbnailVersion = it.thumbnailVersion,
             desktop = it.desktop,
             groupId = it.groupId,
-            readingPosition = it.readingPosition?.takeIf { position -> position.url == (it.webView?.url ?: it.url) }
+            readingPosition = it.readingPosition?.takeIf { position -> position.url == url }
         )
+    }
 
     /** Khôi phục duy nhất vùng tab thường; phiên riêng tư luôn bắt đầu rỗng sau khi Activity khởi động lại. */
     fun restoreTabs(saved: List<PersistedTab>, savedGroups: List<Group> = emptyList(), sharedPreviews: Boolean = false) {
@@ -377,8 +385,8 @@ class TabManager(
                         url = item.url,
                         title = item.title.ifBlank { item.url.ifBlank { "Tab mới" } },
                         isActive = item.isActive,
-                        thumbnail = item.thumbnail,
-                        thumbnailUrl = item.thumbnailUrl.takeIf { it.isNotBlank() },
+                        thumbnail = item.thumbnail.takeIf { id == item.id && item.thumbnailUrl == item.url },
+                        thumbnailUrl = item.thumbnailUrl.takeIf { id == item.id && it.isNotBlank() && it == item.url },
                         thumbnailVersion = item.thumbnailVersion,
                         desktop = item.desktop,
                         // Tab cũ chưa có nhóm, hoặc nhóm đã mất, rơi về nhóm mặc định.
@@ -470,200 +478,87 @@ class TabManager(
 
     /** Lưu metadata và thumbnail của WebView trước khi rời tab. */
     fun saveState(web: WebView, withThumbnail: Boolean = true, captureContent: Boolean = true) {
-        saveStateInternal(web, withThumbnail, captureContent, gridCapture = false, darkTheme = false)
+        saveStateInternal(web, withThumbnail, captureContent, gridCapture = false)
     }
 
     /**
-     * Separate path used only when opening the tab grid. Other callers keep [saveState]
-     * and never participate in the R3.2 reuse trial.
+     * Grid-open uses a saved representative preview (including disk-restored images).
+     * No capture or visual freshness check is on the enabled grid-open path.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun saveStateForGrid(web: WebView, captureContent: Boolean = true, darkTheme: Boolean = false) {
-        saveStateInternal(web, withThumbnail = true, captureContent, gridCapture = true, darkTheme = darkTheme)
+        saveStateInternal(web, withThumbnail = true, captureContent, gridCapture = true)
     }
 
     private fun saveStateInternal(
         web: WebView,
         withThumbnail: Boolean,
         captureContent: Boolean,
-        gridCapture: Boolean,
-        darkTheme: Boolean
+        gridCapture: Boolean
     ) {
         val tab = getForWebView(web) ?: return
         browserStartupTrace(tracer, "Summit capture active tab") {
-            tab.url = web.url ?: tab.url
-            tab.title = web.title ?: tab.title
+            // During a cold handoff, preserve the restored target URL instead of
+            // replacing it with the previous/blank provisional WebView document.
+            if (!gridCapture || !ThumbnailReuseTrial.ENABLED || captureContent || tab.url.isBlank()) {
+                tab.updatePageMetadata(web.url.orEmpty(), web.title.orEmpty())
+            }
             if (captureContent) {
                 if (tab.url.isNotBlank() && !tab.isPrivate) {
                     tab.readingPosition = TabReadingPosition(tab.url, web.scrollX.coerceAtLeast(0), web.scrollY.coerceAtLeast(0))
                 }
                 if (withThumbnail) {
-                    if (gridCapture) captureGridThumbnail(tab, web, captureContent = true, darkTheme = darkTheme)
+                    if (gridCapture) captureGridThumbnail(tab, web, captureContent = true)
                     else captureThumbnail(tab, web)
                 }
             } else if (withThumbnail && gridCapture) {
-                // Keep the old path (no capture when captureContent is false) while
-                // reporting the grid reuse miss reason in the debug trial.
-                captureGridThumbnail(tab, web, captureContent = false, darkTheme = darkTheme)
+                // A loading page may still display its own saved representative image.
+                captureGridThumbnail(tab, web, captureContent = false)
             }
         }
         listener?.invoke()
     }
 
-    /** Chụp lại thumbnail ngay lúc trang đang nằm yên trên màn hình. */
+    /** Swipe obtains its snapshot while the old page is still fully visible. */
     fun refreshThumbnail(web: WebView) {
-        val tab = getForWebView(web) ?: getActive() ?: return
+        val tab = getForWebView(web) ?: return
+        if (web.progress < 100 || !web.isShown || !web.isAttachedToWindow) return
         captureThumbnail(tab, web)
     }
 
-    private fun captureGridThumbnail(tab: Tab, web: WebView, captureContent: Boolean, darkTheme: Boolean) {
+    private fun captureGridThumbnail(tab: Tab, web: WebView, captureContent: Boolean) {
         if (!ThumbnailReuseTrial.ENABLED) {
             if (captureContent) captureThumbnail(tab, web)
             return
         }
-        if (!captureContent) {
-            // Only the withThumbnail && captureContent grid branch evaluates reuse.
-            // The legacy path does not capture here; report the blocked grid attempt
-            // truthfully without creating a thumbnail or a key.
-            ThumbnailReuseMarkers.miss(tracer, MissReason.PAGE_NOT_READY) {
-                tab.thumbnailReuseSlot.invalidate(MissReason.PAGE_NOT_READY)
+        // An old but correctly owned preview is the intended result, even after process
+        // death, reload, scroll or dynamic website changes. Misses use opaque UI fallback.
+        if (tab.previewForDisplay() != null) {
+            ThumbnailReuseMarkers.hit(tracer) { }
+        } else {
+            val reason = when {
+                tab.thumbnail == null -> MissReason.THUMBNAIL_MISSING
+                tab.thumbnail?.isRecycled == true -> MissReason.THUMBNAIL_RECYCLED
+                else -> MissReason.DOCUMENT_CHANGED
             }
-            return
-        }
-        val evidence = thumbnailReuseEvidence(tab, web, darkTheme)
-        val decision = ThumbnailReusePolicy.decide(tab.thumbnailReuseSlot.key, evidence)
-        if (decision is ThumbnailReusePolicy.Decision.Hit) {
-            var confirmed = false
-            ThumbnailReuseMarkers.hit(tracer) {
-                confirmed = ThumbnailReusePolicy.decide(tab.thumbnailReuseSlot.key, evidence) is
-                    ThumbnailReusePolicy.Decision.Hit
-            }
-            if (confirmed) return
-        }
-        val missReason = (decision as? ThumbnailReusePolicy.Decision.Miss)?.reason ?: MissReason.STATE_CHANGED
-        ThumbnailReuseMarkers.miss(tracer, missReason) {
-            val slot = tab.thumbnailReuseSlot
-            slot.clear(missReason)
-            val captureRevision = slot.revision
-            val published = captureThumbnail(tab, web, gridCapture = true)
-            // Any clear/invalidate during web.draw is a pending invalidation:
-            // keep its reason and never overwrite it with a fresh key.
-            if (slot.revision == captureRevision) {
-                if (!published) {
-                    slot.clear(MissReason.CAPTURE_FAILED)
-                    ThumbnailReuseMarkers.recordFailed(tracer, MissReason.CAPTURE_FAILED) { }
-                } else {
-                    val after = thumbnailReuseEvidence(tab, web, darkTheme)
-                    val stable = sameCaptureState(evidence, after)
-                    val key = if (stable) ThumbnailReusePolicy.keyFor(after) else null
-                    if (key != null) {
-                        slot.record(key)
-                    } else {
-                        val blockReason = ThumbnailReusePolicy.recordBlockReason(after)
-                        val reason = when {
-                            !stable -> blockReason ?: MissReason.STATE_CHANGED
-                            else -> blockReason ?: MissReason.NO_KEY
-                        }
-                        slot.clear(reason)
-                        ThumbnailReuseMarkers.recordFailed(tracer, reason) { }
-                    }
-                }
-            } else {
-                ThumbnailReuseMarkers.invalidated(
-                    tracer,
-                    tab.thumbnailReuseSlot.invalidatedReason
-                        ?: tab.thumbnailReuseSlot.clearedReason
-                        ?: MissReason.STATE_CHANGED
-                ) { }
-            }
+            ThumbnailReuseMarkers.miss(tracer, reason) { }
         }
     }
 
-    private fun thumbnailReuseEvidence(
-        tab: Tab,
-        web: WebView,
-        darkTheme: Boolean
-    ): ThumbnailReusePolicy.Evidence {
-        val signals = ThumbnailReuseSignals.snapshot(web)
-        val currentUrl = web.url
-        val metrics = web.resources.displayMetrics
-        val width = web.width
-        val height = web.height
-        val expected = ThumbnailReusePolicy.targetSize(width, height, metrics.density)
-        val thumbnail = tab.thumbnail
-        val recycled = thumbnail?.isRecycled == true
-        val usable = thumbnail?.takeUnless { it.isRecycled }
-        val liveScale = runCatching { web.scale }.getOrNull()
-        val scaleBits = if (liveScale != null && liveScale.isFinite() && liveScale > 0f) {
-            liveScale.toRawBits()
-        } else signals?.scaleBits ?: 0
-        val textZoom = runCatching { web.settings.textZoom }.getOrDefault(TextZoomController.DEFAULT)
-        val pageReady = runCatching { web.progress >= 100 }.getOrDefault(false)
-        return ThumbnailReusePolicy.Evidence(
-            enabled = ThumbnailReuseTrial.ENABLED,
-            isPrivate = tab.isPrivate,
-            tabId = tab.id,
-            currentUrl = currentUrl,
-            tabUrl = tab.url,
-            viewToken = signals?.viewToken,
-            documentGeneration = signals?.documentGeneration ?: 0L,
-            displayRevision = signals?.displayRevision ?: 0L,
-            publishToken = tab.thumbnailPublishToken,
-            thumbnailPresent = thumbnail != null,
-            thumbnailRecycled = recycled,
-            thumbnailSamePublish = usable != null && tab.isPublishedThumbnail(usable),
-            thumbnailWidth = usable?.width ?: 0,
-            thumbnailHeight = usable?.height ?: 0,
-            thumbnailVersion = tab.thumbnailVersion,
-            thumbnailUrl = tab.thumbnailUrl,
-            scrollX = web.scrollX,
-            scrollY = web.scrollY,
-            viewportWidth = width,
-            viewportHeight = height,
-            expectedWidth = expected?.width ?: 0,
-            expectedHeight = expected?.height ?: 0,
-            scaleBits = scaleBits,
-            textZoom = textZoom,
-            densityDpi = metrics.densityDpi,
-            desktop = tab.desktop,
-            darkTheme = darkTheme,
-            foreground = thumbnailReuseForeground,
-            pageReady = pageReady,
-            viewAttached = web.isAttachedToWindow,
-            viewShown = web.isShown,
-            realWebTrialEnabled = RealWebThumbnailReuseTrial.ENABLED,
-            realWebState = signals?.realWebState
-                ?: ThumbnailReusePolicy.RealWebStability.UNKNOWN,
-            clearedReason = tab.thumbnailReuseSlot.clearedReason
-        )
-    }
-
-    private fun sameCaptureState(
-        before: ThumbnailReusePolicy.Evidence,
-        after: ThumbnailReusePolicy.Evidence
-    ): Boolean =
-        before.enabled == after.enabled && before.isPrivate == after.isPrivate &&
-            before.tabId == after.tabId && before.currentUrl == after.currentUrl &&
-            before.tabUrl == after.tabUrl && before.viewToken == after.viewToken &&
-            before.documentGeneration == after.documentGeneration &&
-            before.displayRevision == after.displayRevision &&
-            before.scrollX == after.scrollX && before.scrollY == after.scrollY &&
-            before.viewportWidth == after.viewportWidth && before.viewportHeight == after.viewportHeight &&
-            before.expectedWidth == after.expectedWidth && before.expectedHeight == after.expectedHeight &&
-            before.scaleBits == after.scaleBits && before.textZoom == after.textZoom &&
-            before.densityDpi == after.densityDpi && before.desktop == after.desktop &&
-            before.darkTheme == after.darkTheme && before.foreground == after.foreground &&
-            before.pageReady == after.pageReady && before.viewAttached == after.viewAttached &&
-            before.viewShown == after.viewShown &&
-            before.realWebTrialEnabled == after.realWebTrialEnabled &&
-            before.realWebState == after.realWebState
-
-    private fun captureThumbnail(tab: Tab, web: WebView, gridCapture: Boolean = false): Boolean =
+    private fun captureThumbnail(tab: Tab, web: WebView): Boolean =
         browserStartupTrace(tracer, "Summit capture thumbnail") {
+            var pending: Bitmap? = null
             try {
+                val sourceUrl = web.url?.takeIf { it.isNotBlank() && it == tab.url }
+                    ?: return@browserStartupTrace false
+                if (tab.webView !== web || !owns(tab) || !web.isAttachedToWindow || !web.isShown) {
+                    return@browserStartupTrace false
+                }
+                val originalSignals = ThumbnailReuseSignals.snapshot(web)
                 val w = web.width
                 val h = web.height
                 if (w <= 0 || h <= 0) {
-                    if (ThumbnailReuseTrial.ENABLED && !gridCapture) {
+                    if (ThumbnailReuseTrial.ENABLED) {
                         tab.clearThumbnailReuseKey(MissReason.CAPTURE_FAILED)
                     }
                     return@browserStartupTrace false
@@ -673,6 +568,7 @@ class TabManager(
                 val scaled = browserStartupTrace(tracer, "Summit allocate thumbnail bitmap") {
                     Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.RGB_565)
                 }
+                pending = scaled
                 val canvas = Canvas(scaled)
                 canvas.drawColor(Color.WHITE)
                 canvas.scale(targetWidth.toFloat() / w, targetHeight.toFloat() / h)
@@ -680,49 +576,37 @@ class TabManager(
                 browserStartupTrace(tracer, "Summit thumbnail web.draw") {
                     web.draw(canvas)
                 }
+                // Never label pixels from another document or removed/replaced owner as current.
+                val currentSignals = ThumbnailReuseSignals.snapshot(web)
+                if (!owns(tab) || tab.webView !== web || tab.url != sourceUrl || web.url != sourceUrl ||
+                    currentSignals?.viewToken != originalSignals?.viewToken ||
+                    currentSignals?.documentGeneration != originalSignals?.documentGeneration) {
+                    return@browserStartupTrace false
+                }
                 // A visible tab card may still own the preceding bitmap until the next layout.
                 browserStartupTrace(tracer, "Summit publish thumbnail") {
                     tab.thumbnail = scaled
-                    tab.thumbnailUrl = tab.url
+                    pending = null
+                    tab.thumbnailUrl = sourceUrl
                     tab.thumbnailVersion = maxOf(System.currentTimeMillis(), tab.thumbnailVersion + 1L)
                     if (ThumbnailReuseTrial.ENABLED) {
                         tab.markThumbnailPublished(scaled, nextThumbnailPublishToken())
                     }
                 }
-                if (ThumbnailReuseTrial.ENABLED && !gridCapture) {
+                if (ThumbnailReuseTrial.ENABLED) {
                     tab.clearThumbnailReuseKey(MissReason.THUMBNAIL_CHANGED)
                 }
                 true
             } catch (e: Exception) {
                 Log.w(TAG, "Không chụp được thumbnail", e)
-                if (ThumbnailReuseTrial.ENABLED && !gridCapture) {
+                if (ThumbnailReuseTrial.ENABLED) {
                     tab.clearThumbnailReuseKey(MissReason.CAPTURE_FAILED)
                 }
                 false
+            } finally {
+                pending?.takeUnless { it.isRecycled }?.recycle()
             }
         }
-
-    /** Authenticated real-web observer transition. Invalidates any stored key and never trusts unknown callbacks. */
-    fun onRealWebSignal(
-        view: WebView,
-        token: String,
-        code: Int,
-        nonce: String? = null
-    ): String? {
-        if (!ThumbnailReuseTrial.ENABLED || !RealWebThumbnailReuseTrial.ENABLED) return null
-        val tab = getForWebView(view) ?: return null
-        if (tab.isPrivate) return null
-        val transition = ThumbnailReuseSignals.onRealWebMessage(view, token, code, nonce)
-        if (transition.changed) {
-            val reason = transition.reason
-            if (reason != null) {
-                if (tab.thumbnailReuseSlot.invalidate(reason)) {
-                    ThumbnailReuseMarkers.invalidated(tracer, reason) { }
-                }
-            }
-        }
-        return transition.challengeNonce
-    }
 
     /** Foreground loss invalidates every in-RAM reuse key. */
     internal fun setForeground(foreground: Boolean) {
@@ -730,38 +614,26 @@ class TabManager(
         if (thumbnailReuseForeground == foreground) return
         thumbnailReuseForeground = foreground
         if (!foreground) {
-            var invalidated = false
             getAll().forEach { tab ->
-                if (tab.thumbnailReuseSlot.invalidate(MissReason.FOREGROUND_LOST)) invalidated = true
+                tab.invalidateThumbnailReuseKey(MissReason.FOREGROUND_LOST)
                 tab.webView?.let { view -> ThumbnailReuseSignals.invalidateDisplay(view) }
             }
-            if (invalidated) ThumbnailReuseMarkers.invalidated(tracer, MissReason.FOREGROUND_LOST) { }
         }
     }
 
     internal fun invalidateAllThumbnailReuseDisplay() {
         if (!ThumbnailReuseTrial.ENABLED) return
-        var invalidated = false
         getAll().forEach { tab ->
-            if (tab.thumbnailReuseSlot.invalidate(MissReason.DISPLAY_CHANGED)) invalidated = true
+            tab.invalidateThumbnailReuseKey(MissReason.DISPLAY_CHANGED)
             tab.webView?.let { view -> ThumbnailReuseSignals.invalidateDisplay(view) }
         }
-        if (invalidated) ThumbnailReuseMarkers.invalidated(tracer, MissReason.DISPLAY_CHANGED) { }
     }
 
-    fun updateForWebView(
-        web: WebView,
-        url: String,
-        title: String,
-        documentBoundary: Boolean = true,
-        resetRealWeb: Boolean = documentBoundary
-    ) {
+    fun updateForWebView(web: WebView, url: String, title: String, documentBoundary: Boolean = true) {
         val tab = getForWebView(web) ?: return
         if (ThumbnailReuseTrial.ENABLED && documentBoundary) {
-            ThumbnailReuseSignals.invalidateDocument(web, resetRealWeb)
-            if (tab.thumbnailReuseSlot.invalidate(MissReason.DOCUMENT_CHANGED)) {
-                ThumbnailReuseMarkers.invalidated(tracer, MissReason.DOCUMENT_CHANGED) { }
-            }
+            ThumbnailReuseSignals.invalidateDocument(web)
+            tab.invalidateThumbnailReuseKey(MissReason.DOCUMENT_CHANGED)
         }
         val metadataChanged = tab.updatePageMetadata(url, title)
         // A reload can replace a document under the same URL and title.

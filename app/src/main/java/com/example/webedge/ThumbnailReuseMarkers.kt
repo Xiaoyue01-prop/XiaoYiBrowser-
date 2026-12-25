@@ -47,64 +47,6 @@ internal object ThumbnailReuseMarkers {
             ThumbnailReusePolicy.MissReason.THUMBNAIL_CHANGED -> browserStartupTrace(tracer, "Summit thumbnail reuse miss thumbnail changed") { block() }
             ThumbnailReusePolicy.MissReason.BITMAP_SIZE_CHANGED -> browserStartupTrace(tracer, "Summit thumbnail reuse miss bitmap size changed") { block() }
             ThumbnailReusePolicy.MissReason.CAPTURE_FAILED -> browserStartupTrace(tracer, "Summit thumbnail reuse miss capture failed") { block() }
-            ThumbnailReusePolicy.MissReason.REAL_WEB_UNVERIFIED -> browserStartupTrace(tracer, "Summit thumbnail reuse miss real web unverified") { block() }
-            ThumbnailReusePolicy.MissReason.REAL_WEB_UNSUPPORTED -> browserStartupTrace(tracer, "Summit thumbnail reuse miss real web unsupported") { block() }
-            ThumbnailReusePolicy.MissReason.REAL_WEB_CHANGED -> browserStartupTrace(tracer, "Summit thumbnail reuse miss real web changed") { block() }
         }
-    }
-
-    /** Explains why a successful capture could not be recorded, including the canonical no-key case. */
-    inline fun recordFailed(
-        tracer: BrowserStartupTracer,
-        reason: ThumbnailReusePolicy.MissReason,
-        crossinline block: () -> Unit
-    ) {
-        if (!ThumbnailReuseTrial.ENABLED) {
-            block()
-            return
-        }
-        browserStartupTrace(tracer, recordFailedMarker(reason)) { block() }
-    }
-
-    internal fun recordFailedMarker(reason: ThumbnailReusePolicy.MissReason): String = when (reason) {
-        ThumbnailReusePolicy.MissReason.NO_KEY -> "Summit thumbnail reuse record failed no key"
-        ThumbnailReusePolicy.MissReason.PRIVATE_TAB -> "Summit thumbnail reuse record failed private"
-        ThumbnailReusePolicy.MissReason.URL_NOT_ALLOWED -> "Summit thumbnail reuse record failed url not allowed"
-        ThumbnailReusePolicy.MissReason.REAL_WEB_UNVERIFIED -> "Summit thumbnail reuse record failed real web unverified"
-        ThumbnailReusePolicy.MissReason.REAL_WEB_UNSUPPORTED -> "Summit thumbnail reuse record failed real web unsupported"
-        ThumbnailReusePolicy.MissReason.REAL_WEB_CHANGED -> "Summit thumbnail reuse record failed real web changed"
-        ThumbnailReusePolicy.MissReason.THUMBNAIL_MISSING,
-        ThumbnailReusePolicy.MissReason.THUMBNAIL_RECYCLED,
-        ThumbnailReusePolicy.MissReason.THUMBNAIL_CHANGED -> "Summit thumbnail reuse record failed thumbnail changed"
-        ThumbnailReusePolicy.MissReason.BITMAP_SIZE_CHANGED -> "Summit thumbnail reuse record failed bitmap size changed"
-        ThumbnailReusePolicy.MissReason.CAPTURE_FAILED -> "Summit thumbnail reuse record failed capture failed"
-        else -> "Summit thumbnail reuse record failed state changed"
-    }
-
-    /** Explains a key invalidation/coalesced state transition without exposing page data. */
-    inline fun invalidated(
-        tracer: BrowserStartupTracer,
-        reason: ThumbnailReusePolicy.MissReason,
-        crossinline block: () -> Unit
-    ) {
-        if (!ThumbnailReuseTrial.ENABLED) {
-            block()
-            return
-        }
-        browserStartupTrace(tracer, invalidatedMarker(reason)) { block() }
-    }
-
-    internal fun invalidatedMarker(reason: ThumbnailReusePolicy.MissReason): String = when (reason) {
-        ThumbnailReusePolicy.MissReason.REAL_WEB_CHANGED -> "Summit thumbnail reuse invalidated real web changed"
-        ThumbnailReusePolicy.MissReason.REAL_WEB_UNSUPPORTED -> "Summit thumbnail reuse invalidated real web unsupported"
-        ThumbnailReusePolicy.MissReason.REAL_WEB_UNVERIFIED -> "Summit thumbnail reuse invalidated real web unverified"
-        ThumbnailReusePolicy.MissReason.DOCUMENT_CHANGED -> "Summit thumbnail reuse invalidated document changed"
-        ThumbnailReusePolicy.MissReason.DISPLAY_CHANGED -> "Summit thumbnail reuse invalidated display changed"
-        ThumbnailReusePolicy.MissReason.FOREGROUND_LOST -> "Summit thumbnail reuse invalidated foreground lost"
-        ThumbnailReusePolicy.MissReason.VIEW_CHANGED -> "Summit thumbnail reuse invalidated view changed"
-        ThumbnailReusePolicy.MissReason.THUMBNAIL_CHANGED,
-        ThumbnailReusePolicy.MissReason.THUMBNAIL_MISSING,
-        ThumbnailReusePolicy.MissReason.THUMBNAIL_RECYCLED -> "Summit thumbnail reuse invalidated thumbnail changed"
-        else -> "Summit thumbnail reuse invalidated state changed"
     }
 }

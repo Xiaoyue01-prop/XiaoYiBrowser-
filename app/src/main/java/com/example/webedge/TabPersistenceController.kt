@@ -52,7 +52,12 @@ class TabPersistenceController(
     /** Flushes the UI debounce. Durability follows on the writer, independent of this Activity. */
     fun enqueueActiveTabSave(webView: WebView, captureContent: Boolean = true) {
         if (closed) return
-        captureActiveTab(webView, captureContent = captureContent)
+        // On app backgrounding keep the existing preview. A first, missing regular
+        // preview may be captured once; never redraw it merely to flush the writer.
+        val tab = tabManager.getForWebView(webView)
+        val needsInitialPreview = tab != null && !tab.isPrivate && tab.previewForDisplay() == null
+        captureActiveTab(webView, withThumbnail = !ThumbnailReuseTrial.ENABLED || needsInitialPreview,
+            captureContent = captureContent)
         browserStartupTrace("Summit enqueue active tab save") {
             handler.removeCallbacks(saveRunnable)
             submitSnapshot()

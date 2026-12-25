@@ -63,7 +63,8 @@ class TabSwitcherController(
         private val title = owner.title
         private val url = owner.url
         private val active = owner.isActive
-        private val image = owner.thumbnail?.takeUnless { it.isRecycled }
+        private val image = owner.previewForDisplay()
+        lateinit var previewContent: FrameLayout
         lateinit var closeButton: ImageView
         var selectionDot: FrameLayout? = null
         var pendingEnter: Runnable? = null
@@ -71,7 +72,7 @@ class TabSwitcherController(
         fun matches(tab: TabManager.Tab, height: Int, displayUrl: String): Boolean =
             owner === tab && tab.title == title && tab.url == url && tab.isActive == active &&
                 height == previewHeight && shownUrl == displayUrl &&
-                image === tab.thumbnail?.takeUnless { it.isRecycled }
+                image === tab.previewForDisplay()
 
         fun cancelEnter() {
             pendingEnter?.let { removeCallbacks(it) }
@@ -335,7 +336,7 @@ class TabSwitcherController(
             onOverlayClosed()
         }
 
-        // Chụp lại tab hiện tại ngay lúc mở lưới, không để thumbnail của lần trước bị cũ.
+        // Save metadata, then use the tab’s existing representative preview; no WebView draw.
         captureActiveTab()
 
         val container = TouchWatchFrameLayout(activity).apply {
@@ -795,35 +796,18 @@ class TabSwitcherController(
                     clipToPadding = false
                 }
                 val previewContent = FrameLayout(activity).apply {
-                    background = GradientDrawable(
-                        GradientDrawable.Orientation.TL_BR,
-                        if (menuDark) intArrayOf(Color.rgb(69, 69, 71), Color.rgb(42, 42, 44))
-                        else intArrayOf(Color.WHITE, Color.rgb(229, 229, 232))
-                    ).apply { cornerRadius = dp(14).toFloat() }
+                    background = roundedDrawable(dp(14).toFloat(), GlassSystem.pageCardColor(menuTone))
                     clipToOutline = true
                 }
+                card.previewContent = previewContent
                 preview.addView(previewContent, FrameLayout.LayoutParams(-1, -1))
 
-                val thumbnail = tab.thumbnail
-                if (thumbnail != null && !thumbnail.isRecycled) {
+                val thumbnail = tab.previewForDisplay()
+                if (thumbnail != null) {
                     previewContent.addView(ImageView(activity).apply {
                         setImageBitmap(thumbnail)
                         scaleType = ImageView.ScaleType.CENTER_CROP
                         setBackgroundColor(Color.TRANSPARENT)
-                    }, FrameLayout.LayoutParams(-1, -1))
-                } else {
-                    val domain = runCatching { Uri.parse(tab.url).host?.removePrefix("www.") ?: "S" }.getOrDefault("S")
-                    val hue = (tab.url.hashCode() and 0xFF) % 360
-                    val dark = menuDark
-                    val saturation = if (dark) 0.5f else 0.6f
-                    val luminance = if (dark) 0.6f else 0.45f
-                    val markColor = Color.HSVToColor(floatArrayOf(hue.toFloat(), saturation, luminance))
-                    previewContent.addView(TextView(activity).apply {
-                        text = domain.take(1).uppercase()
-                        textSize = 42f
-                        setTypeface(null, android.graphics.Typeface.BOLD)
-                        setTextColor(markColor)
-                        gravity = Gravity.CENTER
                     }, FrameLayout.LayoutParams(-1, -1))
                 }
 
@@ -1811,6 +1795,7 @@ class TabSwitcherController(
             (addButton.getChildAt(0) as? BlurView)?.background = ovalDrawable(addFill)
             cardViews.values.forEach { card ->
                 (card.background as? GradientDrawable)?.setColor(GlassSystem.pageCardColor(tone))
+                (card.previewContent.background as? GradientDrawable)?.setColor(GlassSystem.pageCardColor(tone))
                 for (i in 0 until card.childCount) {
                     val child = card.getChildAt(i)
                     if (child is TextView) {
