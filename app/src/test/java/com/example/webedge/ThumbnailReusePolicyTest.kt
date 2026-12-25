@@ -280,7 +280,8 @@ class ThumbnailReusePolicyTest {
         slot.record(key(before))
         // Swipe/refresh publishes another bitmap and increments version/publish token.
         slot.clear(MissReason.THUMBNAIL_CHANGED)
-        val after = evidence(publishToken = 6L, thumbnailVersion = 101L, thumbnailSamePublish = true)
+        val after = evidence(publishToken = 6L, thumbnailVersion = 101L, thumbnailSamePublish = true,
+            clearedReason = slot.clearedReason)
         assertEquals(Decision.Miss(MissReason.THUMBNAIL_CHANGED), ThumbnailReusePolicy.decide(slot.key, after))
         assertFalse(before.thumbnailVersion == after.thumbnailVersion)
     }
@@ -319,7 +320,7 @@ class ThumbnailReusePolicyTest {
         assertEquals(MissReason.CAPTURE_FAILED, slot.clearedReason)
         assertEquals(
             Decision.Miss(MissReason.CAPTURE_FAILED),
-            ThumbnailReusePolicy.decide(slot.key, evidence())
+            ThumbnailReusePolicy.decide(slot.key, evidence(clearedReason = slot.clearedReason))
         )
     }
 
@@ -334,7 +335,7 @@ class ThumbnailReusePolicyTest {
         assertEquals(MissReason.DOCUMENT_CHANGED, slot.clearedReason)
         assertEquals(
             Decision.Miss(MissReason.DOCUMENT_CHANGED),
-            ThumbnailReusePolicy.decide(slot.key, evidence())
+            ThumbnailReusePolicy.decide(slot.key, evidence(clearedReason = slot.clearedReason))
         )
         slot.clear(MissReason.THUMBNAIL_MISSING)
         assertEquals(MissReason.THUMBNAIL_MISSING, slot.clearedReason)
@@ -350,12 +351,12 @@ class ThumbnailReusePolicyTest {
         // as if the URL were still disallowed; there is simply no key.
         assertEquals(
             Decision.Miss(MissReason.NO_KEY),
-            ThumbnailReusePolicy.decide(slot.key, evidence())
+            ThumbnailReusePolicy.decide(slot.key, evidence(clearedReason = slot.clearedReason))
         )
         slot.clear(MissReason.SCROLL_CHANGED)
         assertEquals(
             Decision.Miss(MissReason.SCROLL_CHANGED),
-            ThumbnailReusePolicy.decide(slot.key, evidence())
+            ThumbnailReusePolicy.decide(slot.key, evidence(clearedReason = slot.clearedReason))
         )
     }
 

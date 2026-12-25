@@ -107,7 +107,20 @@ class ThumbnailReuseIntegrationTest {
             configureWebView = { _, _ -> }
         )
         f.web = f.lifecycle.attach(f.tab, f.host, null) as FakePage
+        val widthSpec = View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY)
+        val heightSpec = View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.EXACTLY)
+        f.host.measure(widthSpec, heightSpec)
+        f.host.layout(0, 0, 360, 540)
+        f.web.measure(widthSpec, heightSpec)
         f.web.layout(0, 0, 360, 540)
+        // Robolectric's WebView layout does not necessarily assign native bounds.
+        f.web.left = 0
+        f.web.top = 0
+        f.web.right = 360
+        f.web.bottom = 540
+        assertEquals("fixture width", 360, f.web.width)
+        assertEquals("fixture height", 540, f.web.height)
+        assertTrue("fixture density", f.web.resources.displayMetrics.density > 0f)
         f.web.visibility = View.VISIBLE
         f.web.location = ThumbnailReusePolicy.STATIC_FIXTURE_URL
         f.web.drawCalls = 0
