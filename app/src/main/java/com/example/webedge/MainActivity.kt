@@ -1474,9 +1474,6 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         WebMediaHub.bindRunner(mediaScriptRunner)
 
         store = browserStartupTrace("Summit open Store") { Store.get(this) }
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            browserStartupTrace("Summit preload site permissions") { store.sitePermissions.entries() }
-        }
         // Nền khởi động theo "Chế độ tối" của app, tránh nháy trắng trước khi trang chủ vẽ xong.
         window.setBackgroundDrawable(ColorDrawable(if (store.webDarkMode) 0xFF141416.toInt() else Color.WHITE))
         firstRunPermissions = FirstRunPermissions(this, store)
@@ -1576,6 +1573,23 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
         browserStartupTrace("Summit initial navigation") { loadStartPage(savedInstanceState) }
         requestHighRefreshRate()
+        // R4.3 trial: defer site-permissions vault preload until after tab restore and the first
+        // UI frame have committed so it does not contend with ProtectedRecords KeyMint unwrap.
+        val preloadSitePermissions = Runnable {
+            if (!isActivityDestroyed) {
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    browserStartupTrace("Summit preload site permissions") { store.sitePermissions.entries() }
+                }
+            }
+        }
+        androidx.core.view.OneShotPreDrawListener.add(root) {
+            val observer = root.viewTreeObserver
+            if (root.isHardwareAccelerated && observer.isAlive) {
+                observer.registerFrameCommitCallback(preloadSitePermissions)
+            } else {
+                root.post(preloadSitePermissions)
+            }
+        }
     }
 
     /** Dải mờ dần dưới thanh trạng thái và trên thanh địa chỉ. */
