@@ -5,7 +5,7 @@ package com.example.webedge
  * Markers are emitted only when the compile-time trial flag is enabled.
  * No page URL, title, tab id or bitmap content is ever passed to a marker.
  */
-internal object ThumbnailReuseTrace {
+internal object ThumbnailReuseMarkers {
     inline fun hit(tracer: BrowserStartupTracer, crossinline block: () -> Unit) {
         if (!ThumbnailReuseTrial.ENABLED) {
             block()

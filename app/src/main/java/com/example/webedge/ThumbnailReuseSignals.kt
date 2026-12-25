@@ -36,7 +36,7 @@ internal object ThumbnailReuseSignals {
     }
 
     private fun initialScaleBits(view: WebView): Int =
-        runCatching { Float.floatToRawIntBits(view.scale) }.getOrDefault(0)
+        runCatching { view.scale.toRawBits() }.getOrDefault(0)
 
     /** Registers a brand-new WebView session. A new view always gets a new token. */
     fun register(view: WebView): Snapshot {
@@ -62,7 +62,7 @@ internal object ThumbnailReuseSignals {
 
     fun onScaleChanged(view: WebView, newScale: Float) {
         val state = states[view] ?: return
-        state.scaleBits = Float.floatToRawIntBits(newScale)
+        state.scaleBits = newScale.toRawBits()
         state.displayRevision++
     }
 

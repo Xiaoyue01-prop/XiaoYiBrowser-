@@ -67,6 +67,7 @@ class ThumbnailReuseIntegrationTest {
         var progressValue: Int = 100
         var drawCalls: Int = 0
         var failDraw: Boolean = false
+        var duringDraw: (() -> Unit)? = null
 
         override fun getUrl(): String? = location
         override fun getTitle(): String? = pageTitle
@@ -74,6 +75,7 @@ class ThumbnailReuseIntegrationTest {
         override fun draw(canvas: Canvas) {
             if (failDraw) error("draw failed")
             drawCalls++
+            duringDraw?.invoke()
         }
     }
 
@@ -259,6 +261,51 @@ class ThumbnailReuseIntegrationTest {
     }
 
     @Test
+    fun trialOnInvalidationDuringCaptureIsKeptAndNeverOverwrittenByKeyRecord() {
+        assumeTrue(ThumbnailReuseTrial.ENABLED)
+        val f = fixture()
+        try {
+            f.web.duringDraw = {
+                f.tab.clearThumbnailReuseKey(ThumbnailReusePolicy.MissReason.DOCUMENT_CHANGED)
+            }
+            val start = f.tracer.events.size
+            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
+            assertTrue(eventsSince(f, start).contains("Summit thumbnail reuse miss no key"))
+            assertEquals(1, f.web.drawCalls)
+            assertEquals(1, f.listenerCalls)
+            assertNotNull(f.tab.thumbnail)
+            assertNull(f.tab.thumbnailReuseSlot.key)
+            assertEquals(
+                ThumbnailReusePolicy.MissReason.DOCUMENT_CHANGED,
+                f.tab.thumbnailReuseSlot.clearedReason
+            )
+
+            f.web.duringDraw = null
+            val startSecond = f.tracer.events.size
+            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
+            val secondEvents = eventsSince(f, startSecond)
+            assertTrue(secondEvents.contains("Summit thumbnail reuse miss document changed"))
+            assertTrue(secondEvents.contains("Summit publish thumbnail"))
+            assertEquals(2, f.web.drawCalls)
+            assertEquals(2, f.listenerCalls)
+            assertNotNull(f.tab.thumbnailReuseSlot.key)
+            val bitmap = f.tab.thumbnail
+            val version = f.tab.thumbnailVersion
+
+            val startThird = f.tracer.events.size
+            f.manager.saveStateForGrid(f.web, captureContent = true, darkTheme = false)
+            assertTrue(eventsSince(f, startThird).contains("Summit thumbnail reuse hit"))
+            assertSame(bitmap, f.tab.thumbnail)
+            assertEquals(version, f.tab.thumbnailVersion)
+            assertEquals(2, f.web.drawCalls)
+            assertEquals(3, f.listenerCalls)
+            assertEquals(0, f.tracer.depth)
+        } finally {
+            f.close()
+        }
+    }
+
+    @Test
     fun trialOnPrivateTabNeverReusesAndNeverRecordsKey() {
         assumeTrue(ThumbnailReuseTrial.ENABLED)
         val f = fixture(privateMode = true)
@@ -361,7 +408,7 @@ class ThumbnailReuseIntegrationTest {
 
             ThumbnailReuseSignals.onScaleChanged(first, 1.5f)
             val a3 = requireNotNull(ThumbnailReuseSignals.snapshot(first))
-            assertEquals(Float.floatToRawIntBits(1.5f), a3.scaleBits)
+            assertEquals(1.5f.toRawBits(), a3.scaleBits)
             assertEquals(a2.displayRevision + 1L, a3.displayRevision)
 
             val b1 = requireNotNull(ThumbnailReuseSignals.snapshot(second))

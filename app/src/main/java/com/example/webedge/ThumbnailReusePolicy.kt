@@ -250,13 +250,17 @@ internal object ThumbnailReusePolicy {
 internal class ThumbnailReuseSlot {
     private var storedKey: ThumbnailReusePolicy.Key? = null
     private var storedClearedReason: ThumbnailReusePolicy.MissReason? = null
+    private var revisionCounter = 0L
 
     val key: ThumbnailReusePolicy.Key? get() = storedKey
     val clearedReason: ThumbnailReusePolicy.MissReason? get() = storedClearedReason
+    /** Advances on clear/invalidate so a capture cannot overwrite a pending invalidation. */
+    val revision: Long get() = revisionCounter
 
     fun clear(reason: ThumbnailReusePolicy.MissReason? = null) {
         storedKey = null
         storedClearedReason = reason
+        revisionCounter++
     }
 
     /** Clears an existing key without inventing a new stale reason when the slot is already empty. */
@@ -264,6 +268,7 @@ internal class ThumbnailReuseSlot {
         if (storedKey != null) {
             storedKey = null
             storedClearedReason = reason
+            revisionCounter++
         }
     }
 

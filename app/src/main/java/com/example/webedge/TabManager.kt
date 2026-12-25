@@ -520,40 +520,47 @@ class TabManager(
             if (captureContent) captureThumbnail(tab, web)
             return
         }
-        val evidence = thumbnailReuseEvidence(tab, web, captureContent, darkTheme)
+        if (!captureContent) {
+            // Only the withThumbnail && captureContent grid branch evaluates reuse.
+            // The legacy path does not capture here; report the blocked grid attempt
+            // truthfully without creating a thumbnail or a key.
+            ThumbnailReuseMarkers.miss(tracer, MissReason.PAGE_NOT_READY) {
+                tab.thumbnailReuseSlot.invalidate(MissReason.PAGE_NOT_READY)
+            }
+            return
+        }
+        val evidence = thumbnailReuseEvidence(tab, web, darkTheme)
         val decision = ThumbnailReusePolicy.decide(tab.thumbnailReuseSlot.key, evidence)
         if (decision is ThumbnailReusePolicy.Decision.Hit) {
             var confirmed = false
-            ThumbnailReuseTrace.hit(tracer) {
+            ThumbnailReuseMarkers.hit(tracer) {
                 confirmed = ThumbnailReusePolicy.decide(tab.thumbnailReuseSlot.key, evidence) is
                     ThumbnailReusePolicy.Decision.Hit
             }
             if (confirmed) return
         }
         val missReason = (decision as? ThumbnailReusePolicy.Decision.Miss)?.reason ?: MissReason.STATE_CHANGED
-        if (!captureContent) {
-            // Old grid path does not capture when captureContent is false. Report the
-            // trial miss without creating a thumbnail or a key.
-            ThumbnailReuseTrace.miss(tracer, missReason) {
-                tab.thumbnailReuseSlot.invalidate(missReason)
-            }
-            return
-        }
-        ThumbnailReuseTrace.miss(tracer, missReason) {
-            tab.thumbnailReuseSlot.clear(missReason)
+        ThumbnailReuseMarkers.miss(tracer, missReason) {
+            val slot = tab.thumbnailReuseSlot
+            slot.clear(missReason)
+            val captureRevision = slot.revision
             val published = captureThumbnail(tab, web, gridCapture = true)
-            if (!published) {
-                tab.thumbnailReuseSlot.clear(MissReason.CAPTURE_FAILED)
-            } else {
-                val after = thumbnailReuseEvidence(tab, web, captureContent = true, darkTheme = darkTheme)
-                val stable = sameCaptureState(evidence, after)
-                val key = if (stable) ThumbnailReusePolicy.keyFor(after) else null
-                if (key != null) {
-                    tab.thumbnailReuseSlot.record(key)
+            // Any clear/invalidate during web.draw is a pending invalidation:
+            // keep its reason and never overwrite it with a fresh key.
+            if (slot.revision == captureRevision) {
+                if (!published) {
+                    slot.clear(MissReason.CAPTURE_FAILED)
                 } else {
-                    val reason = if (!stable) MissReason.STATE_CHANGED
-                    else ThumbnailReusePolicy.recordBlockReason(after) ?: MissReason.STATE_CHANGED
-                    tab.thumbnailReuseSlot.clear(reason)
+                    val after = thumbnailReuseEvidence(tab, web, darkTheme)
+                    val stable = sameCaptureState(evidence, after)
+                    val key = if (stable) ThumbnailReusePolicy.keyFor(after) else null
+                    if (key != null) {
+                        slot.record(key)
+                    } else {
+                        val reason = if (!stable) MissReason.STATE_CHANGED
+                        else ThumbnailReusePolicy.recordBlockReason(after) ?: MissReason.STATE_CHANGED
+                        slot.clear(reason)
+                    }
                 }
             }
         }
@@ -562,7 +569,6 @@ class TabManager(
     private fun thumbnailReuseEvidence(
         tab: Tab,
         web: WebView,
-        captureContent: Boolean,
         darkTheme: Boolean
     ): ThumbnailReusePolicy.Evidence {
         val signals = ThumbnailReuseSignals.snapshot(web)
@@ -576,10 +582,10 @@ class TabManager(
         val usable = thumbnail?.takeUnless { it.isRecycled }
         val liveScale = runCatching { web.scale }.getOrNull()
         val scaleBits = if (liveScale != null && liveScale.isFinite() && liveScale > 0f) {
-            Float.floatToRawIntBits(liveScale)
+            liveScale.toRawBits()
         } else signals?.scaleBits ?: 0
         val textZoom = runCatching { web.settings.textZoom }.getOrDefault(TextZoomController.DEFAULT)
-        val pageReady = captureContent && runCatching { web.progress >= 100 }.getOrDefault(false)
+        val pageReady = runCatching { web.progress >= 100 }.getOrDefault(false)
         return ThumbnailReusePolicy.Evidence(
             enabled = ThumbnailReuseTrial.ENABLED,
             isPrivate = tab.isPrivate,

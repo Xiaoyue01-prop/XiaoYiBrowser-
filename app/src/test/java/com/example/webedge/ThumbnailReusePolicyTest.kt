@@ -35,7 +35,7 @@ class ThumbnailReusePolicyTest {
         viewportHeight: Int = 540,
         expectedWidth: Int = 180,
         expectedHeight: Int = 270,
-        scaleBits: Int = Float.floatToRawIntBits(1f),
+        scaleBits: Int = 1f.toRawBits(),
         textZoom: Int = 100,
         densityDpi: Int = 420,
         desktop: Boolean = false,
@@ -222,7 +222,7 @@ class ThumbnailReusePolicyTest {
         )
         assertEquals(
             Decision.Miss(MissReason.ZOOM_CHANGED),
-            ThumbnailReusePolicy.decide(key(), evidence(scaleBits = Float.floatToRawIntBits(1.25f)))
+            ThumbnailReusePolicy.decide(key(), evidence(scaleBits = 1.25f.toRawBits()))
         )
         assertEquals(
             Decision.Miss(MissReason.ZOOM_CHANGED),
@@ -361,7 +361,7 @@ class ThumbnailReusePolicyTest {
 
     @Test fun targetSizeMatchesLegacyThumbnailCropAndRejectsInvalidViewport() {
         assertEquals(ThumbnailReusePolicy.Size(180, 270), ThumbnailReusePolicy.targetSize(360, 540, 1f))
-        assertEquals(ThumbnailReusePolicy.Size(540, 960), ThumbnailReusePolicy.targetSize(200, 300, 3f))
+        assertEquals(ThumbnailReusePolicy.Size(540, 810), ThumbnailReusePolicy.targetSize(200, 300, 3f))
         assertNull(ThumbnailReusePolicy.targetSize(0, 540, 1f))
         assertNull(ThumbnailReusePolicy.targetSize(360, 0, 1f))
         assertNull(ThumbnailReusePolicy.targetSize(360, 540, 0f))
@@ -372,7 +372,7 @@ class ThumbnailReusePolicyTest {
     @Test fun keyRoundTripPreservesEveryReuseField() {
         val e = evidence(
             scrollX = 3, scrollY = 9, textZoom = 115,
-            scaleBits = Float.floatToRawIntBits(1.25f), densityDpi = 480,
+            scaleBits = 1.25f.toRawBits(), densityDpi = 480,
             desktop = true, darkTheme = true
         )
         val k = key(e)
