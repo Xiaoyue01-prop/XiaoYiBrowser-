@@ -11,7 +11,71 @@ internal object ThumbnailReusePolicy {
 
     data class Size(val width: Int, val height: Int)
 
+    /** Bounded authenticity/visual-stability state for the opt-in real-web trial. */
+    enum class RealWebStability {
+        UNKNOWN,
+        PENDING,
+        SUPPORTED,
+        INVALIDATED,
+        UNSUPPORTED
+    }
+
     fun isAllowedUrl(url: String?): Boolean = url == STATIC_FIXTURE_URL
+
+    /** Normal, navigable HTTP(S) page URL; excludes opaque schemes, credentials and malformed ports. */
+    fun isRealWebUrl(raw: String?): Boolean {
+        if (raw == null || raw.length !in 8..2048) return false
+        if (raw.any { it.isWhitespace() || it.code <= 0x20 || it.code == 0x7f }) return false
+        val schemeEnd = raw.indexOf("://")
+        if (schemeEnd <= 0) return false
+        val scheme = raw.substring(0, schemeEnd).lowercase()
+        if (scheme != "http" && scheme != "https") return false
+        val rest = raw.substring(schemeEnd + 3)
+        if (rest.isEmpty()) return false
+        val authorityEnd = rest.indexOfAny(charArrayOf('/', '?', '#')).let {
+            if (it < 0) rest.length else it
+        }
+        val authority = rest.substring(0, authorityEnd)
+        if (authority.isEmpty() || authority.contains('@')) return false
+        if (rest.contains('\\')) return false
+        val host: String
+        val port: String?
+        if (authority.startsWith("[")) {
+            val close = authority.indexOf(']')
+            if (close <= 1) return false
+            host = authority.substring(1, close)
+            if (host.any { it !in "0123456789abcdefABCDEF:." }) return false
+            val tail = authority.substring(close + 1)
+            port = when {
+                tail.isEmpty() -> null
+                tail.startsWith(":") -> tail.substring(1)
+                else -> return false
+            }
+        } else {
+            val colon = authority.indexOf(':')
+            if (colon >= 0) {
+                if (authority.indexOf(':', colon + 1) >= 0) return false
+                host = authority.substring(0, colon)
+                port = authority.substring(colon + 1)
+            } else {
+                host = authority
+                port = null
+            }
+            if (host.isEmpty() || host.startsWith('.') || host.endsWith('.') ||
+                host.contains("..") || host.contains('[') || host.contains(']') ||
+                host.any { !(it.isLetterOrDigit() || it == '-' || it == '.') }) return false
+        }
+        if (host.isBlank() || host.equals("appassets.androidplatform.net", ignoreCase = true)) return false
+        if (port != null) {
+            if (port.isEmpty() || port.length > 5 || port.any { it !in '0'..'9' }) return false
+            val value = port.toIntOrNull() ?: return false
+            if (value !in 1..65535) return false
+        }
+        return true
+    }
+
+    fun isAllowedUrl(url: String?, realWebTrialEnabled: Boolean): Boolean =
+        isAllowedUrl(url) || (realWebTrialEnabled && isRealWebUrl(url))
 
     fun targetSize(viewWidth: Int, viewHeight: Int, density: Float): Size? {
         if (viewWidth <= 0 || viewHeight <= 0 || !density.isFinite() || density <= 0f) return null
@@ -44,7 +108,10 @@ internal object ThumbnailReusePolicy {
         THUMBNAIL_RECYCLED,
         THUMBNAIL_CHANGED,
         BITMAP_SIZE_CHANGED,
-        CAPTURE_FAILED
+        CAPTURE_FAILED,
+        REAL_WEB_UNVERIFIED,
+        REAL_WEB_UNSUPPORTED,
+        REAL_WEB_CHANGED
     }
 
     data class Key(
@@ -70,7 +137,8 @@ internal object ThumbnailReusePolicy {
         val foreground: Boolean,
         val pageReady: Boolean,
         val viewAttached: Boolean,
-        val viewShown: Boolean
+        val viewShown: Boolean,
+        val realWeb: Boolean
     )
 
     data class Evidence(
@@ -105,6 +173,8 @@ internal object ThumbnailReusePolicy {
         val pageReady: Boolean,
         val viewAttached: Boolean,
         val viewShown: Boolean,
+        val realWebTrialEnabled: Boolean = false,
+        val realWebState: RealWebStability = RealWebStability.UNKNOWN,
         val clearedReason: MissReason? = null
     )
 
@@ -121,7 +191,9 @@ internal object ThumbnailReusePolicy {
         if (!evidence.enabled) return MissReason.TRIAL_OFF
         if (evidence.isPrivate) return MissReason.PRIVATE_TAB
         val currentUrl = evidence.currentUrl
-        if (!isAllowedUrl(currentUrl) || evidence.tabUrl != currentUrl) {
+        val fixture = currentUrl == STATIC_FIXTURE_URL
+        if (currentUrl == null || evidence.tabUrl != currentUrl ||
+            (!fixture && (!evidence.realWebTrialEnabled || !isRealWebUrl(currentUrl)))) {
             return MissReason.URL_NOT_ALLOWED
         }
         if (!evidence.viewAttached || !evidence.viewShown) return MissReason.VIEW_HIDDEN
@@ -131,6 +203,15 @@ internal object ThumbnailReusePolicy {
         if (evidence.viewportWidth <= 0 || evidence.viewportHeight <= 0 ||
             evidence.expectedWidth <= 0 || evidence.expectedHeight <= 0) {
             return MissReason.VIEWPORT_NOT_READY
+        }
+        if (!fixture) {
+            when (evidence.realWebState) {
+                RealWebStability.SUPPORTED -> Unit
+                RealWebStability.INVALIDATED -> return MissReason.REAL_WEB_CHANGED
+                RealWebStability.UNSUPPORTED -> return MissReason.REAL_WEB_UNSUPPORTED
+                RealWebStability.UNKNOWN, RealWebStability.PENDING ->
+                    return MissReason.REAL_WEB_UNVERIFIED
+            }
         }
         return null
     }
@@ -143,7 +224,10 @@ internal object ThumbnailReusePolicy {
         MissReason.VIEW_NOT_REGISTERED,
         MissReason.FOREGROUND_LOST,
         MissReason.PAGE_NOT_READY,
-        MissReason.VIEWPORT_NOT_READY
+        MissReason.VIEWPORT_NOT_READY,
+        MissReason.REAL_WEB_UNVERIFIED,
+        MissReason.REAL_WEB_UNSUPPORTED,
+        MissReason.REAL_WEB_CHANGED
     )
 
     fun decide(stored: Key?, evidence: Evidence): Decision {
@@ -159,6 +243,9 @@ internal object ThumbnailReusePolicy {
         if (stored.tabId != evidence.tabId) return Decision.Miss(MissReason.WRONG_TAB)
         if (stored.viewToken != viewToken) return Decision.Miss(MissReason.VIEW_CHANGED)
         if (stored.url != currentUrl) return Decision.Miss(MissReason.STATE_CHANGED)
+        if (stored.realWeb != (currentUrl != STATIC_FIXTURE_URL)) {
+            return Decision.Miss(MissReason.STATE_CHANGED)
+        }
         if (stored.documentGeneration != evidence.documentGeneration) {
             return Decision.Miss(MissReason.DOCUMENT_CHANGED)
         }
@@ -241,7 +328,8 @@ internal object ThumbnailReusePolicy {
             foreground = evidence.foreground,
             pageReady = evidence.pageReady,
             viewAttached = evidence.viewAttached,
-            viewShown = evidence.viewShown
+            viewShown = evidence.viewShown,
+            realWeb = currentUrl != STATIC_FIXTURE_URL
         )
     }
 }
@@ -251,30 +339,45 @@ internal class ThumbnailReuseSlot {
     private var storedKey: ThumbnailReusePolicy.Key? = null
     private var storedClearedReason: ThumbnailReusePolicy.MissReason? = null
     private var revisionCounter = 0L
+    private var lastInvalidationReason: ThumbnailReusePolicy.MissReason? = null
+    private var lastInvalidationRevision = -1L
 
     val key: ThumbnailReusePolicy.Key? get() = storedKey
     val clearedReason: ThumbnailReusePolicy.MissReason? get() = storedClearedReason
     /** Advances on clear/invalidate so a capture cannot overwrite a pending invalidation. */
     val revision: Long get() = revisionCounter
+    /** Reason of the invalidation that produced the latest revision, including an empty-slot capture race. */
+    val invalidatedReason: ThumbnailReusePolicy.MissReason?
+        get() = if (lastInvalidationRevision == revisionCounter) lastInvalidationReason else null
 
     fun clear(reason: ThumbnailReusePolicy.MissReason? = null) {
         storedKey = null
         storedClearedReason = reason
         revisionCounter++
+        lastInvalidationReason = null
+        lastInvalidationRevision = -1L
     }
 
-    /** Clears an existing key without inventing a new stale reason when the slot is already empty. */
-    fun invalidate(reason: ThumbnailReusePolicy.MissReason) {
-        if (storedKey != null) {
-            storedKey = null
-            storedClearedReason = reason
-            revisionCounter++
-        }
+    /**
+     * Advances [revision] even when no key exists, so an invalidation arriving during
+     * capture still blocks recording. The cleared reason is only stored when a real
+     * key was removed, preserving empty-slot semantics for diagnostics.
+     */
+    fun invalidate(reason: ThumbnailReusePolicy.MissReason): Boolean {
+        val hadKey = storedKey != null
+        storedKey = null
+        if (hadKey) storedClearedReason = reason
+        revisionCounter++
+        lastInvalidationReason = reason
+        lastInvalidationRevision = revisionCounter
+        return hadKey
     }
 
     fun record(key: ThumbnailReusePolicy.Key) {
         storedKey = key
         storedClearedReason = null
+        lastInvalidationReason = null
+        lastInvalidationRevision = -1L
     }
 
     /** A failed grid capture must never leave a key behind. */

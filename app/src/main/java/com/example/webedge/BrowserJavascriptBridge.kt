@@ -15,6 +15,13 @@ internal interface BrowserJavascriptBridgeHost {
     fun onBridgePullGuard(owner: WebView, blocked: Boolean)
     /** kind: 0 = chạm xuống, 1 = đổi ô khi kéo, 2 = nhả tay. Chỉ trang chủ của Summit được rung. */
     fun onBridgeHaptic(owner: WebView, kind: Int)
+    /** Authenticated fixed-code observer signal; carries no page content or URL. */
+    fun onBridgeRealWebSignal(
+        owner: WebView,
+        token: String,
+        code: Int,
+        nonce: String? = null
+    ): String? = null
 }
 
 /**
@@ -23,10 +30,26 @@ internal interface BrowserJavascriptBridgeHost {
  */
 internal class BrowserJavascriptBridge(
     owner: WebView,
-    host: BrowserJavascriptBridgeHost
+    host: BrowserJavascriptBridgeHost,
+    private val realWebSecret: String? = null
 ) {
     private val ownerRef = WeakReference(owner)
     private val hostRef = WeakReference(host)
+
+    /** Accepts only messages authenticated by this view's document-start observer closure. */
+    fun realWebSignal(
+        secret: String?,
+        token: String?,
+        code: Int,
+        nonce: String?
+    ): String? {
+        if (!RealWebThumbnailReuseObserver.secretMatches(realWebSecret, secret)) return null
+        if (!RealWebThumbnailReuseObserver.isValidToken(token)) return null
+        if (code !in RealWebThumbnailReuseObserver.HELLO..RealWebThumbnailReuseObserver.UNSUPPORTED) return null
+        if (nonce != null && !RealWebThumbnailReuseObserver.isValidNonce(nonce)) return null
+        if (!ThumbnailReuseTrial.ENABLED || !RealWebThumbnailReuseTrial.ENABLED) return null
+        return withOwner { host, owner -> host.onBridgeRealWebSignal(owner, token!!, code, nonce) }
+    }
 
     fun setTopColor(r: Int, g: Int, b: Int) {
         val color = android.graphics.Color.rgb(r, g, b)

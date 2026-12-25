@@ -617,6 +617,16 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         )
     }
 
+    override fun onBridgeRealWebSignal(
+        owner: WebView,
+        token: String,
+        code: Int,
+        nonce: String?
+    ): String? {
+        if (!ThumbnailReuseTrial.ENABLED || !RealWebThumbnailReuseTrial.ENABLED) return null
+        return browserTabs?.tabs?.onRealWebSignal(owner, token, code, nonce)
+    }
+
     private fun isFullscreenVideoShowing(): Boolean = fullscreenVideoController?.isShowing == true
 
     // Báo trang gửi lại trạng thái media (sau khi đổi tab hoặc trang vừa nạp xong).

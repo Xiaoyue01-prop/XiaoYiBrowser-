@@ -44,6 +44,9 @@ class ThumbnailReusePolicyTest {
         pageReady: Boolean = true,
         viewAttached: Boolean = true,
         viewShown: Boolean = true,
+        realWebTrialEnabled: Boolean = false,
+        realWebState: ThumbnailReusePolicy.RealWebStability =
+            ThumbnailReusePolicy.RealWebStability.UNKNOWN,
         clearedReason: MissReason? = null
     ) = ThumbnailReusePolicy.Evidence(
         enabled = enabled,
@@ -77,6 +80,8 @@ class ThumbnailReusePolicyTest {
         pageReady = pageReady,
         viewAttached = viewAttached,
         viewShown = viewShown,
+        realWebTrialEnabled = realWebTrialEnabled,
+        realWebState = realWebState,
         clearedReason = clearedReason
     )
 
@@ -401,5 +406,118 @@ class ThumbnailReusePolicyTest {
         assertEquals(e.viewAttached, k.viewAttached)
         assertEquals(e.viewShown, k.viewShown)
         assertEquals(Decision.Hit, ThumbnailReusePolicy.decide(k, e))
+    }
+
+    private val realUrl = "https://example.test/article?id=1#top"
+
+    private fun realEvidence(
+        state: ThumbnailReusePolicy.RealWebStability = ThumbnailReusePolicy.RealWebStability.SUPPORTED,
+        url: String = realUrl,
+        trial: Boolean = true,
+        private: Boolean = false
+    ) = evidence(
+        currentUrl = url,
+        tabUrl = url,
+        thumbnailUrl = url,
+        realWebTrialEnabled = trial,
+        realWebState = state,
+        isPrivate = private
+    )
+
+    @Test fun realWebUrlEligibilityIsConservative() {
+        assertTrue(ThumbnailReusePolicy.isRealWebUrl("http://example.test/"))
+        assertTrue(ThumbnailReusePolicy.isRealWebUrl("https://example.test/path?q=1#frag"))
+        assertTrue(ThumbnailReusePolicy.isRealWebUrl("http://127.0.0.1:8080/a"))
+        assertTrue(ThumbnailReusePolicy.isRealWebUrl("https://[::1]:443/a"))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl(null))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl(""))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl("ftp://example.test/"))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl("javascript:alert(1)"))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl("file:///tmp/a"))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl("https://user:pass@example.test/"))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl("https://example.test:0/"))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl("https://example.test:99999/"))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl("https://example.test:/"))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl("https://example.test\\evil"))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl("https://appassets.androidplatform.net/assets/home/index.html"))
+        assertFalse(ThumbnailReusePolicy.isRealWebUrl("https://example.test/a b"))
+        assertTrue(ThumbnailReusePolicy.isAllowedUrl(realUrl, realWebTrialEnabled = true))
+        assertFalse(ThumbnailReusePolicy.isAllowedUrl(realUrl, realWebTrialEnabled = false))
+        assertTrue(ThumbnailReusePolicy.isAllowedUrl(fixture, realWebTrialEnabled = false))
+    }
+
+    @Test fun realWebTrialOffRejectsNormalPageButKeepsFixture() {
+        val normal = realEvidence(trial = false)
+        assertEquals(Decision.Miss(MissReason.URL_NOT_ALLOWED), ThumbnailReusePolicy.decide(null, normal))
+        assertNull(ThumbnailReusePolicy.keyFor(normal))
+        assertEquals(MissReason.URL_NOT_ALLOWED, ThumbnailReusePolicy.recordBlockReason(normal))
+        val fixtureEvidence = evidence()
+        assertEquals(Decision.Miss(MissReason.NO_KEY), ThumbnailReusePolicy.decide(null, fixtureEvidence))
+        assertNotNull(ThumbnailReusePolicy.keyFor(fixtureEvidence))
+    }
+
+    @Test fun realWebMissingOrUnknownStabilityNeverReusesOrRecords() {
+        for (state in listOf(
+            ThumbnailReusePolicy.RealWebStability.UNKNOWN,
+            ThumbnailReusePolicy.RealWebStability.PENDING
+        )) {
+            val e = realEvidence(state = state)
+            assertEquals(Decision.Miss(MissReason.REAL_WEB_UNVERIFIED), ThumbnailReusePolicy.decide(null, e))
+            assertNull(ThumbnailReusePolicy.keyFor(e))
+            assertEquals(MissReason.REAL_WEB_UNVERIFIED, ThumbnailReusePolicy.recordBlockReason(e))
+        }
+        assertEquals(
+            Decision.Miss(MissReason.REAL_WEB_UNSUPPORTED),
+            ThumbnailReusePolicy.decide(null, realEvidence(state = ThumbnailReusePolicy.RealWebStability.UNSUPPORTED))
+        )
+        assertNull(ThumbnailReusePolicy.keyFor(realEvidence(state = ThumbnailReusePolicy.RealWebStability.UNSUPPORTED)))
+        assertEquals(
+            Decision.Miss(MissReason.REAL_WEB_CHANGED),
+            ThumbnailReusePolicy.decide(null, realEvidence(state = ThumbnailReusePolicy.RealWebStability.INVALIDATED))
+        )
+        assertNull(ThumbnailReusePolicy.keyFor(realEvidence(state = ThumbnailReusePolicy.RealWebStability.INVALIDATED)))
+    }
+
+    @Test fun realWebSupportedWarmHitRoundTripsAndRejectsFixtureKeyConfusion() {
+        val e = realEvidence()
+        val k = requireNotNull(ThumbnailReusePolicy.keyFor(e))
+        assertTrue(k.realWeb)
+        assertEquals(Decision.Miss(MissReason.NO_KEY), ThumbnailReusePolicy.decide(null, e))
+        assertEquals(Decision.Hit, ThumbnailReusePolicy.decide(k, e))
+        assertEquals(
+            Decision.Miss(MissReason.STATE_CHANGED),
+            ThumbnailReusePolicy.decide(k.copy(realWeb = false), e)
+        )
+        for (changed in listOf(
+            e.copy(documentGeneration = e.documentGeneration + 1),
+            e.copy(displayRevision = e.displayRevision + 1),
+            e.copy(publishToken = e.publishToken + 1),
+            e.copy(scrollY = e.scrollY + 1),
+            e.copy(scaleBits = 1.25f.toRawBits()),
+            e.copy(viewportWidth = e.viewportWidth + 1),
+            e.copy(densityDpi = 480),
+            e.copy(darkTheme = true),
+            e.copy(foreground = false),
+            e.copy(pageReady = false)
+        )) {
+            assertTrue(ThumbnailReusePolicy.decide(k, changed) is Decision.Miss)
+        }
+    }
+
+    @Test fun privateRealWebPageNeverReusesOrRecords() {
+        val e = realEvidence(private = true)
+        assertEquals(Decision.Miss(MissReason.PRIVATE_TAB), ThumbnailReusePolicy.decide(null, e))
+        assertNull(ThumbnailReusePolicy.keyFor(e))
+        assertEquals(MissReason.PRIVATE_TAB, ThumbnailReusePolicy.recordBlockReason(e))
+    }
+
+    @Test fun realWebInvalidatedKeyMissesWithChangedReason() {
+        val slot = ThumbnailReuseSlot()
+        val supported = realEvidence()
+        slot.record(requireNotNull(ThumbnailReusePolicy.keyFor(supported)))
+        assertTrue(slot.invalidate(MissReason.REAL_WEB_CHANGED))
+        val after = realEvidence(state = ThumbnailReusePolicy.RealWebStability.INVALIDATED)
+        assertEquals(Decision.Miss(MissReason.REAL_WEB_CHANGED), ThumbnailReusePolicy.decide(slot.key, after))
+        assertFalse(slot.invalidate(MissReason.DOCUMENT_CHANGED))
     }
 }

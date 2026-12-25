@@ -550,6 +550,7 @@ class TabManager(
             if (slot.revision == captureRevision) {
                 if (!published) {
                     slot.clear(MissReason.CAPTURE_FAILED)
+                    ThumbnailReuseMarkers.recordFailed(tracer, MissReason.CAPTURE_FAILED) { }
                 } else {
                     val after = thumbnailReuseEvidence(tab, web, darkTheme)
                     val stable = sameCaptureState(evidence, after)
@@ -557,11 +558,22 @@ class TabManager(
                     if (key != null) {
                         slot.record(key)
                     } else {
-                        val reason = if (!stable) MissReason.STATE_CHANGED
-                        else ThumbnailReusePolicy.recordBlockReason(after) ?: MissReason.STATE_CHANGED
+                        val blockReason = ThumbnailReusePolicy.recordBlockReason(after)
+                        val reason = when {
+                            !stable -> blockReason ?: MissReason.STATE_CHANGED
+                            else -> blockReason ?: MissReason.NO_KEY
+                        }
                         slot.clear(reason)
+                        ThumbnailReuseMarkers.recordFailed(tracer, reason) { }
                     }
                 }
+            } else {
+                ThumbnailReuseMarkers.invalidated(
+                    tracer,
+                    tab.thumbnailReuseSlot.invalidatedReason
+                        ?: tab.thumbnailReuseSlot.clearedReason
+                        ?: MissReason.STATE_CHANGED
+                ) { }
             }
         }
     }
@@ -618,6 +630,9 @@ class TabManager(
             pageReady = pageReady,
             viewAttached = web.isAttachedToWindow,
             viewShown = web.isShown,
+            realWebTrialEnabled = RealWebThumbnailReuseTrial.ENABLED,
+            realWebState = signals?.realWebState
+                ?: ThumbnailReusePolicy.RealWebStability.UNKNOWN,
             clearedReason = tab.thumbnailReuseSlot.clearedReason
         )
     }
@@ -638,7 +653,9 @@ class TabManager(
             before.densityDpi == after.densityDpi && before.desktop == after.desktop &&
             before.darkTheme == after.darkTheme && before.foreground == after.foreground &&
             before.pageReady == after.pageReady && before.viewAttached == after.viewAttached &&
-            before.viewShown == after.viewShown
+            before.viewShown == after.viewShown &&
+            before.realWebTrialEnabled == after.realWebTrialEnabled &&
+            before.realWebState == after.realWebState
 
     private fun captureThumbnail(tab: Tab, web: WebView, gridCapture: Boolean = false): Boolean =
         browserStartupTrace(tracer, "Summit capture thumbnail") {
@@ -685,32 +702,66 @@ class TabManager(
             }
         }
 
+    /** Authenticated real-web observer transition. Invalidates any stored key and never trusts unknown callbacks. */
+    fun onRealWebSignal(
+        view: WebView,
+        token: String,
+        code: Int,
+        nonce: String? = null
+    ): String? {
+        if (!ThumbnailReuseTrial.ENABLED || !RealWebThumbnailReuseTrial.ENABLED) return null
+        val tab = getForWebView(view) ?: return null
+        if (tab.isPrivate) return null
+        val transition = ThumbnailReuseSignals.onRealWebMessage(view, token, code, nonce)
+        if (transition.changed) {
+            val reason = transition.reason
+            if (reason != null) {
+                if (tab.thumbnailReuseSlot.invalidate(reason)) {
+                    ThumbnailReuseMarkers.invalidated(tracer, reason) { }
+                }
+            }
+        }
+        return transition.challengeNonce
+    }
+
     /** Foreground loss invalidates every in-RAM reuse key. */
     internal fun setForeground(foreground: Boolean) {
         if (!ThumbnailReuseTrial.ENABLED) return
         if (thumbnailReuseForeground == foreground) return
         thumbnailReuseForeground = foreground
         if (!foreground) {
+            var invalidated = false
             getAll().forEach { tab ->
-                tab.invalidateThumbnailReuseKey(MissReason.FOREGROUND_LOST)
+                if (tab.thumbnailReuseSlot.invalidate(MissReason.FOREGROUND_LOST)) invalidated = true
                 tab.webView?.let { view -> ThumbnailReuseSignals.invalidateDisplay(view) }
             }
+            if (invalidated) ThumbnailReuseMarkers.invalidated(tracer, MissReason.FOREGROUND_LOST) { }
         }
     }
 
     internal fun invalidateAllThumbnailReuseDisplay() {
         if (!ThumbnailReuseTrial.ENABLED) return
+        var invalidated = false
         getAll().forEach { tab ->
-            tab.invalidateThumbnailReuseKey(MissReason.DISPLAY_CHANGED)
+            if (tab.thumbnailReuseSlot.invalidate(MissReason.DISPLAY_CHANGED)) invalidated = true
             tab.webView?.let { view -> ThumbnailReuseSignals.invalidateDisplay(view) }
         }
+        if (invalidated) ThumbnailReuseMarkers.invalidated(tracer, MissReason.DISPLAY_CHANGED) { }
     }
 
-    fun updateForWebView(web: WebView, url: String, title: String, documentBoundary: Boolean = true) {
+    fun updateForWebView(
+        web: WebView,
+        url: String,
+        title: String,
+        documentBoundary: Boolean = true,
+        resetRealWeb: Boolean = documentBoundary
+    ) {
         val tab = getForWebView(web) ?: return
         if (ThumbnailReuseTrial.ENABLED && documentBoundary) {
-            ThumbnailReuseSignals.invalidateDocument(web)
-            tab.invalidateThumbnailReuseKey(MissReason.DOCUMENT_CHANGED)
+            ThumbnailReuseSignals.invalidateDocument(web, resetRealWeb)
+            if (tab.thumbnailReuseSlot.invalidate(MissReason.DOCUMENT_CHANGED)) {
+                ThumbnailReuseMarkers.invalidated(tracer, MissReason.DOCUMENT_CHANGED) { }
+            }
         }
         val metadataChanged = tab.updatePageMetadata(url, title)
         // A reload can replace a document under the same URL and title.

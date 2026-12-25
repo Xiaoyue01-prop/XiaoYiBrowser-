@@ -168,7 +168,14 @@ internal class TabWebViewConfigurator(private val host: TabWebViewConfigHost) {
         view.webChromeClient = host.createChromeClient(view) { tab.isPrivate }
         // Cầu nối EdgeBridge phải gắn trước các script đầu tài liệu bên dưới (WebMessageListener + shim, thiếu hỗ trợ
         // thì cầu nối tắt hẳn, không còn đường dự phòng addJavascriptInterface).
-        installEdgeBridge(view, BrowserJavascriptBridge(view, host.bridgeHost))
+        val realWebObserverSecret = if (
+            !tab.isPrivate && ThumbnailReuseTrial.ENABLED && RealWebThumbnailReuseTrial.ENABLED
+        ) RealWebThumbnailReuseObserver.newSecret() else null
+        installEdgeBridge(
+            view,
+            BrowserJavascriptBridge(view, host.bridgeHost, realWebObserverSecret),
+            realWebObserverSecret?.let(RealWebThumbnailReuseObserver::script)
+        )
         if (HomePage.isHome(tab.url)) tab.desktop = false
         applyDesktopMode(view, tab.desktop)
         if (view is SummitWebView) view.beforePageNavigation = { url -> prepareNavigation(view, url) }

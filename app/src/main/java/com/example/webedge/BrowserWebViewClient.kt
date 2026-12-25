@@ -243,6 +243,9 @@ internal class BrowserWebViewClient(
         YouTubeAdBlocker.onMainFrameNavigation(view, url)
         AdBlocker.onMainFrameNavigation(view, url)
         host.tabs.updateForWebView(view, url, view.title ?: url)
+        if (ThumbnailReuseTrial.ENABLED && RealWebThumbnailReuseTrial.ENABLED) {
+            ThumbnailReuseSignals.armRealWebCommit(view)
+        }
         // Sự kiện gắn với trang cũ của tab này (vd. tiến độ Reader) mất khi sang trang khác.
         host.tabs.tabId(view)?.let { LiveEventHub.onNavigation(it, url) }
         host.applyTextZoom(view, url)
@@ -263,7 +266,13 @@ internal class BrowserWebViewClient(
         host.adaptiveHistory(view, url)
         YouTubeAdBlocker.onMainFrameNavigation(view, url)
         AdBlocker.onMainFrameNavigation(view, url)
-        host.tabs.updateForWebView(view, url, view.title ?: url)
+        // R3.2 document generation still advances here (including same-URL reloads),
+        // but an observer token bound by the newly loaded document must survive this
+        // history callback; full document boundaries reset it in onPageStarted.
+        host.tabs.updateForWebView(
+            view, url, view.title ?: url,
+            documentBoundary = true, resetRealWeb = false
+        )
         if (!host.isMounted(view)) return
         host.updateActivePageHistory(url)
         if (!host.isUrlBarFocused) host.showDomain()
@@ -271,6 +280,9 @@ internal class BrowserWebViewClient(
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
+        if (ThumbnailReuseTrial.ENABLED && RealWebThumbnailReuseTrial.ENABLED) {
+            ThumbnailReuseSignals.onRealWebCommitVisible(view)
+        }
         if (!host.isDestroyed && !isErrorPage(view, url) && view.url == url) {
             visibleDocuments[view] = url
         }
