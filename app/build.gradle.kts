@@ -147,7 +147,7 @@ android {
         getByName("release").java.srcDir(
             if (menuTabsTrial) "src/menuTabsTrial/java" else "src/withoutMenuTabs/java"
         )
-        getByName("release").java.srcDir("src/withoutThumbnailReuseTrial/java")
+        getByName("release").java.srcDir("src/thumbnailReuseTrial/java")
     }
 
     buildTypes {
