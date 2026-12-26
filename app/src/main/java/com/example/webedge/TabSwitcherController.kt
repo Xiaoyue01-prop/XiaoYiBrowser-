@@ -1,6 +1,7 @@
 package com.example.webedge
 
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.text.TextUtils
@@ -56,18 +57,35 @@ class TabSwitcherController(
     // Owned only by the current grid. Retain no off-screen cache of filtered pages.
     private class TabCard(
         context: android.content.Context,
-        private val owner: TabManager.Tab,
+        val owner: TabManager.Tab,
         val previewHeight: Int,
         val shownUrl: String
     ) : LinearLayout(context) {
         private val title = owner.title
         private val url = owner.url
         private val active = owner.isActive
-        private val image = owner.previewForDisplay()
+        private var image = owner.previewForDisplay()
+        private var thumbnailView: ImageView? = null
         lateinit var previewContent: FrameLayout
         lateinit var closeButton: ImageView
         var selectionDot: FrameLayout? = null
         var pendingEnter: Runnable? = null
+
+        fun displays(bitmap: Bitmap?): Boolean = bitmap != null && image === bitmap
+
+        /** Replace only this card's preview content in place; never rebuild the grid. */
+        fun bindThumbnail(bitmap: Bitmap): Boolean {
+            if (!::previewContent.isInitialized || bitmap.isRecycled) return false
+            val view = thumbnailView ?: ImageView(getContext()).also { imageView ->
+                imageView.scaleType = ImageView.ScaleType.CENTER_CROP
+                imageView.setBackgroundColor(Color.TRANSPARENT)
+                previewContent.addView(imageView, 0, FrameLayout.LayoutParams(-1, -1))
+                thumbnailView = imageView
+            }
+            view.setImageBitmap(bitmap)
+            image = bitmap
+            return true
+        }
 
         fun matches(tab: TabManager.Tab, height: Int, displayUrl: String): Boolean =
             owner === tab && tab.title == title && tab.url == url && tab.isActive == active &&
@@ -78,6 +96,22 @@ class TabSwitcherController(
             pendingEnter?.let { removeCallbacks(it) }
             pendingEnter = null
         }
+    }
+
+    private class PendingCardThumbnail(
+        val token: Long,
+        val handle: ThumbnailLoadHandle<Bitmap>,
+        val version: Long,
+        val url: String,
+        var priority: Int
+    )
+
+    private var activeThumbnailCancel: (() -> Unit)? = null
+
+    private fun cancelActiveThumbnails() {
+        val cancel = activeThumbnailCancel
+        activeThumbnailCancel = null
+        cancel?.invoke()
     }
 
     // TextView hiển thị "N tab"; cập nhật khi đóng tab mà không dựng lại bảng.
@@ -105,6 +139,7 @@ class TabSwitcherController(
     internal val frozenStatusBarLight: Boolean? get() = if (isShowing) !menuDark else null
 
     fun destroy() {
+        cancelActiveThumbnails()
         GlassSystem.releaseMenuTabsTone(this, animate = false)
         closedTabsSheet.dismiss(immediate = true)
         activeClose = null
@@ -361,6 +396,7 @@ class TabSwitcherController(
         var afterDismiss: (() -> Unit)? = null
         fun finishDismiss() {
             if (activeContainer !== container) return
+            cancelActiveThumbnails()
             LiquidMotionEngine.cancel(container)
             if (container.parent === hostRoot) hostRoot.removeView(container)
             activeContainer = null
@@ -382,6 +418,7 @@ class TabSwitcherController(
         fun dismissAnimated(beforeClose: (() -> Unit)? = null, after: (() -> Unit)? = null) {
             if (closing) return
             closing = true
+            cancelActiveThumbnails()
             container.blockTouches = true
             afterDismiss = after
             beforeDismiss()
@@ -585,10 +622,158 @@ class TabSwitcherController(
         val cardViews = HashMap<Long, TabCard>()
         val closingIds = HashSet<Long>()
         val finishedExits = LinkedHashMap<Long, TabManager.Tab>()
+        val pendingThumbnails = HashMap<Long, PendingCardThumbnail>()
+        var thumbnailToken = 0L
+        var thumbnailScanPosted = false
+        var thumbnailsDisposed = false
+
+        fun cancelPendingThumbnail(id: Long) {
+            pendingThumbnails.remove(id)?.handle?.cancel()
+        }
+
+        fun cancelAllPendingThumbnails() {
+            if (pendingThumbnails.isEmpty()) return
+            val pending = pendingThumbnails.values.toList()
+            pendingThumbnails.clear()
+            thumbnailToken++
+            for (item in pending) item.handle.cancel()
+        }
+
+        fun onCardThumbnail(
+            tab: TabManager.Tab,
+            card: TabCard,
+            expectedUrl: String,
+            expectedVersion: Long,
+            token: Long,
+            bitmap: Bitmap
+        ) {
+            if (thumbnailsDisposed || closing) return
+            val pending = pendingThumbnails[tab.id] ?: return
+            if (pending.token != token) return
+            pendingThumbnails.remove(tab.id)
+            if (cardViews[tab.id] !== card || tab.id in closingIds) return
+            if (!tabManager.owns(tab) || tab.isPrivate || tabManager.isPrivateMode) return
+            if (tab.url != expectedUrl || tab.thumbnailUrl != expectedUrl ||
+                tab.thumbnailVersion != expectedVersion) return
+            if (tab.previewForDisplay() !== bitmap) return
+            card.bindThumbnail(bitmap)
+        }
+
+        fun bindAttachedThumbnail(tab: TabManager.Tab, card: TabCard) {
+            val attached = tab.previewForDisplay() ?: return
+            pendingThumbnails.remove(tab.id)?.handle?.cancel()
+            if (!card.displays(attached)) card.bindThumbnail(attached)
+        }
+
+        fun scanVisibleThumbnails() {
+            if (thumbnailsDisposed || closing || !container.isAttachedToWindow) return
+            if (scroll.width <= 0 || scroll.height <= 0 || !scroll.isAttachedToWindow) return
+            if (tabManager.isPrivateMode) {
+                cancelAllPendingThumbnails()
+                return
+            }
+            val scrollLoc = IntArray(2)
+            scroll.getLocationInWindow(scrollLoc)
+            val buffer = dp(260)
+            val viewportTop = scrollLoc[1]
+            val viewportBottom = scrollLoc[1] + scroll.height
+            val windowTop = viewportTop - buffer
+            val windowBottom = viewportBottom + buffer
+            val wanted = HashMap<Long, Int>()
+            val cardLoc = IntArray(2)
+            for ((id, card) in cardViews) {
+                if (id in closingIds) continue
+                val tab = card.owner
+                if (!tabManager.owns(tab) || tab.isPrivate || tab.id != id) continue
+                if (!card.isAttachedToWindow || card.height <= 0) continue
+                card.getLocationInWindow(cardLoc)
+                val cardBottom = cardLoc[1] + card.height
+                val inBuffer = cardBottom >= windowTop && cardLoc[1] <= windowBottom
+                if (!inBuffer && !tab.isActive) continue
+                val inViewport = cardBottom >= viewportTop && cardLoc[1] <= viewportBottom
+                val priority = when {
+                    tab.isActive -> ThumbnailLoadPriority.ACTIVE
+                    !inViewport -> ThumbnailLoadPriority.BUFFER
+                    else -> ThumbnailLoadPriority.VISIBLE
+                }
+                wanted[id] = priority
+            }
+            if (pendingThumbnails.isNotEmpty()) {
+                val iterator = pendingThumbnails.entries.iterator()
+                while (iterator.hasNext()) {
+                    val (id, pending) = iterator.next()
+                    val card = cardViews[id]
+                    val tab = card?.owner
+                    val valid = id in wanted && card != null && tab != null && tab.id == id &&
+                        tabManager.owns(tab) && !tab.isPrivate && tab.url == pending.url &&
+                        tab.thumbnailVersion == pending.version && tab.thumbnail == null
+                    if (!valid) {
+                        iterator.remove()
+                        pending.handle.cancel()
+                    }
+                }
+            }
+            val ordered = wanted.keys.sortedWith(
+                compareBy<Long> { wanted.getValue(it) }.thenBy { it }
+            )
+            for (id in ordered) {
+                val priority = wanted.getValue(id)
+                val card = cardViews[id] ?: continue
+                val tab = card.owner
+                if (!tabManager.owns(tab) || tab.isPrivate || tab.id != id) continue
+                val attached = tab.previewForDisplay()
+                if (attached != null) {
+                    bindAttachedThumbnail(tab, card)
+                    continue
+                }
+                if (tab.thumbnail != null || tab.url.isBlank() || tab.thumbnailVersion <= 0L) continue
+                val pending = pendingThumbnails[id]
+                if (pending != null && pending.url == tab.url && pending.version == tab.thumbnailVersion) {
+                    if (priority < pending.priority) {
+                        pending.priority = priority
+                        pending.handle.promote(priority)
+                    }
+                    continue
+                }
+                if (pending != null) {
+                    pendingThumbnails.remove(id)
+                    pending.handle.cancel()
+                }
+                val requestUrl = tab.url
+                val requestVersion = tab.thumbnailVersion
+                val token = ++thumbnailToken
+                val handle = store.requestThumbnailLoad(tabManager, tab, priority) { bitmap ->
+                    onCardThumbnail(tab, card, requestUrl, requestVersion, token, bitmap)
+                } ?: continue
+                pendingThumbnails[id] =
+                    PendingCardThumbnail(token, handle, requestVersion, requestUrl, priority)
+            }
+        }
+
+        fun scheduleThumbnailScan() {
+            if (thumbnailsDisposed || closing || thumbnailScanPosted) return
+            thumbnailScanPosted = true
+            scroll.post {
+                thumbnailScanPosted = false
+                if (!thumbnailsDisposed && !closing) scanVisibleThumbnails()
+            }
+        }
+
+        fun disposeThumbnailQueue() {
+            thumbnailsDisposed = true
+            cancelAllPendingThumbnails()
+        }
+        activeThumbnailCancel = { disposeThumbnailQueue() }
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> scheduleThumbnailScan() }
+        scroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> scheduleThumbnailScan() }
         container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewAttachedToWindow(v: View) {
+                scheduleThumbnailScan()
+            }
+
             override fun onViewDetachedFromWindow(v: View) {
                 cardViews.values.forEach { it.cancelEnter() }
+                disposeThumbnailQueue()
             }
         })
 
@@ -646,6 +831,7 @@ class TabSwitcherController(
         }
 
         fun removeCard(id: Long) {
+            cancelPendingThumbnail(id)
             val card = cardViews.remove(id) ?: return
             card.cancelEnter()
             (card.parent as? ViewGroup)?.removeView(card)
@@ -669,6 +855,7 @@ class TabSwitcherController(
                 }
             }
             }
+            scheduleThumbnailScan()
         }
 
         fun showEmptyCards() {
@@ -723,6 +910,7 @@ class TabSwitcherController(
         fun closeTabAnimated(tab: TabManager.Tab) {
             val card = cardViews[tab.id] ?: return
             if (closing || tab.id in closingIds) return
+            cancelPendingThumbnail(tab.id)
             if (tabManager.count() <= 1) {
                 if (tab.isPrivate) {
                     // Đóng private tab cuối cùng sẽ kết thúc phiên và quay về nhóm tab thường.
@@ -746,6 +934,7 @@ class TabSwitcherController(
 
         fun renderCards(filterChanged: Boolean = false) {
             if (closing) return
+            cancelAllPendingThumbnails()
             browserStartupTrace("Summit render tab cards") {
             // Selection, profile/group changes and in-flight exits keep the full teardown.
             val reusable = filterChanged && !selection.active && closingIds.isEmpty() && cardViews.isNotEmpty()
@@ -804,11 +993,7 @@ class TabSwitcherController(
 
                 val thumbnail = tab.previewForDisplay()
                 if (thumbnail != null) {
-                    previewContent.addView(ImageView(activity).apply {
-                        setImageBitmap(thumbnail)
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        setBackgroundColor(Color.TRANSPARENT)
-                    }, FrameLayout.LayoutParams(-1, -1))
+                    card.bindThumbnail(thumbnail)
                 }
 
                 // Nút đóng kiểu Safari: dấu × đơn giản, không nền tròn; có quầng trắng mờ để đọc được trên mọi ảnh.
@@ -902,6 +1087,7 @@ class TabSwitcherController(
             // placeCards ignores filtered-out IDs and preserves the original tab order.
             if (cardViews.isEmpty()) showEmptyCards() else placeCards(allTabs)
             }
+            scheduleThumbnailScan()
         }
         onQueryChanged = {
             browserStartupTrace("Summit filter tab grid") {
@@ -1548,6 +1734,7 @@ class TabSwitcherController(
             val inView = tabManager.getCurrentTabs()
             val tabs = inView.filter { it.id in ids }
             if (tabs.isEmpty()) return
+            tabs.forEach { cancelPendingThumbnail(it.id) }
             if (tabs.size >= inView.size) {
                 if (tabManager.isPrivateMode) {
                     onCloseTabs(tabs)

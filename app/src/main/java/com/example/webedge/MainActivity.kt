@@ -6,6 +6,7 @@ import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.res.Configuration
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -456,6 +457,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private var orbController: OrbMenuController? = null
     private lateinit var suggestionController: SuggestionController
     private var isActivityDestroyed = false
+    private var firstFrameCommitted = false
+    private val activeThumbnailScope = ThumbnailRequestScope()
+    private var activeThumbnailRequest: ThumbnailLoadHandle<Bitmap>? = null
     private var fullscreenTouchAt = 0L
     private val handler = Handler(Looper.getMainLooper())
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
@@ -1582,12 +1586,19 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                 }
             }
         }
+        val afterFirstFrame = Runnable {
+            if (!isActivityDestroyed) {
+                firstFrameCommitted = true
+                requestActiveTabThumbnail()
+            }
+            preloadSitePermissions.run()
+        }
         androidx.core.view.OneShotPreDrawListener.add(root) {
             val observer = root.viewTreeObserver
             if (root.isHardwareAccelerated && observer.isAlive) {
-                observer.registerFrameCommitCallback(preloadSitePermissions)
+                observer.registerFrameCommitCallback(afterFirstFrame)
             } else {
-                root.post(preloadSitePermissions)
+                root.post(afterFirstFrame)
             }
         }
     }
@@ -2503,6 +2514,22 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::web.isInitialized) tabPersistence.captureActiveTab(web, withThumbnail, canCaptureTabContent())
     }
 
+    private fun cancelActiveThumbnailRequest() {
+        activeThumbnailScope.cancel(activeThumbnailRequest)
+        activeThumbnailRequest = null
+    }
+
+    private fun requestActiveTabThumbnail() {
+        cancelActiveThumbnailRequest()
+        if (isActivityDestroyed || !browserStarted || !firstFrameCommitted ||
+            activeThumbnailScope.isClosed) return
+        val active = tabManager.getActive() ?: return
+        if (active.isPrivate || active.thumbnail != null || active.thumbnailVersion <= 0L) return
+        activeThumbnailRequest = activeThumbnailScope.track(
+            store.requestThumbnailLoad(tabManager, active, ThumbnailLoadPriority.ACTIVE)
+        )
+    }
+
     private fun captureActiveTabForGrid() {
         if (::web.isInitialized) {
             tabPersistence.captureActiveTabForGrid(web, canCaptureTabContent(), store.webDarkMode)
@@ -2706,6 +2733,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         updateTabDescription()
         trimBackgroundTabs()
         syncAutomaticGrip()
+        requestActiveTabThumbnail()
         trace?.mark("activate_end")
     }
 
@@ -2742,6 +2770,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             toast("Android System WebView hiện tại chưa hỗ trợ Private Profile. Hãy cập nhật Android System WebView rồi thử lại.")
             return false
         }
+        cancelActiveThumbnailRequest()
         val previousMode = tabManager.isPrivateMode
         captureActiveTab(withThumbnail = !ThumbnailReuseTrial.ENABLED)
         // The address bar and find field are Activity views, not part of a tab profile.
@@ -2936,11 +2965,13 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     private fun closeBrowserTab(tab: TabManager.Tab) {
+        if (tabManager.getActive() === tab) cancelActiveThumbnailRequest()
         tabOperations.closeTab(tab)
     }
 
     /** Đóng nhiều tab từ chế độ chọn của MenuTabs; một toast "Hoàn tác" chung mở lại tất cả. */
     private fun closeBrowserTabs(tabs: List<TabManager.Tab>) {
+        if (tabs.any { tabManager.getActive() === it }) cancelActiveThumbnailRequest()
         val entries = tabOperations.closeTabs(tabs)
         if (entries.isEmpty()) return
         toaster.show(
@@ -3531,6 +3562,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     }
 
     override fun onDestroy() {
+        firstFrameCommitted = false
+        cancelActiveThumbnailRequest()
+        activeThumbnailScope.close()
         webNavigationFade?.cancel()
         if (MenuTabsTrace.ENABLED) closeChromeTrace()
         dockRecheck?.removeListener()

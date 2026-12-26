@@ -181,6 +181,51 @@ class TabManager(
     private fun findTab(id: Long): Tab? =
         normalTabs.firstOrNull { it.id == id } ?: privateTabs.firstOrNull { it.id == id }
     internal fun owns(tab: Tab): Boolean = listFor(tab).any { it === tab }
+
+    internal data class RestoredThumbnailRequest(val id: Long, val url: String, val version: Long)
+
+    /** Request-time guard: only regular owned tabs with an unloaded matching saved preview. */
+    internal fun restoredThumbnailRequest(tab: Tab): RestoredThumbnailRequest? {
+        val id = tab.id
+        val url = tab.url
+        val version = tab.thumbnailVersion
+        if (!canApplyRestoredThumbnail(tab, id, url, version)) return null
+        return RestoredThumbnailRequest(id, url, version)
+    }
+
+    /** Shared guard: exact owned normal tab, matching metadata/version, nothing newer to overwrite. */
+    internal fun canApplyRestoredThumbnail(
+        tab: Tab,
+        expectedId: Long,
+        expectedUrl: String,
+        expectedVersion: Long
+    ): Boolean = RestoredThumbnailPolicy.canApply(
+        ownedNormal = normalTabs.any { it === tab },
+        isPrivate = tab.isPrivate,
+        id = tab.id,
+        url = tab.url,
+        thumbnailUrl = tab.thumbnailUrl,
+        thumbnailVersion = tab.thumbnailVersion,
+        hasThumbnail = tab.thumbnail != null,
+        expectedId = expectedId,
+        expectedUrl = expectedUrl,
+        expectedVersion = expectedVersion
+    )
+
+    /** Main-thread publish for a disk-restored preview. Never notifies the persistence listener. */
+    @androidx.annotation.MainThread
+    internal fun attachRestoredThumbnail(
+        tab: Tab,
+        expectedId: Long,
+        expectedUrl: String,
+        expectedVersion: Long,
+        bitmap: Bitmap
+    ): Boolean {
+        if (!canApplyRestoredThumbnail(tab, expectedId, expectedUrl, expectedVersion)) return false
+        if (bitmap.isRecycled) return false
+        tab.thumbnail = bitmap
+        return true
+    }
     fun count(): Int = if (privateMode) privateTabs.size else normalTabs.count { it.groupId == currentGroupId }
     fun privateCount(): Int = privateTabs.size
 

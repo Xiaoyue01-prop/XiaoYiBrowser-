@@ -1,5 +1,6 @@
 package com.example.webedge
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -57,6 +58,21 @@ class Store private constructor(context: Context) {
     private val tabWriter = TabSnapshotWriter<TabSnapshot>(tabIo, ::persistTabSnapshot) { error ->
         Log.w(TAG, "Tab persistence failed (${error.javaClass.simpleName})")
     }
+    /** Main-thread queue only; decrypt/decode runs one-by-one on the existing tabIo executor. */
+    private val restoredThumbnailLoader by lazy(LazyThreadSafetyMode.NONE) {
+        val thumbs = thumbnails
+        val main = handler
+        RestoredThumbnailLoader<Bitmap>(
+            executor = tabIo,
+            dispatchMain = { work -> main.post(work) },
+            load = { tabId, version ->
+                browserStartupTrace("Summit load saved thumbnail") {
+                    thumbs.load(tabId, version)
+                }
+            },
+            discard = { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
+        )
+    }
     private var tabPublisher = 0L // Main-thread ownership across Activity recreation.
     private var legacyMigrationRun = false // Writer only.
 
@@ -69,6 +85,34 @@ class Store private constructor(context: Context) {
     }
 
     internal fun pendingTabSnapshot(): TabSnapshot? = tabWriter.latest
+
+    /** Request one saved preview on tabIo; private tabs and mismatched metadata never reach it. */
+    @androidx.annotation.MainThread
+    internal fun requestThumbnailLoad(
+        tabManager: TabManager,
+        tab: TabManager.Tab,
+        priority: Int,
+        onShown: (Bitmap) -> Unit = {}
+    ): ThumbnailLoadHandle<Bitmap>? {
+        val request = tabManager.restoredThumbnailRequest(tab) ?: return null
+        return restoredThumbnailLoader.request(request.id, request.version, priority) { bitmap ->
+            val attached = tabManager.attachRestoredThumbnail(
+                tab, request.id, request.url, request.version, bitmap
+            )
+            val displayable = attached || (tabManager.owns(tab) && !tab.isPrivate &&
+                tab.previewForDisplay() === bitmap)
+            if (displayable && !tab.isPrivate) {
+                try {
+                    onShown(bitmap)
+                } catch (_: Exception) {
+                    // A detached card must not stop the queue or reject an attached preview.
+                }
+                true
+            } else {
+                false
+            }
+        }
+    }
 
     private fun persistTabSnapshot(snapshot: TabSnapshot, retry: () -> Boolean) {
         var result = browserStartupTrace("Summit tab writer persist") { saveTabs(snapshot) }
@@ -283,7 +327,6 @@ class Store private constructor(context: Context) {
         get() = LandscapeDockPreference.fromStored(sp.getString("landscape_dock_side", null))
         set(value) { sp.edit().putString("landscape_dock_side", value.name).apply() }
 
-    private data class SavedPreview(val version: Long, val url: String)
     private enum class TabSaveResult { COMMITTED, RETRY, BLOCKED }
 
     /** The writer owns thumbnail reads/writes and publishes tab and group metadata together. */
@@ -291,49 +334,35 @@ class Store private constructor(context: Context) {
         if (ProtectedRecords.failed || !ProtectedRecords.readable(sp, "saved_tabs")) return TabSaveResult.BLOCKED
         val previous = runCatching {
             ProtectedRecords.read(sp, "tab_groups")
-            val old = JSONArray(ProtectedRecords.read(sp, "saved_tabs") ?: "[]")
-            buildMap {
-                for (i in 0 until old.length()) {
-                    val item = old.optJSONObject(i) ?: continue
-                    put(item.optLong("id"), SavedPreview(item.optLong("thumbnailVersion", 0L), item.optString("thumbnailUrl", "")))
-                }
-            }
+            SavedTabRecords.parsePreviews(ProtectedRecords.read(sp, "saved_tabs"))
         }.getOrElse { return TabSaveResult.BLOCKED }
 
         var thumbnailFailed = false
         val arr = JSONArray()
         val retainedPreviews = mutableMapOf<Long, Long>()
         for (tab in snapshot.tabs) {
-            val old = previous[tab.id] ?: SavedPreview(0L, "")
+            val old = previous[tab.id] ?: SavedTabRecords.SavedPreview(0L, "")
+            val thumbnail = tab.thumbnail
+            val plan = SavedTabRecords.planPreview(
+                old = old,
+                hasUsableThumbnail = thumbnail != null && !thumbnail.isRecycled,
+                thumbnailVersion = tab.thumbnailVersion,
+                thumbnailUrl = tab.thumbnailUrl,
+                oldPreviewExists = { thumbnails.exists(tab.id, old.version) }
+            )
             var preview = old
-            if (tab.thumbnail?.isRecycled == false &&
-                (tab.thumbnailVersion != old.version || !thumbnails.exists(tab.id, old.version))) {
-                if (thumbnails.save(tab.id, old.version, tab.thumbnailVersion, tab.thumbnail)) {
-                    preview = SavedPreview(tab.thumbnailVersion, tab.thumbnailUrl)
+            if (plan.saveThumbnail) {
+                if (tab.thumbnail?.isRecycled == false &&
+                    thumbnails.save(tab.id, old.version, tab.thumbnailVersion, tab.thumbnail)) {
+                    preview = plan.preview
                 } else {
                     thumbnailFailed = true
                 }
             }
             retainedPreviews[tab.id] = preview.version
-            arr.put(JSONObject()
-                .put("id", tab.id)
-                .put("url", tab.url)
-                .put("title", tab.title)
-                .put("active", tab.isActive)
-                .put("thumbnailUrl", preview.url)
-                .put("thumbnailVersion", preview.version)
-                .put("desktop", tab.desktop)
-                .put("group", tab.groupId)
-                .apply {
-                    tab.readingPosition?.let {
-                        put("readingUrl", it.url)
-                        put("scrollX", it.x)
-                        put("scrollY", it.y)
-                    }
-                })
+            arr.put(SavedTabRecords.encodeTab(tab, preview))
         }
-        val groups = JSONArray()
-        for (group in snapshot.groups) groups.put(JSONObject().put("id", group.id).put("name", group.name))
+        val groups = SavedTabRecords.encodeGroups(snapshot.groups)
         if (!ProtectedRecords.write(sp, mapOf("saved_tabs" to arr.toString(), "tab_groups" to groups.toString()),
                 durableTabs = true)) {
             return if (ProtectedRecords.failed) TabSaveResult.BLOCKED else TabSaveResult.RETRY
@@ -348,31 +377,7 @@ class Store private constructor(context: Context) {
         val arr = browserStartupTrace("Summit read saved tabs metadata") {
             ProtectedRecords.readArray(sp, "saved_tabs", strictSchema = true)
         }
-        val result = mutableListOf<PersistedTab>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            result.add(
-                PersistedTab(
-                    id = obj.optLong("id", 0L),
-                    url = obj.optString("url", ""),
-                    title = obj.optString("title", ""),
-                    isActive = obj.optBoolean("active", false),
-                    thumbnail = obj.optLong("id", 0L).takeIf { it > 0L }?.let { id ->
-                        browserStartupTrace("Summit load saved thumbnail") {
-                            thumbnails.load(id, obj.optLong("thumbnailVersion", 0L))
-                        }
-                    },
-                    thumbnailUrl = obj.optString("thumbnailUrl", ""),
-                    thumbnailVersion = obj.optLong("thumbnailVersion", 0L),
-                    desktop = obj.optBoolean("desktop", false),
-                    groupId = obj.optLong("group", TabManager.MAIN_GROUP_ID),
-                    readingPosition = obj.optString("readingUrl").takeIf { it.isNotBlank() }?.let {
-                        TabReadingPosition(it, obj.optInt("scrollX"), obj.optInt("scrollY"))
-                    }
-                )
-            )
-        }
-        result
+        SavedTabRecords.decodeTabs(arr)
     }
 
     @androidx.annotation.MainThread
