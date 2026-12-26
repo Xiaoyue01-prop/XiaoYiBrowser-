@@ -25,7 +25,7 @@ class ThumbnailAsyncLoadingTest {
             task.run()
             return true
         }
-        fun runAll() { while (runNext()) Unit }
+        fun runAll() { while (runNext()) {} }
     }
 
     private class ManualMain {
@@ -177,7 +177,7 @@ class ThumbnailAsyncLoadingTest {
         assertEquals(1, io.executions)
         cancelled.cancel()
         loader.request(31L, 2L, ThumbnailLoadPriority.ACTIVE) {
-            oldShown.add("unexpected"); newShown.add(it); true
+            newShown.add(it); true
         }
         assertEquals(1, io.executions)
         assertTrue(io.runNext())
