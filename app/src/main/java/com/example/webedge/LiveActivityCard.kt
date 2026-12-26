@@ -251,7 +251,7 @@ internal class LiveActivityCard(
 
     private fun bindDownload(event: LiveEvent) {
         val percent = event.progress?.let { "${(it.coerceIn(0f, 1f) * 100).toInt()}%" }
-        val state = if (event.paused) "Đang tạm dừng" else "Đang tải"
+        val state = if (event.paused) event.subtitle.ifBlank { "Tạm dừng" } else "Đang tải"
         caption.updateText(listOfNotNull(state, percent).joinToString(" · "))
         bindProgress(event.progress)
     }

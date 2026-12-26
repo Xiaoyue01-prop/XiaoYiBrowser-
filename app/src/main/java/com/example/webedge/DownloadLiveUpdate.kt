@@ -16,6 +16,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Bundle
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -72,17 +73,52 @@ object DownloadLiveUpdate {
         )
     }
 
-    /** Trang cài đặt kênh "Download finished" để bật Banner/Hiện nổi. */
+    // Android owns the transfer. Reattach observers after process death without
+    // re-enqueuing requests or persisting authenticated URLs and cookies.
+    fun reconcile(context: Context) {
+        val app = context.applicationContext
+        scope.launch {
+            try {
+                val notifications = app.getSystemService(NotificationManager::class.java) ?: return@launch
+                if (!notifications.areNotificationsEnabled()) return@launch
+                val dm = app.getSystemService(DownloadManager::class.java) ?: return@launch
+                val pending = DownloadManager.STATUS_PENDING or DownloadManager.STATUS_RUNNING or
+                    DownloadManager.STATUS_PAUSED
+                val stale = notifications.activeNotifications.filter {
+                    it.notification.channelId == CHANNEL_ID && it.isOngoing &&
+                        !activeJobs.containsKey(it.id.toLong())
+                }.mapTo(mutableSetOf()) { it.id }
+                dm.query(DownloadManager.Query().setFilterByStatus(pending))?.use { cursor ->
+                    val idColumn = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
+                    val titleColumn = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idColumn)
+                        stale.remove(id.toInt())
+                        if (!activeJobs.containsKey(id)) {
+                            track(app, id, cursor.getString(titleColumn).orEmpty().ifBlank { "Tệp tải xuống" })
+                        }
+                    }
+                } ?: return@launch
+                // A transfer may finish while Summit is gone. Clear only the old
+                // progress notification, leaving the system completion notice intact.
+                for (id in stale) {
+                    if (!activeJobs.containsKey(id.toLong())) notifications.cancel(id)
+                }
+            } catch (e: RuntimeException) {
+                android.util.Log.w("SummitDownload", "Refresh: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
     fun track(context: Context, downloadId: Long, fileName: String) {
         val appContext = context.applicationContext
         ensureChannel(appContext)
-        activeJobs.remove(downloadId)?.cancel()
-
-        activeJobs[downloadId] = scope.launch {
+        val observer = scope.launch(start = CoroutineStart.LAZY) {
             val dm = appContext.getSystemService(
                 Context.DOWNLOAD_SERVICE
             ) as DownloadManager
 
+            var lastPauseReason: Int? = null
             var lastPercent = -1
             var lastUpdateAt = 0L
             // Hỏi thưa hơn khi tiến độ đứng yên (ít đánh thức CPU và ít truy vấn hơn).
@@ -96,6 +132,10 @@ object DownloadLiveUpdate {
                     val cursor = dm.query(
                         DownloadManager.Query().setFilterById(downloadId)
                     )
+                    if (!isActive) {
+                        cursor?.close()
+                        break
+                    }
 
                     var status = -1
                     var downloaded = 0L
@@ -147,10 +187,16 @@ object DownloadLiveUpdate {
                         }
 
                         DownloadManager.STATUS_PAUSED -> {
-                            postProgress(
-                                appContext, downloadId, fileName,
-                                "Đang tạm dừng", downloaded, total, true, 0L
-                            )
+                            if (lastPauseReason != reason || downloaded != sampleBytes) {
+                                postProgress(
+                                    appContext, downloadId, fileName,
+                                    downloadPauseLabel(reason), downloaded, total, true, 0L
+                                )
+                            }
+                            lastPauseReason = reason
+                            sampleBytes = downloaded
+                            sampleAt = System.currentTimeMillis()
+                            speedBps = 0.0
                             nextDelayMs = 2000L
                         }
 
@@ -166,7 +212,7 @@ object DownloadLiveUpdate {
 
                             nextDelayMs = if (percent != lastPercent) 750L else 1500L
                             val now = System.currentTimeMillis()
-                            if (percent != lastPercent ||
+                            if (lastPauseReason != null || percent != lastPercent ||
                                 now - lastUpdateAt >= 2500L
                             ) {
                                 val dt = (now - sampleAt) / 1000.0
@@ -180,6 +226,7 @@ object DownloadLiveUpdate {
                                     appContext, downloadId, fileName,
                                     "Đang tải xuống", downloaded, total, false, speedBps.toLong()
                                 )
+                                lastPauseReason = null
                                 lastPercent = percent
                                 lastUpdateAt = now
                             }
@@ -197,14 +244,18 @@ object DownloadLiveUpdate {
 
                     delay(nextDelayMs)
                 }
-            } catch (_: SecurityException) {
-                // Notification permission may have been revoked.
-            } finally {
-                activeJobs.remove(downloadId)
-                // Xong, lỗi, bị huỷ hay dòng tải bị xoá: đều không còn "đang chạy".
-                LiveEventHub.remove("dl:$downloadId")
+            } catch (e: RuntimeException) {
+                if (isActive) android.util.Log.w("SummitDownload", "Tracking: ${e.javaClass.simpleName}")
             }
         }
+        if (activeJobs.putIfAbsent(downloadId, observer) != null) {
+            observer.cancel()
+            return
+        }
+        observer.invokeOnCompletion {
+            if (activeJobs.remove(downloadId, observer)) LiveEventHub.remove("dl:$downloadId")
+        }
+        observer.start()
     }
 
     /**
@@ -228,7 +279,7 @@ object DownloadLiveUpdate {
                 }.getOrDefault(0)
 
                 if (removed > 0) {
-                    activeJobs.remove(downloadId)?.cancel()
+                    activeJobs[downloadId]?.cancel()
                     postComplete(
                         appContext, downloadId, fileName,
                         "Đã hủy tải xuống"
@@ -349,7 +400,7 @@ object DownloadLiveUpdate {
                 key = "dl:$id",
                 kind = LiveKind.DOWNLOAD,
                 title = name,
-                subtitle = if (paused) "Đang tạm dừng" else "$percent%",
+                subtitle = if (paused) state else "$percent%",
                 progress = if (total > 0L) percent / 100f else null,
                 paused = paused
             )
@@ -395,7 +446,7 @@ object DownloadLiveUpdate {
             .setLargeIcon(fileTile(name, null))
             .setColor(accent)
             .setContentTitle(shortName(name).ifBlank { "Đang tải file" })
-            .setContentText(details)
+            .setContentText(if (paused) "$state · $details" else details)
             .setSubText(sub)
             // Chip trên đảo/thanh trạng thái: hiện % (hoặc dung lượng đã tải) thay vì bộ đếm giây mặc định.
             .setShortCriticalText(chipText(percent, total, downloaded))

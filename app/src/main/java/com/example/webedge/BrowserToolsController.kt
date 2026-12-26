@@ -265,13 +265,22 @@ class BrowserToolsController(
         } else formatBytes(item.downloaded)
 
         val actionType = when {
+            item.status == DownloadManager.STATUS_PAUSED &&
+                (item.reason == DownloadManager.PAUSED_WAITING_FOR_NETWORK ||
+                    item.reason == DownloadManager.PAUSED_QUEUED_FOR_WIFI) -> "network"
             active -> "active"
             item.status == DownloadManager.STATUS_SUCCESSFUL -> "complete"
             else -> "other"
         }
         if (row.actionType != actionType) {
             row.actions.removeAllViews()
-            if (actionType == "complete") {
+            if (actionType == "network") {
+                row.actions.addView(actionButton("Kết nối mạng", accent) {
+                    runCatching {
+                        activity.startActivity(Intent(android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                    }.onFailure { toast("Hãy kiểm tra mạng trong Cài đặt") }
+                }, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(6) })
+            } else if (actionType == "complete") {
                 row.actions.addView(actionButton("Mở", accent) { openDownload(item) },
                     LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(6) })
                 row.actions.addView(actionButton("Chia sẻ", muted) { shareDownload(item) },
@@ -300,7 +309,7 @@ class BrowserToolsController(
             val percent = if (item.total > 0L) ((item.downloaded * 100L) / item.total).toInt().coerceIn(0, 100) else null
             if (percent == null) "Đang tải xuống" else "Đang tải xuống · $percent%"
         }
-        DownloadManager.STATUS_PAUSED -> "Tạm dừng · ${pauseReason(item.reason)}"
+        DownloadManager.STATUS_PAUSED -> downloadPauseLabel(item.reason)
         DownloadManager.STATUS_SUCCESSFUL -> "Đã tải xong · ${formatDate(item.modifiedAt)}"
         DownloadManager.STATUS_FAILED -> "Tải thất bại · ${failureReason(item.reason)} (mã ${item.reason})"
         else -> "Không xác định"
@@ -328,14 +337,6 @@ class BrowserToolsController(
         DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "phản hồi HTTP không hỗ trợ"
         in 400..599 -> "máy chủ trả HTTP $reason"
         else -> "lỗi hệ thống"
-    }
-
-    private fun pauseReason(reason: Int): String = when (reason) {
-        DownloadManager.PAUSED_WAITING_TO_RETRY -> "đang thử lại"
-        DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "chờ mạng"
-        DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "chờ Wi-Fi"
-        DownloadManager.PAUSED_UNKNOWN -> "hệ thống tạm dừng"
-        else -> "mã $reason"
     }
 
     private fun openDownload(item: DownloadItem) {

@@ -1287,6 +1287,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         if (::pipController.isInitialized) pipController.trace("onResume")
         requestHighRefreshRate()
         if (isLockUiActive()) return
+        if (firstFrameCommitted) DownloadLiveUpdate.reconcile(this)
         if (::web.isInitialized) {
             val currentWeb = web
             currentWeb.post { client.captureEchoHistory(currentWeb) }
@@ -1592,6 +1593,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         val afterFirstFrame = Runnable {
             if (!isActivityDestroyed) {
                 firstFrameCommitted = true
+                if (!isLockUiActive()) DownloadLiveUpdate.reconcile(this)
                 requestActiveTabThumbnail()
             }
             preloadSitePermissions.run()
