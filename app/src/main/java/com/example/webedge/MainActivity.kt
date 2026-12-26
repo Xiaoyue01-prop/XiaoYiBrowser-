@@ -1539,6 +1539,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             beforeDestroy = { view ->
                 webNavigationFade?.cancel(view)
                 adaptiveViewport.forget(view)
+                AdBlocker.forget(view)
+                YouTubeAdBlocker.forget(view)
+                contextMenuController?.invalidateBridgeGesture(view)
                 if (::pageTransition.isInitialized) pageTransition.forget(view)
             }
         )
@@ -2990,13 +2993,26 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         tabWebViewLifecycle.trim(tabManager, max, if (::web.isInitialized) web else null)
     }
 
-    override fun onLowMemory() {
-        super.onLowMemory()
+    private fun trimForLowMemory() {
         // Hệ thống thiếu RAM: chỉ giữ tab đang xem và một tab gần nhất.
         if (browserTabs != null && ::web.isInitialized) {
             trimBackgroundTabs(Constants.LOW_MEMORY_LIVE_WEBVIEWS)
             if (::pageTransition.isInitialized) pageTransition.clear()
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Android 14+ ngừng gọi onLowMemory(); chỉ thu gọn khi app ở nền và hệ thống báo áp lực RAM,
+        // không cắt ở TRIM_MEMORY_UI_HIDDEN để tránh reload tab khi chuyển app nhanh.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            trimForLowMemory()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimForLowMemory()
     }
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {

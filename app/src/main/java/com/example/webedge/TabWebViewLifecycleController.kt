@@ -81,6 +81,7 @@ class TabWebViewLifecycleController(
         runCatching { view.webChromeClient = WebChromeClient() }
         runCatching { view.setDownloadListener(null) }
         runCatching { view.setFindListener(null) }
+        runCatching { view.setOnTouchListener(null) }
         runCatching { view.setOnScrollChangeListener(null as View.OnScrollChangeListener?) }
     }
 
