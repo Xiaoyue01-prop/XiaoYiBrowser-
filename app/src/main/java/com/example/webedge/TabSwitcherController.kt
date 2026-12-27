@@ -2058,7 +2058,8 @@ class TabSwitcherController(
                         popScale = if (canPop) Constants.MENU_POP_SCALE else 1f,
                         popTowardTarget = if (canPop) Constants.MENU_POP_TOWARD else 0f,
                         popDelayMs = if (canPop) Constants.MENU_POP_DELAY_MS else 0L,
-                        popMaxDistancePx = dp(Constants.TAB_POP_MAX_DP).toFloat()
+                        popMaxDistancePx = dp(Constants.TAB_POP_MAX_DP).toFloat(),
+                        allowSoftDeformation = false,
                     )) {
                     // enter tự đặt alpha = 0 rồi fade lên, không cần hiện thủ công.
                     AnimationSystem.enter(container)
