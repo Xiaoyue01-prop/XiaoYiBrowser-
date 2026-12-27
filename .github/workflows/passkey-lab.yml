@@ -1,0 +1,39 @@
+name: Summit Passkey Lab
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/passkey-lab/**'
+      - '.github/workflows/passkey-lab.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.7.0
+      - name: Build standalone APK
+        working-directory: tools/passkey-lab
+        run: gradle --no-daemon assembleRelease
+      - name: Sign lab APK and generate matching Worker
+        working-directory: tools/passkey-lab
+        run: bash package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Summit-Passkey-Lab
+          path: tools/passkey-lab/dist/
+          if-no-files-found: error
