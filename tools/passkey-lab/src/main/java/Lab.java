@@ -8,6 +8,8 @@ import android.view.View;
 import android.widget.*;
 import androidx.credentials.*;
 import androidx.credentials.exceptions.*;
+import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException;
+import androidx.credentials.exceptions.publickeycredential.GetPublicKeyCredentialDomException;
 import org.json.*;
 import java.security.SecureRandom;
 import java.nio.charset.StandardCharsets;
@@ -95,6 +97,16 @@ public final class Lab extends Activity {
         stop.cancel();
         super.onDestroy();
     }
+    private static String describeError(Exception error) {
+        if (error instanceof CreatePublicKeyCredentialDomException) {
+            return ((CreatePublicKeyCredentialDomException) error).getDomError().getClass().getSimpleName();
+        }
+        if (error instanceof GetPublicKeyCredentialDomException) {
+            return ((GetPublicKeyCredentialDomException) error).getDomError().getClass().getSimpleName();
+        }
+        return error.getClass().getSimpleName();
+    }
+
     void createPasskey() {
         busy();
         try {
@@ -112,7 +124,7 @@ public final class Lab extends Activity {
                         finishStep("Đã tạo " + name + ". Chọn đúng tên này ở bước 2 và 3.");
                     }
                     public void onError(CreateCredentialException e) {
-                        finishStep("Tạo Passkey chưa thành công · " + e.getClass().getSimpleName());
+                        finishStep("Bước 1 · Tạo Passkey thất bại · " + describeError(e));
                     }
                 });
         } catch (Exception e) { finishStep("Lỗi tạo yêu cầu · " + e.getClass().getSimpleName()); }
@@ -153,7 +165,7 @@ public final class Lab extends Activity {
                         finally { if (secret != null) Arrays.fill(secret,(byte)0); }
                     }
                     public void onError(GetCredentialException e) {
-                        finishStep("Chưa lấy được Passkey · " + e.getClass().getSimpleName());
+                        finishStep((encrypt ? "Bước 2" : "Bước 3") + " · Lấy Passkey thất bại · " + describeError(e));
                     }
                 });
         } catch (Exception e) { finishStep("Lỗi tạo yêu cầu · " + e.getClass().getSimpleName()); }

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+umask 077
+: "${SUMMIT_LAB_KEYSTORE_B64:?Missing Summit Lab signing key. See tools/passkey-lab/README.md}"
+: "${SUMMIT_LAB_PASSWORD:?Missing Summit Lab signing password}"
 keydir=$(mktemp -d)
 trap 'rm -f "$keydir/lab.p12"; rmdir "$keydir"' EXIT
-export LAB_PASS=$(openssl rand -hex 32)
-keytool -genkeypair -keystore "$keydir/lab.p12" -storepass:env LAB_PASS \
-    -alias lab -keyalg EC -groupname secp256r1 -validity 365 -dname 'CN=Summit Passkey Lab Test Only'
+printf '%s' "$SUMMIT_LAB_KEYSTORE_B64" | base64 -d > "$keydir/lab.p12"
+unset SUMMIT_LAB_KEYSTORE_B64
 mkdir -p dist
 apk=dist/Summit-Passkey-Lab.apk
-"$signer" sign --ks "$keydir/lab.p12" --ks-pass env:LAB_PASS --v4-signing-enabled false \
+"$signer" sign --ks "$keydir/lab.p12" --ks-pass env:SUMMIT_LAB_PASSWORD --ks-key-alias lab --v4-signing-enabled false \
     --out "$apk" build/outputs/apk/release/*-unsigned.apk
 digest=$("$signer" verify --print-certs "$apk" | awk '/certificate SHA-256 digest:/ {print $NF}')
 [[ "$digest" =~ ^[[:xdigit:]]{64}$ ]]

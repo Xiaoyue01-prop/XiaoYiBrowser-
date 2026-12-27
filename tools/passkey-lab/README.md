@@ -6,5 +6,8 @@ Cài cùng APK thử trên hai máy. Trên máy A, tạo Passkey thử lưu tron
 
 Kết quả ĐẠT xác nhận mở được mẫu với PRF tương ứng. Ứng dụng chỉ thử thao tác cục bộ với dữ liệu cố định. Chưa thực hiện xác thực tài khoản trên máy chủ hay đồng bộ với Drive. Dùng credential thử riêng. Sau khi thử xong, xóa Passkey thử trong trình quản lý mật khẩu và gỡ liên kết với chứng thư thử trước khi dùng tên miền cho sản phẩm.
 
-Build bằng JDK 17+, Gradle 9.7 và Android SDK 37. Bản build lại cần ký riêng rồi thay fingerprint bằng SHA-256 của chứng thư mới. Worker kèm theo chỉ liên kết APK thử đã phát hành trong gói này.
-Mỗi build ký bằng khóa thử mới. Dùng APK và Worker cùng artifact trên hai máy. Nếu Android báo xung đột chữ ký khi đổi build, gỡ riêng Summit Passkey Lab trước khi cài lại.
+## Ký cố định cho Lab
+
+Chủ repo chạy một lần `bash tools/passkey-lab/setup-key.sh` trên máy cá nhân có GitHub CLI đã đăng nhập, JDK và OpenSSL. Khóa thử ở ~/.summit-passkey-lab cần sao lưu riêng. Script dừng nếu phát hiện secret có sẵn. Nếu chỉ có SUMMIT_LAB_PASSWORD do upload gián đoạn, xác minh mật khẩu thuộc khóa vừa tạo rồi chạy riêng lệnh gửi SUMMIT_LAB_KEYSTORE_B64 từ cùng thư mục khóa. Giữ khóa Lab riêng với Summit chính.
+
+Build bằng JDK 17+, Gradle 9.7 và SDK 37. Bước ký yêu cầu hai Actions secrets SUMMIT_LAB_KEYSTORE_B64 và SUMMIT_LAB_PASSWORD. Thiếu khóa hoặc sai mật khẩu sẽ dừng. Khi chuyển từ bản ký tạm, gỡ riêng Lab cũ, cài Lab mới và cập nhật Worker một lần. Các bản dùng cùng khóa có thể cài cập nhật. Khi lỗi, ghi lại bước và tên lỗi DOM hiện trên màn hình.

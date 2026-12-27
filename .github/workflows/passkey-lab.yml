@@ -31,6 +31,9 @@ jobs:
         run: gradle --no-daemon assembleRelease
       - name: Sign lab APK and generate matching Worker
         working-directory: tools/passkey-lab
+        env:
+          SUMMIT_LAB_KEYSTORE_B64: ${{ secrets.SUMMIT_LAB_KEYSTORE_B64 }}
+          SUMMIT_LAB_PASSWORD: ${{ secrets.SUMMIT_LAB_PASSWORD }}
         run: bash package.sh
       - uses: actions/upload-artifact@v4
         with:
