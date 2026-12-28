@@ -19,3 +19,9 @@ Kiểm tra fingerprint với chứng thư phân phối đã biết. Thay Worker 
 ## Định dạng thử S2
 
 Tệp summit-sync-v2.s2 chứa S2.id.salt.iv.ciphertextAndTag (Base64URL không padding cho từng trường nhị phân). ID Passkey và salt ngẫu nhiên 32 byte công khai. PRF nhận SHA-256 của ngữ cảnh có phiên bản, ID, salt và Google subject đã đối chiếu token. Dùng trực tiếp 32 byte PRF dành riêng cho mục đích này với AES-256-GCM, IV ngẫu nhiên 12 byte mỗi bản, tag 128 bit và cùng ngữ cảnh làm AAD. Không lưu kết quả PRF. Drive vẫn thấy kích thước, thời điểm và ID Passkey. Giới hạn JSON gốc 8 MiB. Chỉ hợp nhất sau xác thực GCM và kiểm tra lược đồ.
+
+## Dùng lại khóa
+
+Sau lần đồng bộ mã hóa thành công, mục Tài khoản Google hiển thị “Đã bảo vệ bằng Passkey”. Những lần sau, nhấn Đồng bộ ngay để dùng lại khóa. Android quyết định phương thức xác minh. Nếu hệ thống chỉ hiện USB/NFC, vào Quản lý Passkey → Chọn Passkey đã có và chọn đúng khóa Summit Drive. Thao tác này không đổi khóa bảo vệ dữ liệu đã mã hóa.
+
+Chỉ xác nhận thiết lập lần đầu khi chưa có khóa. Nếu đã tạo khóa nhưng hủy lần mở đầu tiên, Đồng bộ ngay sẽ dùng thông tin thiết lập dở trên máy này. Khi đã liên kết một khóa, thiếu tệp mã hóa hoặc chọn sai khóa sẽ dừng đồng bộ. Trạng thái bảo vệ không áp dụng cho bản cũ chưa mã hóa.

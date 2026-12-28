@@ -114,4 +114,31 @@ class DriveTransferTest {
         assertEquals(1, drive.serial)
         assertEquals("other device", drive.read("1", true))
     }
+
+    @Test fun consecutiveSyncsAndNewDeviceReuseOriginalPasskey() = runBlocking {
+        var registrations = 0
+        var unlocks = 0
+        suspend fun transfer(data: SyncData, pin: DriveVault?) =
+            DriveTransfer(drive).synchronize(data, "alice", true, pin,
+                { registrations++; vault },
+                { active -> assertEquals(vault, active); unlocks++; secret.copyOf() },
+                { assertEquals(vault, it) })
+        transfer(local, null)
+        transfer(legacy, vault)
+        assertEquals(local.merge(legacy), transfer(SyncData(), null))
+        assertEquals(1, registrations)
+        assertEquals(3, unlocks)
+        assertEquals(1, drive.ids(DriveTransfer.SEALED).size)
+    }
+
+    @Test fun missingBoundSnapshotNeverCreatesAnotherCredential() = runBlocking {
+        var registered = false
+        val failure = runCatching {
+            DriveTransfer(drive).synchronize(local, "alice", true, vault,
+                { registered = true; vault }, { secret.copyOf() }, {})
+        }
+        assertTrue(failure.isFailure)
+        assertFalse(registered)
+        assertTrue(drive.files.isEmpty())
+    }
 }

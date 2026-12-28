@@ -1298,7 +1298,7 @@ internal class MenuController(
         showPanel(panel)
     }
 
-    private fun showGoogleAccount(account: GoogleAccountProfile?, startSync: Boolean = false, protect: Boolean = false) {
+    private fun showGoogleAccount(account: GoogleAccountProfile?, startSync: Boolean = false, protect: Boolean = false, picker: Boolean = false) {
         if (host.isPrivateMode) return
         val panel = makePanel("Tài khoản Google", null, 340) { showMainPage() }
         if (account == null) {
@@ -1353,17 +1353,22 @@ internal class MenuController(
             else showDriveProtection(account)
         }
         panel.body.addView(protectButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        val manageKey = panelButton("Quản lý Passkey", accent) {
+            if (googleSync.busy) host.toast("Đang đồng bộ")
+            else if (googleAccount.profile == account && !host.isPrivateMode) showDriveKeys(account)
+        }
+        panel.body.addView(manageKey, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         addRecoveryEntry(panel)
         lateinit var syncNow: View
-        lateinit var pickKey: View
         fun refreshAccount() {
             val card = menuCard as? ViewGroup ?: return
             if (!isOpen || host.isPrivateMode || googleAccount.profile != account ||
                 card.childCount == 0 || card.getChildAt(card.childCount - 1) !== panel.page) return
             val enabled = googleSync.enabled()
             if (syncSwitch.isChecked != enabled) syncSwitch.setCheckedSilently(enabled, true)
-            pickKey.visibility = if (enabled && googleSync.protectedMode()) View.VISIBLE else View.GONE
-            protectButton.visibility = if (googleSync.protectedMode()) View.GONE else View.VISIBLE
+            val keyState = googleSync.passkeyState()
+            manageKey.visibility = if (keyState != DrivePasskeyState.OFF) View.VISIBLE else View.GONE
+            protectButton.visibility = if (keyState == DrivePasskeyState.OFF) View.VISIBLE else View.GONE
             val last = store.syncLastSuccess
             status.text = when {
                 googleSync.busy -> "Đang đồng bộ…"
@@ -1371,8 +1376,11 @@ internal class MenuController(
                 enabled && !store.syncHealthy() -> if (googleSync.protectedMode())
                     "Đồng bộ tạm dừng. Nhấn Đồng bộ ngay để kiểm tra nhật ký và dùng Passkey."
                     else "Đồng bộ tạm dừng. Chọn mã hóa hoặc Đồng bộ ngay để kiểm tra nhật ký trước khi tải lên."
+                keyState == DrivePasskeyState.INVALID -> "Không đọc được liên kết Passkey. Đồng bộ đã dừng."
                 googleSync.protectedMode() && !enabled -> "Đã tắt đồng bộ. Khi bật lại cần Passkey."
-                googleSync.protectedMode() -> "Đồng bộ thủ công bằng Passkey. Bản cũ (nếu có) vẫn chưa mã hóa." +
+                keyState == DrivePasskeyState.PENDING -> "Chưa xác nhận mã hóa. Chọn khóa trong Quản lý Passkey."
+                keyState == DrivePasskeyState.DRAFT -> "Đã tạo Passkey. Nhấn Đồng bộ ngay để hoàn tất mã hóa."
+                keyState == DrivePasskeyState.BOUND -> "🔒 Đã bảo vệ bằng Passkey · Đồng bộ thủ công\nBản cũ (nếu có) vẫn chưa mã hóa." +
                     if (last > 0) "\nLần đồng bộ cuối: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last)) else ""
                 !enabled -> "Đồng bộ qua Google Drive đang tắt."
                 last > 0 -> "Lần đồng bộ cuối: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last))
@@ -1380,15 +1388,6 @@ internal class MenuController(
             }
             syncNow.visibility = if (enabled) View.VISIBLE else View.GONE
         }
-        pickKey = panelButton("Chọn Passkey đã có", accent) {
-            if (googleSync.busy) host.toast("Đang đồng bộ")
-            else if (googleAccount.profile == account && !host.isPrivateMode) {
-                host.toast("Chọn cùng khóa Summit Drive nếu được hỏi hai lần. Tránh chọn khóa Lab.")
-                googleSync.start(true, ::refreshAccount, picker = true)
-                refreshAccount()
-            }
-        }
-        panel.body.addView(pickKey, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         syncNow = panelButton("Đồng bộ ngay", accent) {
             if (googleSync.busy) host.toast("Đang đồng bộ")
             else {
@@ -1405,8 +1404,40 @@ internal class MenuController(
             }
         })
         showPanel(panel)
-        if (startSync) googleSync.start(true, ::refreshAccount, protect)
+        if (startSync) googleSync.start(true, ::refreshAccount, protect, picker)
         refreshAccount()
+    }
+
+    private fun showDriveKeys(account: GoogleAccountProfile) {
+        fun back() = showGoogleAccount(account)
+        val p = makePanel("Quản lý Passkey", null, 340) { back() }
+        val state = googleSync.passkeyState()
+        val enabled = googleSync.enabled()
+        fun ready() = !googleSync.busy && !host.isPrivateMode && googleAccount.profile == account &&
+            googleSync.enabled() && googleSync.passkeyState() == state
+        p.body.addView(TextView(activity).apply {
+            text = when {
+                state == DrivePasskeyState.INVALID -> "Không đọc được liên kết. Giữ nguyên dữ liệu và Passkey hiện có."
+                !enabled -> "Bật lại đồng bộ trong Tài khoản Google để sử dụng Passkey."
+                state == DrivePasskeyState.BOUND -> "Đồng bộ ngay dùng lại khóa đã liên kết. Nếu Android chỉ hiện USB hoặc NFC, chọn lại đúng khóa Summit Drive để đồng bộ. Thao tác này không đổi khóa."
+                state == DrivePasskeyState.DRAFT -> "Đã tạo khóa nhưng chưa hoàn tất đồng bộ. Chọn lại đúng khóa Summit Drive để tiếp tục."
+                else -> "Chọn khóa Summit Drive đã lưu. Nếu được hỏi hai lần, chọn cùng một khóa. Chỉ thiết lập mới nếu chưa có khóa."
+            } + "\n\nKhông chọn khóa Lab. Đừng xóa Passkey đang dùng vì có thể mất quyền đọc dữ liệu trên Drive."
+            textSize = 14f
+            styleSecondary(this)
+            setPadding(dp(22), dp(4), dp(22), dp(12))
+        })
+        if (enabled && state != DrivePasskeyState.INVALID && state != DrivePasskeyState.OFF) {
+            p.body.addView(panelButton("Chọn Passkey đã có", accent) {
+                if (ready()) showGoogleAccount(account, startSync = true, picker = true)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            if (state == DrivePasskeyState.PENDING) {
+                p.body.addView(panelButton("Thiết lập lần đầu", accent) {
+                    if (ready()) showDriveProtection(account)
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            }
+        }
+        showPanel(p)
     }
 
     private fun showDriveProtection(account: GoogleAccountProfile) {

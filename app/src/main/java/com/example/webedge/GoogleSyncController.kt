@@ -28,6 +28,10 @@ internal class GoogleSyncController(
     private val isPrivate: () -> Boolean,
     private val toast: (String) -> Unit
 ) {
+    // Main-thread guard shared by the browser and overlay activities.
+    private companion object {
+        val registering = mutableSetOf<String>()
+    }
     private val auth by lazy { Identity.getAuthorizationClient(activity) }
     var busy = false
         private set
@@ -36,7 +40,12 @@ internal class GoogleSyncController(
     private val modes = activity.getSharedPreferences("drive_protection", Activity.MODE_PRIVATE)
     private fun modeKey(subject: String) = SyncData.hash(subject)
     fun protectedMode() = account.profile?.subject?.let { modes.contains(modeKey(it)) } == true
+    fun passkeyState(): DrivePasskeyState {
+        val binding = account.profile?.subject?.let(::modeKey) ?: return DrivePasskeyState.OFF
+        return DrivePasskeyState.from(modes.getString(binding, null), modes.getString("enroll_$binding", null))
+    }
     private var manual = false
+    private var allowCreate = false
     private var usePicker = false
     private var onDone: (() -> Unit)? = null
     private fun onConsent(result: ActivityResult) {
@@ -112,6 +121,8 @@ internal class GoogleSyncController(
             }
             return
         }
+        // Only the setup confirmation may register a key. Sync and recovery never do.
+        allowCreate = interactive && protect && !picker
         usePicker = picker
         busy = true; manual = interactive; pending = profile; onDone = done
         try {
@@ -163,17 +174,23 @@ internal class GoogleSyncController(
                     val resultData = DriveTransfer(client).synchronize(snapshot, subject, encrypted, pin,
                         register = { withContext(Dispatchers.Main) {
                             checkSession()
-                            val selected = when {
-                                draft != null -> draft
-                                usePicker -> passkey.chooseExisting(subject)
-                                else -> passkey.register()
-                            }
+                            check(modes.getString(binding, null) == "pending")
+                            val selected = enrollDriveKey(draft, usePicker, allowCreate,
+                                choose = { passkey.chooseExisting(subject) },
+                                create = {
+                                    check(registering.add(binding))
+                                    try {
+                                        // Another window may have finished registration during the Drive read.
+                                        modes.getString(draftKey, null)?.let(DriveVault::parseHeader)
+                                            ?: passkey.register().also { created ->
+                                                check(modes.getString(binding, null) == "pending")
+                                                modes.edit().putString(draftKey, created.header).apply()
+                                            }
+                                    } finally {
+                                        registering.remove(binding)
+                                    }
+                                })
                             checkSession()
-                            if (draft == null && !usePicker) {
-                                // A draft has no authority over an existing Drive snapshot.
-                                check(modes.getString(binding, null) == "pending")
-                                modes.edit().putString(draftKey, selected.header).apply()
-                            }
                             selected
                         } },
                         unlock = { vault -> withContext(Dispatchers.Main) {
@@ -196,6 +213,9 @@ internal class GoogleSyncController(
                 store.applySync(subject, merged)
                 finish(if (encrypted) "Đã đồng bộ bằng Passkey" else "Đã đồng bộ lịch sử và dấu trang")
             } catch (e: CancellationException) { finish(null); throw e }
+            catch (_: DriveSetupRequired) {
+                finish("Chưa có bản mã hóa. Vào Quản lý Passkey để chọn khóa hoặc thiết lập lần đầu.")
+            }
             catch (_: MissingDrivePrf) {
                 finish("Trình quản lý Passkey chưa trả khóa PRF. Không tải dữ liệu lên.")
             }
@@ -223,7 +243,7 @@ internal class GoogleSyncController(
     private fun finish(message: String?) {
         val notify = manual
         val done = onDone
-        busy = false; pending = null; manual = false; usePicker = false; onDone = null
+        busy = false; pending = null; manual = false; usePicker = false; allowCreate = false; onDone = null
         if (!activity.isDestroyed && !activity.isFinishing) {
             if (notify && message != null) toast(message)
             done?.invoke()
