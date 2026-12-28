@@ -1365,6 +1365,10 @@ internal class MenuController(
             val last = store.syncLastSuccess
             status.text = when {
                 googleSync.busy -> "Đang đồng bộ…"
+                enabled && ProtectedRecords.failed -> "Lỗi lưu trữ. Kiểm tra trong Privacy Dashboard → Bảo mật."
+                enabled && !store.syncHealthy() -> if (googleSync.protectedMode())
+                    "Đồng bộ tạm dừng. Nhấn Đồng bộ ngay để kiểm tra nhật ký và dùng Passkey."
+                    else "Đồng bộ tạm dừng. Chọn mã hóa hoặc Đồng bộ ngay để kiểm tra nhật ký trước khi tải lên."
                 googleSync.protectedMode() && !enabled -> "Đã tắt đồng bộ. Khi bật lại cần Passkey."
                 googleSync.protectedMode() -> "Đồng bộ thủ công bằng Passkey. Bản cũ (nếu có) vẫn chưa mã hóa." +
                     if (last > 0) "\nLần đồng bộ cuối: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last)) else ""

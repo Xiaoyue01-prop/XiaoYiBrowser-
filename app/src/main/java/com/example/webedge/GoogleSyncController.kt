@@ -75,13 +75,41 @@ internal class GoogleSyncController(
             if (interactive) toast("Hãy tắt đồng bộ tài khoản cũ trước")
             return
         }
-        if (!store.syncHealthy()) {
-            if (interactive) toast("Dữ liệu đồng bộ cục bộ gặp lỗi; cần kiểm tra trước khi tải lên")
-            return
-        }
         if (protect && !protectedMode()) {
             // The user explicitly requested encrypted-only sync, even if OAuth is cancelled.
             modes.edit().putString(modeKey(profile.subject), "pending").apply()
+        }
+        if (!store.syncHealthy()) {
+            if (!interactive) return
+            if (ProtectedRecords.failed || !enabled()) {
+                toast("Chưa xác minh được kho dữ liệu. Kiểm tra Bảo mật và giữ nguyên dữ liệu ứng dụng.")
+                return
+            }
+            busy = true
+            manual = true
+            onDone = done
+            activity.lifecycleScope.launch {
+                val recovered = try {
+                    store.recheckSync(profile.subject) {
+                        !activity.isFinishing && !activity.isDestroyed && !isPrivate() &&
+                            account.profile == profile && BrowserLockPolicy.allowBrowserWindow(activity)
+                    }
+                } catch (e: CancellationException) {
+                    finish(null)
+                    throw e
+                } catch (_: Exception) { false }
+                if (!recovered) {
+                    finish(if (ProtectedRecords.failed) "Không đọc được kho dữ liệu. Đã dừng đồng bộ."
+                        else "Nhật ký chưa khớp dữ liệu trên máy. Chưa tải lên Drive.")
+                    return@launch
+                }
+                // Re-enter all account, protection and OAuth checks with the original action.
+                busy = false
+                manual = false
+                onDone = null
+                start(true, done, protect)
+            }
+            return
         }
         busy = true; manual = interactive; pending = profile; onDone = done
         try {
