@@ -37,6 +37,7 @@ internal class GoogleSyncController(
     private fun modeKey(subject: String) = SyncData.hash(subject)
     fun protectedMode() = account.profile?.subject?.let { modes.contains(modeKey(it)) } == true
     private var manual = false
+    private var usePicker = false
     private var onDone: (() -> Unit)? = null
     private fun onConsent(result: ActivityResult) {
         val profile = pending
@@ -62,7 +63,8 @@ internal class GoogleSyncController(
         }
     }
     fun enabled(): Boolean = account.profile?.subject?.let { store.syncAccount == it } == true
-    fun start(interactive: Boolean, done: (() -> Unit)? = null, protect: Boolean = false) {
+    fun start(interactive: Boolean, done: (() -> Unit)? = null, protect: Boolean = false, picker: Boolean = false) {
+        if (picker && (!interactive || !protectedMode())) return
         if (busy || isPrivate() || activity.isDestroyed || activity.isFinishing) return
         val profile = account.profile ?: return
         val email = profile.email
@@ -106,10 +108,11 @@ internal class GoogleSyncController(
                 busy = false
                 manual = false
                 onDone = null
-                start(true, done, protect)
+                start(true, done, protect, picker)
             }
             return
         }
+        usePicker = picker
         busy = true; manual = interactive; pending = profile; onDone = done
         try {
             val request = AuthorizationRequest.builder()
@@ -151,6 +154,8 @@ internal class GoogleSyncController(
                 val encrypted = mode != null
                 check(!encrypted || manual)
                 val pin = mode?.takeUnless { it == "pending" }?.let(DriveVault::parseHeader)
+                val draftKey = "enroll_$binding"
+                val draft = if (mode == "pending") modes.getString(draftKey, null)?.let(DriveVault::parseHeader) else null
                 val snapshot = store.enableSync(subject)
                 val passkey by lazy { DrivePasskey(activity) }
                 val merged = withContext(Dispatchers.IO) {
@@ -158,11 +163,22 @@ internal class GoogleSyncController(
                     val resultData = DriveTransfer(client).synchronize(snapshot, subject, encrypted, pin,
                         register = { withContext(Dispatchers.Main) {
                             checkSession()
-                            passkey.register()
+                            val selected = when {
+                                draft != null -> draft
+                                usePicker -> passkey.chooseExisting(subject)
+                                else -> passkey.register()
+                            }
+                            checkSession()
+                            if (draft == null && !usePicker) {
+                                // A draft has no authority over an existing Drive snapshot.
+                                check(modes.getString(binding, null) == "pending")
+                                modes.edit().putString(draftKey, selected.header).apply()
+                            }
+                            selected
                         } },
                         unlock = { vault -> withContext(Dispatchers.Main) {
                             checkSession()
-                            passkey.unlock(vault, subject)
+                            passkey.unlock(vault, subject, usePicker)
                         } },
                         beforeWrite = { vault ->
                             withContext(Dispatchers.Main) {
@@ -172,7 +188,7 @@ internal class GoogleSyncController(
                             verified = vault
                         })
                     if (encrypted && pin == null) {
-                        check(modes.edit().putString(binding, checkNotNull(verified).header).commit())
+                        check(modes.edit().putString(binding, checkNotNull(verified).header).remove(draftKey).commit())
                     }
                     resultData
                 }
@@ -187,11 +203,15 @@ internal class GoogleSyncController(
                 if (!modes.contains(modeKey(subject))) modes.edit().putString(modeKey(subject), "pending").apply()
                 finish("Drive có bản mã hóa. Hãy đồng bộ lại bằng Passkey.")
             }
-            catch (_: androidx.credentials.exceptions.CreateCredentialException) {
-                finish("Chưa tạo được Passkey Summit Drive. Kiểm tra liên kết ứng dụng và trình quản lý mật khẩu.")
+            catch (_: WrongDrivePasskey) {
+                finish("Chọn sai Passkey [WRONG_KEY]. Chưa tải lên Drive.")
             }
-            catch (_: androidx.credentials.exceptions.GetCredentialException) {
-                finish("Chưa mở được Passkey Summit Drive. Đồng bộ đã dừng.")
+            catch (e: androidx.credentials.exceptions.CreateCredentialException) {
+                finish("Chưa tạo được Passkey [CREATE/${DriveAssertion.error(e)}].")
+            }
+            catch (e: androidx.credentials.exceptions.GetCredentialException) {
+                val stage = if (usePicker) "PICK" else "OPEN"
+                finish("Chưa mở được Passkey [$stage/${DriveAssertion.error(e)}].")
             }
             catch (e: Exception) {
                 // Only show a bounded status; never expose tokens, URLs or response bodies.
@@ -203,7 +223,7 @@ internal class GoogleSyncController(
     private fun finish(message: String?) {
         val notify = manual
         val done = onDone
-        busy = false; pending = null; manual = false; onDone = null
+        busy = false; pending = null; manual = false; usePicker = false; onDone = null
         if (!activity.isDestroyed && !activity.isFinishing) {
             if (notify && message != null) toast(message)
             done?.invoke()

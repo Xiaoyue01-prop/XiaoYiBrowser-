@@ -1355,12 +1355,14 @@ internal class MenuController(
         panel.body.addView(protectButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         addRecoveryEntry(panel)
         lateinit var syncNow: View
+        lateinit var pickKey: View
         fun refreshAccount() {
             val card = menuCard as? ViewGroup ?: return
             if (!isOpen || host.isPrivateMode || googleAccount.profile != account ||
                 card.childCount == 0 || card.getChildAt(card.childCount - 1) !== panel.page) return
             val enabled = googleSync.enabled()
             if (syncSwitch.isChecked != enabled) syncSwitch.setCheckedSilently(enabled, true)
+            pickKey.visibility = if (enabled && googleSync.protectedMode()) View.VISIBLE else View.GONE
             protectButton.visibility = if (googleSync.protectedMode()) View.GONE else View.VISIBLE
             val last = store.syncLastSuccess
             status.text = when {
@@ -1378,6 +1380,15 @@ internal class MenuController(
             }
             syncNow.visibility = if (enabled) View.VISIBLE else View.GONE
         }
+        pickKey = panelButton("Chọn Passkey đã có", accent) {
+            if (googleSync.busy) host.toast("Đang đồng bộ")
+            else if (googleAccount.profile == account && !host.isPrivateMode) {
+                host.toast("Chọn cùng khóa Summit Drive nếu được hỏi hai lần. Tránh chọn khóa Lab.")
+                googleSync.start(true, ::refreshAccount, picker = true)
+                refreshAccount()
+            }
+        }
+        panel.body.addView(pickKey, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         syncNow = panelButton("Đồng bộ ngay", accent) {
             if (googleSync.busy) host.toast("Đang đồng bộ")
             else {
