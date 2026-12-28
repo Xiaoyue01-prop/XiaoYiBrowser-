@@ -204,7 +204,9 @@ internal open class LiquidGlassBlurView(
             program.setFloatUniform("viewSize", w, h)
             program.setFloatUniform("surfaceCenter", (contour?.left ?: 0f) + w / 2f,
                 (contour?.top ?: 0f) + h / 2f)
-            program.setFloatUniform("corner", (contour?.radius ?: presetRadius).coerceIn(0f, minOf(w, h) * .5f))
+            val radius = (contour?.radius ?: presetRadius).coerceIn(0f, minOf(w, h) * .5f)
+            program.setFloatUniform("corner", radius)
+            if (seabedGlass) setWaterGeometry(program, w, h, radius)
             // Apply the effect to BlurView's already-composited local pixels.
             // No custom draw(), nested RenderNode, source display-list access or frame listener.
             installOpticalEffect(program)
@@ -217,6 +219,31 @@ internal open class LiquidGlassBlurView(
                 Log.w("LiquidGlass", "Local optical effect unavailable; using managed blur", error)
             }
         }
+    }
+
+    // Interpolate the square and dock fits in contour space, including during a morph.
+    // Scale the thickness and shoulder together so a large menu keeps a flat center.
+    private fun setWaterGeometry(shader: RuntimeShader, w: Float, h: Float, radius: Float) {
+        val short = minOf(w, h).coerceAtLeast(1f)
+        val aspect = ((1f - short / maxOf(w, h, short)) / .76547f).coerceIn(0f, 1f)
+        val curve = ((radius / short - .137097f) / .228654f).coerceIn(0f, 1f)
+        val z = .7f * aspect + .3f * curve
+        fun blend(a: Float, b: Float) = a + (b - a) * z
+
+        // Smooth fourth-order saturation. 42 dp is a visual calibration (~2.45
+        // nominal water capillary lengths), not a hard displacement limit.
+        val ratio = blend(.191995f, .234037f)
+        val t = short * ratio / (42f * density)
+        val scale = short / kotlin.math.sqrt(kotlin.math.sqrt(1f + t * t * t * t))
+        val band = scale * ratio
+        val amplitude = scale * blend(.263060f, .582589f)
+        val guide = minOf(short * .5f, maxOf(.85f * amplitude, 1.18f * band,
+            radius + band * blend(.475001f, .572445f)))
+        shader.setFloatUniform("waterProfile", amplitude, band, blend(8.108933f, 7.126489f),
+            blend(-7.745603f, -7.780378f))
+        shader.setFloatUniform("waterGuide", blend(5.599765f, 7.701014f), guide,
+            scale * blend(.009685f, .008396f), blend(.063912f, .059881f))
+        shader.setFloatUniform("waterShape", blend(.000846f, .366042f), z)
     }
 
     private fun installOpticalEffect(shader: RuntimeShader) {
@@ -293,7 +320,7 @@ uniform float2 contourWarp;
 uniform float opticalGain;
 """ + UNWARP_AGSL
 
-        private const val REFRACTION_CONTOUR_AGSL = """
+        private const val CONTOUR_START_AGSL = """
 half4 main(float2 p) {
     float2 h = viewSize * 0.5;
     float2 v = p * contentScale - surfaceCenter;
@@ -321,6 +348,9 @@ half4 main(float2 p) {
     }
     if (depth >= band) return backdrop.eval(p);
 
+"""
+
+        private const val REFRACTION_CONTOUR_AGSL = CONTOUR_START_AGSL + """
     float2 n = arcLength > 0.001 ? arc / arcLength :
         (q.x > q.y ? float2(1,0) : float2(0,1));
     n *= sign(v);
@@ -343,25 +373,75 @@ half4 shadeSurface(float2 p, float2 n, float depth, float band) {
 }
 """ + REFRACTION_CONTOUR_AGSL
 
-        private const val SEABED_REFRACTION_AGSL = REFRACTION_UNIFORMS_AGSL + GLASS_PROFILE_AGSL + """
+        // F-Water Fast. Single interface, air to water (1.333), relative to
+        // glass (1.500). Edge incidence 85 degrees. Opaque or premultiplied input.
+        private const val SEABED_REFRACTION_AGSL = REFRACTION_UNIFORMS_AGSL + """
+uniform float4 waterProfile;
+uniform float4 waterGuide;
+uniform float2 waterShape;
+
 float glassBand(float2 h) {
-    // h holds the current contour's half-extents.
-    return 0.10 * (2.0 * min(h.x, h.y));
+    return waterProfile.y;
 }
 
-half4 shadeSurface(float2 p, float2 n, float depth, float band) {
-    // Cap travel independently of band width. The ratio keeps the inward sample
-    // mapping monotonic even on small contours during the morph (0.70 * 0.87
-    // of the band is available for the return).
-    float peak = min(3.8 * density, band * min(0.52 * opticalGain, 0.59));
-    half4 c = backdrop.eval(p - n * peak * bendProfile(depth / band, 0.30));
-    // Bring out the sampled hue around the whole perimeter, fading into the core.
-    // This operates on premultiplied color from the same single backdrop sample.
-    half luma = dot(c.rgb, half3(0.2126, 0.7152, 0.0722));
-    half chroma = half(0.16 * (1.0 - smoothstep(0.0, band, depth)));
-    c.rgb = clamp(c.rgb + chroma * (c.rgb - half3(luma)), half3(0.0), half3(c.a));
-    return c;
+float2 smoothPositive(float2 x, float width) {
+    float2 e = max(float2(width) - abs(x), 0.0);
+    return max(x, 0.0) + e * e * (0.25 / width);
 }
-""" + REFRACTION_CONTOUR_AGSL
+""" + CONTOUR_START_AGSL + """
+    // Rotate the inward sampling direction before the visible corner starts.
+    float2 b = h - waterGuide.y;
+    float2 guide = smoothPositive(v - b, waterGuide.z) - smoothPositive(-v - b, waterGuide.z);
+    float m = max(length(guide), 0.00001);
+    float2 n = guide / m;
+    float f = 2.0 * n.x * n.y;
+    f *= f;
+    float amplitude = waterProfile.x * (1.0 + f * (waterGuide.w + waterShape.x * (1.0 - f)));
+    float u = depth / band;
+    float s = (1.0-u)*(1.0-u) / (1.0+u*(waterProfile.z+u*(waterProfile.w+u*waterGuide.x)));
+
+    // Snell ratio before the smooth travel limit avoids a second fold at the lip.
+    float kD = 0.74943736 + s*s*(0.10564468-0.03651614*s)/(1.0+s*(-0.27998661+1.12373652*s));
+    float travel = amplitude * s * kD * opticalGain;
+    if (u < 0.5) {
+        float cap = max(0.0, 0.995*m - 0.16*depth);
+        float width = 0.025 * band;
+        float e = max(0.0, width - abs(travel - cap));
+        travel = min(travel, cap) - 0.25 * e * e / width;
+    }
+
+    // Transport the full sampling point through the same bounded contour warp.
+    float2 source = v - n * travel;
+    if (warped) {
+        float2 local = source / max(h, float2(0.5));
+        source += h * contourWarp * (1.0 - local * local);
+    }
+    half4 color = backdrop.eval((source + surfaceCenter) / contentScale);
+
+    // Rim fit measured in capture pixels at nominal 3x. Keep small contours clear.
+    float z = waterShape.y;
+    float unitPx = min(density / 3.0, band / 4.23);
+    float d = depth / unitPx;
+    float edge = mix(1.69, 1.71, z);
+    if (d < edge) {
+        color = mix(backdrop.eval(p), color, half(smoothstep(mix(-0.22,-0.76,z), edge, d)));
+    }
+    float endLight = mix(4.23, 3.27, z);
+    if (d < endLight) {
+        float ny2 = arc.y * arc.y / max(0.00001, dot(arc, arc));
+        float light = (mix(2.24,8.79,z) + mix(65.25,50.17,z)*ny2) / 255.0;
+        light *= smoothstep(mix(-0.54,-1.43,z), mix(1.63,1.07,z), d)
+               * (1.0 - smoothstep(0.0, endLight, d));
+        // Angle-dependent Fresnel ratio applies only to reflected light.
+        float kR = 0.50932970 + s*s*s*s*(3.4657465-1.3474232*s)
+                 / (1.0+s*(-2.27729431+s*(3.28332514+2.77713884*s)));
+        float3 base = float3(color.rgb);
+        float alpha = float(color.a);
+        float3 lit = base + min(alpha * light, alpha - max(base.r, max(base.g, base.b)));
+        color.rgb = half3(sqrt(mix(base * base, lit * lit, kR)));
+    }
+    return color;
+}
+"""
     }
 }
