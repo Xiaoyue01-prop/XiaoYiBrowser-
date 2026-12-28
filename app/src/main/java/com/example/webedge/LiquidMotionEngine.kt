@@ -72,6 +72,7 @@ internal object LiquidMotionEngine {
         val hideVirtualSeed: Boolean,
         val followLayout: Boolean,
         val finishWhenSourceLands: Boolean,
+        val allowSoftDeformation: Boolean = true,
     ) : View.OnAttachStateChangeListener {
         var originRadius = minOf(anchor.width(), anchor.height()) / 2
         var dirty = false
@@ -197,6 +198,7 @@ internal object LiquidMotionEngine {
         surfaceEffect: GlassMorphRenderer.SurfaceEffect? = null,
         followLayout: Boolean = false,
         finishWhenSourceLands: Boolean = false,
+        allowSoftDeformation: Boolean = true,
     ): Boolean {
         val target = boundsOnScreen(view) ?: return false
         sessions[view]?.let {
@@ -246,6 +248,7 @@ internal object LiquidMotionEngine {
                 hideVirtualSeed,
                 followLayout,
                 finishWhenSourceLands,
+                allowSoftDeformation,
             )
         s.followsCenter = originRect == null && origin == null && upperEdgeAnchor == null
         sessions[view] = s
@@ -320,11 +323,50 @@ internal object LiquidMotionEngine {
         }
     }
 
+    internal fun resolveSoftDeformation(
+        allowSoftDeformation: Boolean,
+        globalSoftMorph: Boolean = OpticalRenderConfig.SOFT_MORPH,
+    ): Boolean = globalSoftMorph && allowSoftDeformation
+
+    internal fun frameFor(
+        width: Float,
+        height: Float,
+        sourceWidth: Float,
+        sourceHeight: Float,
+        sourceX: Float,
+        sourceY: Float,
+        offset: LiquidGeometry.Offset,
+        pop: Float,
+        progress: Float,
+        growth: Float,
+        radius: Float,
+        capsule: Boolean,
+        originRadius: Float,
+        allowSoftDeformation: Boolean,
+        globalSoftMorph: Boolean = OpticalRenderConfig.SOFT_MORPH,
+    ): LiquidGeometry.Frame =
+        LiquidGeometry.frame(
+            width,
+            height,
+            sourceWidth,
+            sourceHeight,
+            sourceX,
+            sourceY,
+            offset,
+            pop,
+            progress,
+            growth,
+            radius,
+            capsule,
+            originRadius,
+            resolveSoftDeformation(allowSoftDeformation, globalSoftMorph),
+        )
+
     private fun draw(s: Session) {
         val a = s.anchor
         val v = s.view
         val f =
-            LiquidGeometry.frame(
+            frameFor(
                 v.width.coerceAtLeast(1).toFloat(),
                 v.height.coerceAtLeast(1).toFloat(),
                 a.width(),
@@ -338,7 +380,7 @@ internal object LiquidMotionEngine {
                 s.radius,
                 s.capsule,
                 s.originRadius,
-                OpticalRenderConfig.SOFT_MORPH,
+                s.allowSoftDeformation,
             )
         val content = ((s.p - s.start) / s.span.coerceAtLeast(.001f)).coerceIn(0f, 1f)
         s.renderer.draw(f, content * content * (3f - 2f * content), s.p,
