@@ -18,7 +18,13 @@ Kiểm tra fingerprint với chứng thư phân phối đã biết. Thay Worker 
 
 ## Định dạng thử S2
 
-Tệp summit-sync-v2.s2 chứa S2.id.salt.iv.ciphertextAndTag (Base64URL không padding cho từng trường nhị phân). ID Passkey và salt ngẫu nhiên 32 byte công khai. PRF nhận SHA-256 của ngữ cảnh có phiên bản, ID, salt và Google subject đã đối chiếu token. Dùng trực tiếp 32 byte PRF dành riêng cho mục đích này với AES-256-GCM, IV ngẫu nhiên 12 byte mỗi bản, tag 128 bit và cùng ngữ cảnh làm AAD. Không lưu kết quả PRF. Drive vẫn thấy kích thước, thời điểm và ID Passkey. Giới hạn JSON gốc 8 MiB. Chỉ hợp nhất sau xác thực GCM và kiểm tra lược đồ.
+Tệp summit-sync-v2.s2 chứa S2.id.salt.iv.ciphertextAndTag (Base64URL không padding cho từng trường nhị phân). ID Passkey và salt ngẫu nhiên 32 byte công khai. PRF nhận SHA-256 của ngữ cảnh có phiên bản, ID, salt và Google subject đã đối chiếu token. Dùng trực tiếp 32 byte PRF dành riêng cho mục đích này với AES-256-GCM, IV ngẫu nhiên 12 byte mỗi bản, tag 128 bit và cùng ngữ cảnh làm AAD. Không lưu kết quả PRF dạng rõ. Bản tự đồng bộ bọc khóa S2 bằng Android Keystore trên thiết bị. Drive vẫn thấy kích thước, thời điểm và ID Passkey. Giới hạn JSON gốc 8 MiB. Chỉ hợp nhất sau xác thực GCM và kiểm tra lược đồ.
+
+## Đồng bộ tự động
+
+Khi nâng cấp từ bản thủ công, nhấn Đồng bộ ngay và xác thực một lần. Sau khi thành công, thiết bị lưu bản mã của khóa S2 trong drive_auto, loại khỏi sao lưu và chuyển máy. Khóa bọc Keystore chỉ dùng khi thiết bị đã mở khóa. Dữ liệu xác thực bổ sung ràng buộc bản mã với tài khoản, phiên đăng nhập và đúng kho S2. Đăng xuất xóa bản mã và yêu cầu xóa khóa bọc. Tắt đồng bộ xóa bản mã trên máy. Việc này không xóa Passkey hoặc bản trên Drive.
+
+Ứng dụng có thể mở khóa S2 khi máy đang mở khóa mà không yêu cầu xác thực lại mỗi lần. Trong cửa sổ thường đang hoạt động và không bị khóa, Summit kiểm tra theo chu kỳ 30 phút. Có thay đổi cục bộ thì đồng bộ hai chiều. Nếu chỉ máy khác có thay đổi, nhấn Đồng bộ ngay để lấy về. Không chạy lịch nền khi đóng ứng dụng. Lỗi Keystore sẽ dừng đồng bộ tự động cho đến khi người dùng xác thực lại. Không hạ cấp bản S2 về bản rõ.
 
 ## Dùng lại khóa
 

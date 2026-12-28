@@ -36,6 +36,7 @@ internal object AdaptiveSecurity {
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setRandomizedEncryptionRequired(true)
+                .apply { if (alias == DriveDeviceKey.ALIAS) setUnlockedDeviceRequired(true) }
                 .setIsStrongBoxBacked(strong)
                 .build())
         }.generateKey()
@@ -60,6 +61,9 @@ internal object AdaptiveSecurity {
         }
         return generate(alias, false).also { level(it) }
     }
+    internal fun newDriveWrappingKey(context: Context): SecretKey =
+        create(context, DriveDeviceKey.ALIAS)
+
     internal fun siteWrappingKey(context: Context, createIfMissing: Boolean): SecretKey =
         browserStartupLockTrace("Summit security lock wait", lock) {
             browserStartupTrace("Summit security site wrapping key") {

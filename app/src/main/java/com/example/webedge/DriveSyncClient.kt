@@ -11,7 +11,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Drive v3 REST, limited to Summit's own appDataFolder. Tokens stay in memory. */
-internal class DriveSyncClient(private val token: String) : DriveSnapshots {
+internal class DriveSyncClient(
+    private val token: String,
+    private val checkAccess: suspend () -> Unit
+) : DriveSnapshots {
     companion object {
         private const val API = "https://www.googleapis.com/drive/v3/files"
         private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -21,6 +24,7 @@ internal class DriveSyncClient(private val token: String) : DriveSnapshots {
     private suspend fun request(url: String, method: String = "GET", body: ByteArray? = null,
                                 contentType: String? = null, limit: Int = LIMIT): String {
         currentCoroutineContext().ensureActive()
+        checkAccess()
         val connection = URL(url).openConnection() as HttpsURLConnection
         try {
             connection.requestMethod = method

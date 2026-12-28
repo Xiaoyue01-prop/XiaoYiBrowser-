@@ -33,9 +33,12 @@ internal class GoogleSyncController(
         val registering = mutableSetOf<String>()
     }
     private val auth by lazy { Identity.getAuthorizationClient(activity) }
+    var onAutoStateChanged: (() -> Unit)? = null
     var busy = false
         private set
     private var pending: GoogleAccountProfile? = null
+    private var sessionLogin: String? = null
+    private var sessionEpoch = 0L
     // Keep the downgrade guard across sign-out and journal removal.
     private val modes = activity.getSharedPreferences("drive_protection", Activity.MODE_PRIVATE)
     private fun modeKey(subject: String) = SyncData.hash(subject)
@@ -64,12 +67,33 @@ internal class GoogleSyncController(
         activity.lifecycleScope.launch {
             activity.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (isActive) {
-                    if (enabled() && !protectedMode() && !isPrivate()) start(false)
-                    delay(90_000)
+                    if (autoDelay() == 0L) start(false)
+                    // Re-read the persisted deadline after a possible attempt.
+                    delay(autoDelay().takeIf { it > 0 } ?: DriveAutoPolicy.INTERVAL)
                 }
             }
         }
     }
+    private fun autoDelay() = DriveAutoPolicy.remaining(
+        System.currentTimeMillis(), store.syncLastSuccess, store.syncLastAttempt
+    )
+
+    fun autoKeyReady(): Boolean {
+        val subject = account.profile?.subject ?: return false
+        val login = AuthManager.account(activity) ?: return false
+        val header = modes.getString(modeKey(subject), null) ?: return false
+        val vault = try { DriveVault.parseHeader(header) } catch (_: IllegalArgumentException) { return false }
+        return DriveDeviceKey.ready(activity, DriveDeviceKey.scope(subject, login, vault))
+    }
+
+    private fun foreground() = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    private fun autoAllowed(): Boolean {
+        if (!enabled() || autoDelay() > 0 || !store.syncHealthy()) return false
+        val state = passkeyState()
+        return DriveAutoPolicy.permitted(state, state == DrivePasskeyState.BOUND && autoKeyReady(),
+            store.syncDirty, foreground(), isPrivate(), BrowserLockPolicy.allowBrowserWindow(activity))
+    }
+
     fun enabled(): Boolean = account.profile?.subject?.let { store.syncAccount == it } == true
     fun start(interactive: Boolean, done: (() -> Unit)? = null, protect: Boolean = false) {
         if (busy || isPrivate() || activity.isDestroyed || activity.isFinishing) return
@@ -79,7 +103,7 @@ internal class GoogleSyncController(
             if (interactive) toast("Vui lòng đăng xuất rồi đăng nhập lại để cấp quyền đồng bộ")
             return
         }
-        if (!interactive && (!enabled() || protectedMode() || protect)) return
+        if (!interactive && (protect || !autoAllowed())) return
         if (store.syncAccount != null && !enabled()) {
             if (interactive) toast("Hãy tắt đồng bộ tài khoản cũ trước")
             return
@@ -121,7 +145,11 @@ internal class GoogleSyncController(
         }
         // Only the setup confirmation may register a key. Sync and recovery never do.
         allowCreate = interactive && protect && passkeyState() == DrivePasskeyState.PENDING
+        sessionLogin = AuthManager.account(activity) ?: return
+        sessionEpoch = store.syncEpoch
+        if (!interactive) store.noteSyncAttempt(System.currentTimeMillis())
         busy = true; manual = interactive; pending = profile; onDone = done
+        if (!interactive) onAutoStateChanged?.invoke()
         try {
             val request = AuthorizationRequest.builder()
                 .setAccount(Account(email, "com.google"))
@@ -149,22 +177,34 @@ internal class GoogleSyncController(
         val subject = checkNotNull(profile.subject)
         activity.lifecycleScope.launch {
             try {
-                val client = DriveSyncClient(token)
-                withContext(Dispatchers.IO) { client.verifyAccount(subject) }
+                val login = checkNotNull(sessionLogin)
+                val interactive = manual
                 fun checkSession() {
+                    check(store.syncEpoch == sessionEpoch && AuthManager.account(activity) == login)
+                    check(interactive || (foreground() && store.syncAccount == subject))
                     check(account.profile == profile && !isPrivate() && store.syncHealthy())
                     check(!activity.isFinishing && !activity.isDestroyed)
-                    if (manual) check(BrowserLockPolicy.allowBrowserWindow(activity))
+                    check(BrowserLockPolicy.allowBrowserWindow(activity))
                 }
                 checkSession()
                 val binding = modeKey(subject)
                 val mode = modes.getString(binding, null)
                 val encrypted = mode != null
-                check(!encrypted || manual)
+                val client = DriveSyncClient(token) {
+                    withContext(Dispatchers.Main) {
+                        checkSession()
+                        check(modes.getString(binding, null) == mode)
+                    }
+                }
+                withContext(Dispatchers.IO) { client.verifyAccount(subject) }
+                checkSession()
+                check(modes.getString(binding, null) == mode)
                 val pin = mode?.takeUnless { it == "pending" }?.let(DriveVault::parseHeader)
                 val draftKey = "enroll_$binding"
                 val draft = if (mode == "pending") modes.getString(draftKey, null)?.let(DriveVault::parseHeader) else null
+                check(interactive || !encrypted || (pin != null && autoKeyReady()))
                 val snapshot = store.enableSync(subject)
+                var prepared: Pair<String, String>? = null
                 val passkey by lazy { DrivePasskey(activity) }
                 val merged = withContext(Dispatchers.IO) {
                     var verified: DriveVault? = null
@@ -189,10 +229,25 @@ internal class GoogleSyncController(
                             checkSession()
                             selected
                         } },
-                        unlock = { vault -> withContext(Dispatchers.Main) {
-                            checkSession()
-                            passkey.unlock(vault, subject)
-                        } },
+                        unlock = { vault ->
+                            val scope = DriveDeviceKey.scope(subject, login, vault)
+                            val cached = if (pin == vault) DriveDeviceKey.load(activity, scope) else null
+                            if (cached != null) cached else {
+                                // A timer can neither launch Credential Manager nor create a key.
+                                check(interactive)
+                                val secret = withContext(Dispatchers.Main) {
+                                    checkSession()
+                                    passkey.unlock(vault, subject)
+                                }
+                                try {
+                                    prepared = DriveDeviceKey.prepare(activity, login, scope, secret)?.let { scope to it }
+                                    secret
+                                } catch (e: Exception) {
+                                    secret.fill(0)
+                                    throw e
+                                }
+                            }
+                        },
                         beforeWrite = { vault ->
                             withContext(Dispatchers.Main) {
                                 checkSession()
@@ -207,7 +262,12 @@ internal class GoogleSyncController(
                 }
                 checkSession()
                 store.applySync(subject, merged)
-                finish(if (encrypted) "Đã đồng bộ bằng Passkey" else "Đã đồng bộ lịch sử và dấu trang")
+                prepared?.let { (scope, wrapped) -> DriveDeviceKey.publish(activity, scope, wrapped) }
+                finish(when {
+                    !encrypted -> "Đã đồng bộ lịch sử và dấu trang"
+                    autoKeyReady() -> "Đã đồng bộ bằng Passkey"
+                    else -> "Đã đồng bộ bằng Passkey. Chưa bật được tự động trên máy này."
+                })
             } catch (e: CancellationException) { finish(null); throw e }
             catch (_: DriveSetupRequired) {
                 finish("Chưa có bản mã hóa. Nhấn Mã hóa bằng Passkey để hoàn tất thiết lập.")
@@ -238,9 +298,11 @@ internal class GoogleSyncController(
     private fun finish(message: String?) {
         val notify = manual
         val done = onDone
+        sessionLogin = null
         busy = false; pending = null; manual = false; allowCreate = false; onDone = null
         if (!activity.isDestroyed && !activity.isFinishing) {
             if (notify && message != null) toast(message)
+            if (!notify) onAutoStateChanged?.invoke()
             done?.invoke()
         }
     }

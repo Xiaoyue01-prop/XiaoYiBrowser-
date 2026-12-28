@@ -163,6 +163,12 @@ class Store private constructor(context: Context) {
     // Sync state belongs to exactly one explicitly authorized Google account.
     internal val syncAccount: String? get() = sp.getString("sync_account_v1", null)
     internal val syncLastSuccess: Long get() = sp.getLong("sync_success_v1", 0L)
+    // Upgrade an existing journal conservatively: one check may be due after migration.
+    internal val syncDirty: Boolean get() = sp.getBoolean("sync_dirty_v2", true)
+    internal val syncLastAttempt: Long get() = sp.getLong("sync_attempt_v2", 0L)
+    internal fun noteSyncAttempt(now: Long) { sp.edit().putLong("sync_attempt_v2", now).apply() }
+    internal var syncEpoch = 0L
+        private set
     private var syncLoaded = false
     private var syncCache: SyncData? = null
     internal fun syncSnapshot(): SyncData? {
@@ -179,7 +185,7 @@ class Store private constructor(context: Context) {
         val data = SyncData.seed(list("history"), list("bookmarks"))
         // Preserve the original local data until the first successful remote merge.
         check(ProtectedRecords.write(sp, mapOf("sync_state_v1" to SyncJson.encode(data))) {
-            it.putString("sync_account_v1", account)
+            it.putString("sync_account_v1", account).putBoolean("sync_dirty_v2", true)
         })
         syncCache = data; syncLoaded = true
         return data
@@ -188,7 +194,10 @@ class Store private constructor(context: Context) {
         // Preserve the journal and its account binding if protected storage cannot verify it.
         if (!ProtectedRecords.write(sp, emptyMap(), setOf("sync_state_v1")) {
             it.remove("sync_account_v1").remove("sync_success_v1").remove("sync_failed_v1")
+            it.remove("sync_dirty_v2").remove("sync_attempt_v2")
         }) return false
+        syncEpoch++
+        DriveDeviceKey.clear(appContext)
         syncCache = null; syncLoaded = false
         return true
     }
@@ -198,7 +207,9 @@ class Store private constructor(context: Context) {
             val old = syncSnapshot() ?: return
             val next = change(old)
             if (next != old) {
-                check(ProtectedRecords.write(sp, mapOf("sync_state_v1" to SyncJson.encode(next))))
+                check(ProtectedRecords.write(sp, mapOf("sync_state_v1" to SyncJson.encode(next))) {
+                    it.putBoolean("sync_dirty_v2", true)
+                })
                 syncCache = next
             }
         } catch (e: Exception) {
@@ -242,7 +253,7 @@ class Store private constructor(context: Context) {
             (syncLoaded && syncCache != checked.journal) ||
             listCache["history"]?.let { it != checked.history } == true ||
             listCache["bookmarks"]?.let { it != checked.bookmarks } == true) return JournalIssue.CACHE
-        if (!ProtectedRecords.write(sp, checked.updates) { it.remove("sync_failed_v1") }) return JournalIssue.WRITE
+        if (!ProtectedRecords.write(sp, checked.updates) { it.remove("sync_failed_v1").putBoolean("sync_dirty_v2", true) }) return JournalIssue.WRITE
         syncCache = checked.next
         syncLoaded = true
         return if (syncHealthy()) null else JournalIssue.WRITE
@@ -258,6 +269,8 @@ class Store private constructor(context: Context) {
         // Publish the merged view and sync state in the same SharedPreferences transaction.
         check(ProtectedRecords.write(sp, mapOf("history" to encodeList(history),
             "bookmarks" to encodeList(bookmarks), "sync_state_v1" to SyncJson.encode(data))) {
+            // Preserve changes made while the network request was in flight.
+            it.putBoolean("sync_dirty_v2", DriveAutoPolicy.pendingAfterMerge(data, received))
             it.putLong("sync_success_v1", System.currentTimeMillis())
         })
         historyDirty = false; handler.removeCallbacks(persistHistory)

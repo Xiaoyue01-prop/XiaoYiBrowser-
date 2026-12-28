@@ -7,7 +7,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** Public credential locator and per-vault PRF salt. Never store the PRF result. */
+/** Public credential locator and per-vault PRF salt. Never persist the unwrapped PRF result. */
 internal data class DriveVault(val credential: String, val salt: String) {
     init {
         require(credential.length in 1..1364 && decode(credential).size in 1..1023)

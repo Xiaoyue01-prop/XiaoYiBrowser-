@@ -124,7 +124,7 @@ internal class MenuController(
     private var menuWasOpenBeforeCompact = false
     private var compactFallback: CompactFallback? = null
     private val googleAccount = GoogleAccountController(activity, host::toast, dialogs)
-    private val googleSync = GoogleSyncController(activity, store, googleAccount, { host.isPrivateMode }, host::toast)
+    private val googleSync = GoogleSyncController(activity, store, googleAccount, { host.isPrivateMode || host.activeWebViewPrivate == true }, host::toast)
 
     private val browserTools by lazy(LazyThreadSafetyMode.NONE, createBrowserTools)
 
@@ -1374,7 +1374,10 @@ internal class MenuController(
                 googleSync.protectedMode() && !enabled -> "Đã tắt đồng bộ. Khi bật lại cần Passkey."
                 keyState == DrivePasskeyState.PENDING -> "Chưa hoàn tất thiết lập. Nhấn Mã hóa bằng Passkey để tiếp tục."
                 keyState == DrivePasskeyState.DRAFT -> "Đã tạo Passkey. Nhấn Đồng bộ ngay để hoàn tất mã hóa."
-                keyState == DrivePasskeyState.BOUND -> "🔒 Đã bảo vệ bằng Passkey · Đồng bộ thủ công\nBản cũ (nếu có) vẫn chưa mã hóa." +
+                keyState == DrivePasskeyState.BOUND -> "🔒 Đã bảo vệ bằng Passkey\n" +
+                    (if (googleSync.autoKeyReady()) "Tự đồng bộ mỗi 30 phút khi có thay đổi trên máy và Summit đang mở."
+                     else "Nhấn Đồng bộ ngay và xác thực để bật tự đồng bộ mỗi 30 phút trên máy này.") +
+                    "\nBản cũ (nếu có) vẫn chưa mã hóa." +
                     if (last > 0) "\nLần đồng bộ cuối: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last)) else ""
                 !enabled -> "Đồng bộ qua Google Drive đang tắt."
                 last > 0 -> "Lần đồng bộ cuối: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last))
@@ -1397,6 +1400,13 @@ internal class MenuController(
                 googleAccount.signOut { showMainPage() }
             }
         })
+        panel.page.doOnAttach { page ->
+            val refresh: () -> Unit = ::refreshAccount
+            googleSync.onAutoStateChanged = refresh
+            page.doOnDetach {
+                if (googleSync.onAutoStateChanged === refresh) googleSync.onAutoStateChanged = null
+            }
+        }
         showPanel(panel)
         if (startSync) googleSync.start(true, ::refreshAccount, protect)
         refreshAccount()
@@ -1407,7 +1417,7 @@ internal class MenuController(
         p.body.addView(TextView(activity).apply {
             text = "Summit dùng lại Passkey của bản mã hóa trên Drive. Khi thiết lập lần đầu, Android có thể yêu cầu tạo khóa.\n\n" +
                 "Hợp nhất lịch sử và dấu trang hiện có trên máy, kể cả từ tài khoản trước, với Drive của tài khoản này. " +
-                "Từ khi chọn tiếp tục, máy này chỉ đồng bộ thủ công bằng Passkey, kể cả khi hủy xác thực. " +
+                "Android Keystore bảo vệ khóa đồng bộ trên máy này. Khi Summit đang mở, ứng dụng tự đồng bộ mỗi 30 phút nếu dữ liệu trên máy thay đổi, trừ khi duyệt riêng tư. Đăng xuất sẽ xóa khóa lưu trên máy. " +
                 "Bản cũ trên Drive vẫn chưa mã hóa. Hãy tắt đồng bộ trên các bản Summit cũ.\n\n" +
                 "Mất Passkey có thể mất quyền mở bản mới. Chưa kiểm chứng khôi phục trên máy khác. " +
                 "Hãy xuất bản dự phòng trước và chỉ thử với dữ liệu mẫu."
