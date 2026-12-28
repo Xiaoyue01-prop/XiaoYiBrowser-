@@ -22,6 +22,6 @@ Tệp summit-sync-v2.s2 chứa S2.id.salt.iv.ciphertextAndTag (Base64URL không 
 
 ## Dùng lại khóa
 
-Sau lần đồng bộ mã hóa thành công, mục Tài khoản Google hiển thị “Đã bảo vệ bằng Passkey”. Những lần sau, nhấn Đồng bộ ngay để dùng lại khóa. Android quyết định phương thức xác minh. Nếu hệ thống chỉ hiện USB/NFC, vào Quản lý Passkey → Chọn Passkey đã có và chọn đúng khóa Summit Drive. Thao tác này không đổi khóa bảo vệ dữ liệu đã mã hóa.
+Sau lần đồng bộ mã hóa thành công, mục Tài khoản Google hiển thị “Đã bảo vệ bằng Passkey”. Những lần sau, nhấn Đồng bộ ngay để dùng lại khóa. Android quyết định phương thức xác minh. Summit chỉ yêu cầu khóa đã liên kết. Nếu hệ thống chỉ hiện USB/NFC, hãy hủy và kiểm tra tài khoản cũng như trạng thái đồng bộ của trình quản lý mật khẩu. Không xóa khóa cũ.
 
 Chỉ xác nhận thiết lập lần đầu khi chưa có khóa. Nếu đã tạo khóa nhưng hủy lần mở đầu tiên, Đồng bộ ngay sẽ dùng thông tin thiết lập dở trên máy này. Khi đã liên kết một khóa, thiếu tệp mã hóa hoặc chọn sai khóa sẽ dừng đồng bộ. Trạng thái bảo vệ không áp dụng cho bản cũ chưa mã hóa.

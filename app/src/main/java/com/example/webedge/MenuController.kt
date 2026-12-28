@@ -1298,7 +1298,7 @@ internal class MenuController(
         showPanel(panel)
     }
 
-    private fun showGoogleAccount(account: GoogleAccountProfile?, startSync: Boolean = false, protect: Boolean = false, picker: Boolean = false) {
+    private fun showGoogleAccount(account: GoogleAccountProfile?, startSync: Boolean = false, protect: Boolean = false) {
         if (host.isPrivateMode) return
         val panel = makePanel("Tài khoản Google", null, 340) { showMainPage() }
         if (account == null) {
@@ -1353,11 +1353,6 @@ internal class MenuController(
             else showDriveProtection(account)
         }
         panel.body.addView(protectButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-        val manageKey = panelButton("Quản lý Passkey", accent) {
-            if (googleSync.busy) host.toast("Đang đồng bộ")
-            else if (googleAccount.profile == account && !host.isPrivateMode) showDriveKeys(account)
-        }
-        panel.body.addView(manageKey, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         addRecoveryEntry(panel)
         lateinit var syncNow: View
         fun refreshAccount() {
@@ -1367,8 +1362,7 @@ internal class MenuController(
             val enabled = googleSync.enabled()
             if (syncSwitch.isChecked != enabled) syncSwitch.setCheckedSilently(enabled, true)
             val keyState = googleSync.passkeyState()
-            manageKey.visibility = if (keyState != DrivePasskeyState.OFF) View.VISIBLE else View.GONE
-            protectButton.visibility = if (keyState == DrivePasskeyState.OFF) View.VISIBLE else View.GONE
+            protectButton.visibility = if (keyState.canSetup) View.VISIBLE else View.GONE
             val last = store.syncLastSuccess
             status.text = when {
                 googleSync.busy -> "Đang đồng bộ…"
@@ -1378,7 +1372,7 @@ internal class MenuController(
                     else "Đồng bộ tạm dừng. Chọn mã hóa hoặc Đồng bộ ngay để kiểm tra nhật ký trước khi tải lên."
                 keyState == DrivePasskeyState.INVALID -> "Không đọc được liên kết Passkey. Đồng bộ đã dừng."
                 googleSync.protectedMode() && !enabled -> "Đã tắt đồng bộ. Khi bật lại cần Passkey."
-                keyState == DrivePasskeyState.PENDING -> "Chưa xác nhận mã hóa. Chọn khóa trong Quản lý Passkey."
+                keyState == DrivePasskeyState.PENDING -> "Chưa hoàn tất thiết lập. Nhấn Mã hóa bằng Passkey để tiếp tục."
                 keyState == DrivePasskeyState.DRAFT -> "Đã tạo Passkey. Nhấn Đồng bộ ngay để hoàn tất mã hóa."
                 keyState == DrivePasskeyState.BOUND -> "🔒 Đã bảo vệ bằng Passkey · Đồng bộ thủ công\nBản cũ (nếu có) vẫn chưa mã hóa." +
                     if (last > 0) "\nLần đồng bộ cuối: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last)) else ""
@@ -1404,46 +1398,15 @@ internal class MenuController(
             }
         })
         showPanel(panel)
-        if (startSync) googleSync.start(true, ::refreshAccount, protect, picker)
+        if (startSync) googleSync.start(true, ::refreshAccount, protect)
         refreshAccount()
-    }
-
-    private fun showDriveKeys(account: GoogleAccountProfile) {
-        fun back() = showGoogleAccount(account)
-        val p = makePanel("Quản lý Passkey", null, 340) { back() }
-        val state = googleSync.passkeyState()
-        val enabled = googleSync.enabled()
-        fun ready() = !googleSync.busy && !host.isPrivateMode && googleAccount.profile == account &&
-            googleSync.enabled() && googleSync.passkeyState() == state
-        p.body.addView(TextView(activity).apply {
-            text = when {
-                state == DrivePasskeyState.INVALID -> "Không đọc được liên kết. Giữ nguyên dữ liệu và Passkey hiện có."
-                !enabled -> "Bật lại đồng bộ trong Tài khoản Google để sử dụng Passkey."
-                state == DrivePasskeyState.BOUND -> "Đồng bộ ngay dùng lại khóa đã liên kết. Nếu Android chỉ hiện USB hoặc NFC, chọn lại đúng khóa Summit Drive để đồng bộ. Thao tác này không đổi khóa."
-                state == DrivePasskeyState.DRAFT -> "Đã tạo khóa nhưng chưa hoàn tất đồng bộ. Chọn lại đúng khóa Summit Drive để tiếp tục."
-                else -> "Chọn khóa Summit Drive đã lưu. Nếu được hỏi hai lần, chọn cùng một khóa. Chỉ thiết lập mới nếu chưa có khóa."
-            } + "\n\nKhông chọn khóa Lab. Đừng xóa Passkey đang dùng vì có thể mất quyền đọc dữ liệu trên Drive."
-            textSize = 14f
-            styleSecondary(this)
-            setPadding(dp(22), dp(4), dp(22), dp(12))
-        })
-        if (enabled && state != DrivePasskeyState.INVALID && state != DrivePasskeyState.OFF) {
-            p.body.addView(panelButton("Chọn Passkey đã có", accent) {
-                if (ready()) showGoogleAccount(account, startSync = true, picker = true)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-            if (state == DrivePasskeyState.PENDING) {
-                p.body.addView(panelButton("Thiết lập lần đầu", accent) {
-                    if (ready()) showDriveProtection(account)
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-            }
-        }
-        showPanel(p)
     }
 
     private fun showDriveProtection(account: GoogleAccountProfile) {
         val p = makePanel("Mã hóa thử nghiệm", null, 340) { showGoogleAccount(account) }
         p.body.addView(TextView(activity).apply {
-            text = "Hợp nhất lịch sử và dấu trang hiện có trên máy, kể cả từ tài khoản trước, với Drive của tài khoản này. " +
+            text = "Summit dùng lại Passkey của bản mã hóa trên Drive. Khi thiết lập lần đầu, Android có thể yêu cầu tạo khóa.\n\n" +
+                "Hợp nhất lịch sử và dấu trang hiện có trên máy, kể cả từ tài khoản trước, với Drive của tài khoản này. " +
                 "Từ khi chọn tiếp tục, máy này chỉ đồng bộ thủ công bằng Passkey, kể cả khi hủy xác thực. " +
                 "Bản cũ trên Drive vẫn chưa mã hóa. Hãy tắt đồng bộ trên các bản Summit cũ.\n\n" +
                 "Mất Passkey có thể mất quyền mở bản mới. Chưa kiểm chứng khôi phục trên máy khác. " +

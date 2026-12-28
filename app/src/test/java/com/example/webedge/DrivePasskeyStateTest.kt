@@ -16,19 +16,21 @@ class DrivePasskeyStateTest {
         assertEquals(DrivePasskeyState.INVALID, DrivePasskeyState.from("pending", "broken"))
     }
 
-    @Test fun syncAndManualPickerNeverCreate() = runBlocking {
-        val ordinary = runCatching {
-            enrollDriveKey(null, false, false, { error("picker") }, { error("register") })
-        }
+    @Test fun setupHiddenForDraftBoundAndInvalid() {
+        assertEquals(setOf(DrivePasskeyState.OFF, DrivePasskeyState.PENDING),
+            DrivePasskeyState.entries.filter { it.canSetup }.toSet())
+    }
+
+    @Test fun ordinarySyncNeverCreates() = runBlocking {
+        val ordinary = runCatching { enrollDriveKey(null, false) { error("register") } }
         assertTrue(ordinary.exceptionOrNull() is DriveSetupRequired)
-        assertSame(vault, enrollDriveKey(null, true, false, { vault }, { error("register") }))
     }
 
     @Test fun draftWinsEvenAfterInterruptedSetup() = runBlocking {
         var created = 0
-        val draft = enrollDriveKey(null, false, true, { error("picker") }, { created++; vault })
-        for (picker in listOf(false, true)) {
-            assertSame(vault, enrollDriveKey(draft, picker, true, { error("picker") }, { created++; vault }))
+        val draft = enrollDriveKey(null, true) { created++; vault }
+        for (allowCreate in listOf(false, true)) {
+            assertSame(vault, enrollDriveKey(draft, allowCreate) { created++; vault })
         }
         assertEquals(1, created)
     }

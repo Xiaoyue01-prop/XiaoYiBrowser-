@@ -35,37 +35,22 @@ internal class DrivePasskey(private val activity: Activity) {
         return DriveVault(JSONObject(result.registrationResponseJson).getString("id"), challenge())
     }
 
-    private suspend fun assertion(vault: DriveVault?, subject: String, picker: Boolean): JSONObject {
-        val request = DriveAssertion.request(rp, challenge(), vault, subject, picker)
+    suspend fun unlock(vault: DriveVault, subject: String): ByteArray {
+        val request = DriveAssertion.request(rp, challenge(), vault, subject)
         val option = GetPublicKeyCredentialOption(request.toString())
         val response = manager.getCredential(activity, GetCredentialRequest(listOf(option)))
-        return JSONObject((response.credential as PublicKeyCredential).authenticationResponseJson)
+        val assertion = JSONObject((response.credential as PublicKeyCredential).authenticationResponseJson)
+        return DriveAssertion.secret(vault, assertion)
     }
-
-    // First enrollment only: #1054 could leave a credential without a local binding.
-    // Learn its public ID before deriving the S2 input, which depends on that ID.
-    suspend fun chooseExisting(subject: String): DriveVault {
-        val selected = assertion(null, subject, true)
-        return DriveVault(selected.getString("id"), challenge())
-    }
-
-    suspend fun unlock(vault: DriveVault, subject: String, picker: Boolean): ByteArray =
-        DriveAssertion.secret(vault, assertion(vault, subject, picker))
 }
 
 internal class WrongDrivePasskey : Exception()
 
 internal object DriveAssertion {
-    fun request(rp: String, challenge: String, vault: DriveVault?, subject: String, picker: Boolean): JSONObject {
+    fun request(rp: String, challenge: String, vault: DriveVault, subject: String): JSONObject {
         val request = JSONObject().put("rpId", rp).put("challenge", challenge).put("userVerification", "required")
-        if (vault == null) {
-            require(picker)
-            return request
-        }
-        if (!picker) {
-            val allowed = JSONObject().put("type", "public-key").put("id", vault.credential)
-            request.put("allowCredentials", JSONArray().put(allowed))
-        }
+        val allowed = JSONObject().put("type", "public-key").put("id", vault.credential)
+        request.put("allowCredentials", JSONArray().put(allowed))
         val eval = JSONObject().put("first", vault.prfInput(subject))
         return request.put("extensions", JSONObject().put("prf", JSONObject().put("eval", eval)))
     }

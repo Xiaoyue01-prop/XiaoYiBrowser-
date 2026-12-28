@@ -11,28 +11,20 @@ import org.junit.Test
 
 class DriveAssertionTest {
     private val vault = DriveVault("YWJj", DriveVault.encode(ByteArray(32)))
-    private fun request(picker: Boolean, target: DriveVault? = vault) =
-        DriveAssertion.request("site.example", "fresh", target, "account", picker)
-
-    @Test fun discoverOnlyOnExplicitRequest() {
-        val pick = request(true, null)
-        assertFalse(pick.has("allowCredentials"))
-        assertFalse(pick.has("extensions"))
-        assertEquals("required", pick.getString("userVerification"))
-        assertThrows(IllegalArgumentException::class.java) { request(false, null) }
+    @Test fun unlockOnlyRequestsBoundCredential() {
+        val request = DriveAssertion.request("site.example", "fresh", vault, "account")
+        val allowed = request.getJSONArray("allowCredentials")
+        assertEquals(1, allowed.length())
+        assertEquals(vault.credential, allowed.getJSONObject(0).getString("id"))
+        assertEquals("public-key", allowed.getJSONObject(0).getString("type"))
     }
 
-    @Test fun pickerPreservesPrfAndVerification() {
-        val normal = request(false)
-        val pick = request(true)
-        assertEquals(vault.credential, normal.getJSONArray("allowCredentials").getJSONObject(0).getString("id"))
-        assertFalse(pick.has("allowCredentials"))
-        for (item in listOf(normal, pick)) {
-            assertEquals("required", item.getString("userVerification"))
-            assertEquals("site.example", item.getString("rpId"))
-            assertEquals(vault.prfInput("account"), item.getJSONObject("extensions")
-                .getJSONObject("prf").getJSONObject("eval").getString("first"))
-        }
+    @Test fun unlockPreservesPrfAndVerification() {
+        val item = DriveAssertion.request("site.example", "fresh", vault, "account")
+        assertEquals("required", item.getString("userVerification"))
+        assertEquals("site.example", item.getString("rpId"))
+        assertEquals(vault.prfInput("account"), item.getJSONObject("extensions")
+            .getJSONObject("prf").getJSONObject("eval").getString("first"))
     }
 
     @Test fun credentialMustMatchBeforeUsingPrf() {

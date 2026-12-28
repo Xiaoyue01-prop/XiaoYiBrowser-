@@ -4,6 +4,8 @@ package com.example.webedge
 internal enum class DrivePasskeyState {
     OFF, PENDING, DRAFT, BOUND, INVALID;
 
+    val canSetup: Boolean get() = this == OFF || this == PENDING
+
     companion object {
         fun from(binding: String?, draft: String?): DrivePasskeyState = when {
             binding == null -> OFF
@@ -24,11 +26,9 @@ internal class DriveSetupRequired : Exception()
 
 /** Called only when Drive has no encrypted snapshot and the account has no established binding. */
 internal suspend fun enrollDriveKey(
-    draft: DriveVault?, picker: Boolean, allowCreate: Boolean,
-    choose: suspend () -> DriveVault, create: suspend () -> DriveVault
+    draft: DriveVault?, allowCreate: Boolean, create: suspend () -> DriveVault
 ): DriveVault = when {
     draft != null -> draft
-    picker -> choose()
     allowCreate -> create()
     else -> throw DriveSetupRequired()
 }
