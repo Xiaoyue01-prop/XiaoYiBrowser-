@@ -10,7 +10,7 @@ import eightbitlab.com.blurview.BlurViewFacade
 internal class AddressGlassView(
     context: Context, density: Float, radius: Float, private val target: BlurTarget,
     private val samplerScale: Float = 4f,
-    seabedGlass: Boolean = false
+    seabedGlass: Boolean = true
 ) : LiquidGlassBlurView(context, density, radius, seabedGlass = seabedGlass) {
     private val sampler = object : AlignedBlurView(context) {
         // The draw-time animation matrix pins this child's visual origin to the target.

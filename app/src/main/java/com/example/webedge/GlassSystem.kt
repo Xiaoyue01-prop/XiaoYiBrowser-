@@ -1165,7 +1165,7 @@ half4 main(float2 coord) {
         rim: Boolean = true,
         layeredBackdrop: Boolean = false,
         liveAffine: Boolean = false,
-        seabedGlass: Boolean = false
+        seabedGlass: Boolean = true
     ): BlurView = createBlurSurface(context, target, preset, density, rim, layeredBackdrop,
         liveAffine = liveAffine, seabedGlass = seabedGlass)
 
@@ -1184,7 +1184,7 @@ half4 main(float2 coord) {
     }
 
     internal fun createMenuBackdrop(
-        context: Context, target: BlurTarget, density: Float, seabedGlass: Boolean = false,
+        context: Context, target: BlurTarget, density: Float, seabedGlass: Boolean = true,
         staticSource: () -> android.webkit.WebView?
     ): BlurView = createBlurSurface(context, target, Preset.MENU_CARD, density, rim = false,
         layeredBackdrop = false, menuBackdrop = MenuBackdropMode.resolve(context),
@@ -1195,7 +1195,7 @@ half4 main(float2 coord) {
         menuBackdrop: MenuBackdropMode = MenuBackdropMode.LEGACY,
         staticMenuSource: (() -> android.webkit.WebView?)? = null,
         liveAffine: Boolean = false,
-        seabedGlass: Boolean = false
+        seabedGlass: Boolean = true
     ): BlurView {
         val shape = roundedDrawable(preset.radiusDp * density, Color.TRANSPARENT)
 

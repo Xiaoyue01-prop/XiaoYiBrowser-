@@ -1066,7 +1066,7 @@ internal class ToolbarController(
         button: FrameLayout,
         preset: GlassSystem.Preset,
         liveAffine: Boolean = true,
-        seabedGlass: Boolean = false
+        seabedGlass: Boolean = true
     ) {
         button.addView(
             GlassSystem.createBlurView(activity, host.blurTarget, preset, host.density, host.isNight,

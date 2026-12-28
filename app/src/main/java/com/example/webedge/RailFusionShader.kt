@@ -12,8 +12,12 @@ uniform float2 railScale;
 uniform float2 railWarp;
 uniform float railCorner;
 uniform float smoothing;
+uniform float2 samplerSize;
+uniform float4 searchProfile;
+uniform float4 searchGuide;
+uniform float2 searchShapeFit;
 layout(color) uniform half4 rimTint;
-""" + LiquidGlassBlurView.UNWARP_AGSL + LiquidGlassBlurView.GLASS_LENS_AGSL + """
+""" + LiquidGlassBlurView.UNWARP_AGSL + LiquidGlassBlurView.WATER_LENS_AGSL + """
 
 float3 searchField(float2 p) {
     float2 uv = (p - searchShape.xy) / searchShape.zw;
@@ -22,15 +26,15 @@ float3 searchField(float2 p) {
         (uv / max(r, 0.001)) * searchShape.z / searchShape.zw);
 }
 
-float3 railField(float2 p) {
+float3 railField(float2 p, out float2 local, out float2 jacobian) {
     float2 h = railShape.zw;
     float2 uv = (p - railShape.xy) / (railScale * h);
     // The warp maps [-1,1] onto itself. Extend linearly outside the shape
     // with the same tangent so distances remain valid across the bridge.
     float2 edge = clamp(uv, float2(-1.0), float2(1.0));
     float2 original = unwarp(edge, railWarp);
-    float2 jacobian = 1.0 - 2.0 * railWarp * original;
-    float2 local = (original + (uv - edge) / jacobian) * h;
+    jacobian = 1.0 - 2.0 * railWarp * original;
+    local = (original + (uv - edge) / jacobian) * h;
     float2 q = abs(local) - (h - railCorner);
     float2 arc = max(q, 0.0);
     float r = length(arc);
@@ -40,7 +44,8 @@ float3 railField(float2 p) {
 
 half4 main(float2 p) {
     float3 a = searchField(p);
-    float3 b = railField(p);
+    float2 local, jacobian;
+    float3 b = railField(p, local, jacobian);
     float weight = clamp(0.5 + (b.x - a.x) / (2.0 * max(smoothing, 0.001)), 0.0, 1.0);
     float3 shell = mix(b, a, weight);
     shell.x -= smoothing * weight * (1.0 - weight);
@@ -56,11 +61,41 @@ half4 main(float2 p) {
     }
     if (depth <= -0.5) return half4(0.0);
 
-    float2 normal = shell.yz / max(slope, 0.22);
-    float railRadius = min(min(railShape.z, railShape.w), max(railCorner, density));
-    // 32% of the local radius, capped proportionally for larger surfaces.
-    float band = min(7.53 * density, 0.32 * mix(railRadius, min(searchShape.z, searchShape.w), weight));
-    half4 glass = shadeGlass(p, normal, max(depth, 0.0), band, 0.0, float2(1.0));
+    // Work in each primitive's own metric. Outside the bridge this matches
+    // its standalone lens, even when the rail is scaled or warped.
+    float railMetric = length(b.yz);
+    float searchMetric = length(a.yz);
+    float metric = max(0.25, mix(railMetric, searchMetric, weight));
+    float d = max(depth, 0.0) * metric;
+    float band = mix(waterProfile.y, searchProfile.y, weight);
+    half4 glass;
+    if (d >= band) {
+        glass = backdrop.eval(p);
+    } else {
+        float u = d / band;
+        float3 ray = float3(0.0);
+        if (weight < 1.0) {
+            float3 rail = waterRay(local, railShape.zw, u * waterProfile.y,
+                                   waterProfile, waterGuide, waterShape.x);
+            // Exact forward difference of the quadratic warp inside the rail.
+            rail.xy *= railScale * (jacobian - railWarp * rail.xy / railShape.zw);
+            ray = rail;
+        }
+        if (weight > 0.0) {
+            float2 scale = searchShape.zw / searchShape.z;
+            float3 search = waterRay((p - searchShape.xy) / scale, float2(searchShape.z),
+                                     u * searchProfile.y, searchProfile, searchGuide, searchShapeFit.x);
+            search.xy *= scale;
+            ray = mix(ray, search, weight);
+        }
+        // Blend coordinates before sampling. Opposing gradients at the saddle
+        // must not create a second bright rim or flip between distant texels.
+        float coherence = smoothstep(0.0, 0.75, slope / metric);
+        float2 source = clamp(p + coherence * ray.xy, float2(0.5), samplerSize - 0.5);
+        float ny = shell.z / max(slope, 0.001);
+        glass = waterSample(p, source, d, band, ray.z, mix(waterShape.y, searchShapeFit.y, weight),
+                            ny * ny * coherence);
+    }
     half rim = rimTint.a * half(1.0 - smoothstep(0.5 * density, 1.25 * density, depth));
     glass = mix(glass, half4(rimTint.rgb, 1.0), rim);
     return glass * half(smoothstep(-0.5, 0.5, depth));
