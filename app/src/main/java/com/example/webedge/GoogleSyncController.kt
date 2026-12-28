@@ -32,6 +32,10 @@ internal class GoogleSyncController(
     var busy = false
         private set
     private var pending: GoogleAccountProfile? = null
+    // Keep the downgrade guard across sign-out and journal removal.
+    private val modes = activity.getSharedPreferences("drive_protection", Activity.MODE_PRIVATE)
+    private fun modeKey(subject: String) = SyncData.hash(subject)
+    fun protectedMode() = account.profile?.subject?.let { modes.contains(modeKey(it)) } == true
     private var manual = false
     private var onDone: (() -> Unit)? = null
     private fun onConsent(result: ActivityResult) {
@@ -51,14 +55,14 @@ internal class GoogleSyncController(
         activity.lifecycleScope.launch {
             activity.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (isActive) {
-                    if (enabled() && !isPrivate()) start(false)
+                    if (enabled() && !protectedMode() && !isPrivate()) start(false)
                     delay(90_000)
                 }
             }
         }
     }
     fun enabled(): Boolean = account.profile?.subject?.let { store.syncAccount == it } == true
-    fun start(interactive: Boolean, done: (() -> Unit)? = null) {
+    fun start(interactive: Boolean, done: (() -> Unit)? = null, protect: Boolean = false) {
         if (busy || isPrivate() || activity.isDestroyed || activity.isFinishing) return
         val profile = account.profile ?: return
         val email = profile.email
@@ -66,7 +70,7 @@ internal class GoogleSyncController(
             if (interactive) toast("Vui lòng đăng xuất rồi đăng nhập lại để cấp quyền đồng bộ")
             return
         }
-        if (!interactive && !enabled()) return
+        if (!interactive && (!enabled() || protectedMode() || protect)) return
         if (store.syncAccount != null && !enabled()) {
             if (interactive) toast("Hãy tắt đồng bộ tài khoản cũ trước")
             return
@@ -74,6 +78,10 @@ internal class GoogleSyncController(
         if (!store.syncHealthy()) {
             if (interactive) toast("Dữ liệu đồng bộ cục bộ gặp lỗi; cần kiểm tra trước khi tải lên")
             return
+        }
+        if (protect && !protectedMode()) {
+            // The user explicitly requested encrypted-only sync, even if OAuth is cancelled.
+            modes.edit().putString(modeKey(profile.subject), "pending").apply()
         }
         busy = true; manual = interactive; pending = profile; onDone = done
         try {
@@ -105,13 +113,59 @@ internal class GoogleSyncController(
             try {
                 val client = DriveSyncClient(token)
                 withContext(Dispatchers.IO) { client.verifyAccount(subject) }
-                check(account.profile == profile && !isPrivate() && store.syncHealthy())
+                fun checkSession() {
+                    check(account.profile == profile && !isPrivate() && store.syncHealthy())
+                    check(!activity.isFinishing && !activity.isDestroyed)
+                    if (manual) check(BrowserLockPolicy.allowBrowserWindow(activity))
+                }
+                checkSession()
+                val binding = modeKey(subject)
+                val mode = modes.getString(binding, null)
+                val encrypted = mode != null
+                check(!encrypted || manual)
+                val pin = mode?.takeUnless { it == "pending" }?.let(DriveVault::parseHeader)
                 val snapshot = store.enableSync(subject)
-                val merged = withContext(Dispatchers.IO) { client.synchronize(snapshot) }
-                check(account.profile == profile && store.syncHealthy())
+                val passkey by lazy { DrivePasskey(activity) }
+                val merged = withContext(Dispatchers.IO) {
+                    var verified: DriveVault? = null
+                    val resultData = DriveTransfer(client).synchronize(snapshot, subject, encrypted, pin,
+                        register = { withContext(Dispatchers.Main) {
+                            checkSession()
+                            passkey.register()
+                        } },
+                        unlock = { vault -> withContext(Dispatchers.Main) {
+                            checkSession()
+                            passkey.unlock(vault, subject)
+                        } },
+                        beforeWrite = { vault ->
+                            withContext(Dispatchers.Main) {
+                                checkSession()
+                                check(store.syncAccount == subject && modes.getString(binding, null) == mode)
+                            }
+                            verified = vault
+                        })
+                    if (encrypted && pin == null) {
+                        check(modes.edit().putString(binding, checkNotNull(verified).header).commit())
+                    }
+                    resultData
+                }
+                checkSession()
                 store.applySync(subject, merged)
-                finish("Đã đồng bộ lịch sử và dấu trang")
+                finish(if (encrypted) "Đã đồng bộ bằng Passkey" else "Đã đồng bộ lịch sử và dấu trang")
             } catch (e: CancellationException) { finish(null); throw e }
+            catch (_: MissingDrivePrf) {
+                finish("Trình quản lý Passkey chưa trả khóa PRF. Không tải dữ liệu lên.")
+            }
+            catch (_: PasskeyRequired) {
+                if (!modes.contains(modeKey(subject))) modes.edit().putString(modeKey(subject), "pending").apply()
+                finish("Drive có bản mã hóa. Hãy đồng bộ lại bằng Passkey.")
+            }
+            catch (_: androidx.credentials.exceptions.CreateCredentialException) {
+                finish("Chưa tạo được Passkey Summit Drive. Kiểm tra liên kết ứng dụng và trình quản lý mật khẩu.")
+            }
+            catch (_: androidx.credentials.exceptions.GetCredentialException) {
+                finish("Chưa mở được Passkey Summit Drive. Đồng bộ đã dừng.")
+            }
             catch (e: Exception) {
                 // Only show a bounded status; never expose tokens, URLs or response bodies.
                 val http = e.message?.takeIf { it.matches(Regex("Google API HTTP [0-9]{3}")) }

@@ -1298,7 +1298,7 @@ internal class MenuController(
         showPanel(panel)
     }
 
-    private fun showGoogleAccount(account: GoogleAccountProfile?, startSync: Boolean = false) {
+    private fun showGoogleAccount(account: GoogleAccountProfile?, startSync: Boolean = false, protect: Boolean = false) {
         if (host.isPrivateMode) return
         val panel = makePanel("Tài khoản Google", null, 340) { showMainPage() }
         if (account == null) {
@@ -1348,6 +1348,11 @@ internal class MenuController(
             setPadding(dp(22), 0, dp(22), dp(8))
         }
         panel.body.addView(status)
+        val protectButton = panelButton("Mã hóa bằng Passkey · Thử nghiệm", accent) {
+            if (googleSync.busy) host.toast("Đang đồng bộ")
+            else showDriveProtection(account)
+        }
+        panel.body.addView(protectButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         addRecoveryEntry(panel)
         lateinit var syncNow: View
         fun refreshAccount() {
@@ -1356,9 +1361,13 @@ internal class MenuController(
                 card.childCount == 0 || card.getChildAt(card.childCount - 1) !== panel.page) return
             val enabled = googleSync.enabled()
             if (syncSwitch.isChecked != enabled) syncSwitch.setCheckedSilently(enabled, true)
+            protectButton.visibility = if (googleSync.protectedMode()) View.GONE else View.VISIBLE
             val last = store.syncLastSuccess
             status.text = when {
                 googleSync.busy -> "Đang đồng bộ…"
+                googleSync.protectedMode() && !enabled -> "Đã tắt đồng bộ. Khi bật lại cần Passkey."
+                googleSync.protectedMode() -> "Đồng bộ thủ công bằng Passkey. Bản cũ (nếu có) vẫn chưa mã hóa." +
+                    if (last > 0) "\nLần đồng bộ cuối: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last)) else ""
                 !enabled -> "Đồng bộ qua Google Drive đang tắt."
                 last > 0 -> "Lần đồng bộ cuối: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last))
                 else -> "Chưa hoàn tất lần đồng bộ đầu tiên."
@@ -1381,8 +1390,28 @@ internal class MenuController(
             }
         })
         showPanel(panel)
-        if (startSync) googleSync.start(true, ::refreshAccount)
+        if (startSync) googleSync.start(true, ::refreshAccount, protect)
         refreshAccount()
+    }
+
+    private fun showDriveProtection(account: GoogleAccountProfile) {
+        val p = makePanel("Mã hóa thử nghiệm", null, 340) { showGoogleAccount(account) }
+        p.body.addView(TextView(activity).apply {
+            text = "Hợp nhất lịch sử và dấu trang hiện có trên máy, kể cả từ tài khoản trước, với Drive của tài khoản này. " +
+                "Từ khi chọn tiếp tục, máy này chỉ đồng bộ thủ công bằng Passkey, kể cả khi hủy xác thực. " +
+                "Bản cũ trên Drive vẫn chưa mã hóa. Hãy tắt đồng bộ trên các bản Summit cũ.\n\n" +
+                "Mất Passkey có thể mất quyền mở bản mới. Chưa kiểm chứng khôi phục trên máy khác. " +
+                "Hãy xuất bản dự phòng trước và chỉ thử với dữ liệu mẫu."
+            textSize = 14f
+            styleSecondary(this)
+            setPadding(dp(22), dp(4), dp(22), dp(12))
+        })
+        addButtons(p, panelButton("Hủy", accent) { showGoogleAccount(account) },
+            panelButton("Tiếp tục", accent) {
+                if (googleSync.busy || googleAccount.profile != account || host.isPrivateMode) return@panelButton
+                showGoogleAccount(account, startSync = true, protect = true)
+            })
+        showPanel(p)
     }
 
     private fun showGoogleSyncConfirmation(account: GoogleAccountProfile, enable: Boolean) {

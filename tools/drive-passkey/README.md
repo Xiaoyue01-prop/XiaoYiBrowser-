@@ -1,0 +1,21 @@
+# Summit Drive thử nghiệm
+
+Dùng hồ sơ Android và tài khoản Google thử riêng. Không dùng lịch sử thật. Trên từng máy hãy tắt đồng bộ ở Summit cũ. Xuất bản dự phòng trước. Cần Google OAuth cho đúng gói và chứng thư, cùng trình quản lý hỗ trợ PRF. Không gửi mã OAuth, khóa hay dữ liệu cho Worker.
+
+## Cấu hình
+
+Tạo Worker từ chính APK đã ký, bằng Android SDK Build Tools. Chỉ thêm cờ --allow-debug-trial nếu chủ động thử với chứng thư debug trong môi trường thử.
+
+    python3 tools/drive-passkey/worker.py app/build/outputs/apk/release/app-release.apk --build-tools "$ANDROID_HOME/build-tools/37.0.0" > summit-drive-worker.js
+
+Kiểm tra fingerprint với chứng thư phân phối đã biết. Thay Worker tại summit-passkey.cestmalune.workers.dev bằng kết quả sau khi kiểm tra. Tệp mới chỉ cấp get_login_creds cho com.example.webedge, thay thế liên kết Lab. Chờ xác minh Digital Asset Links. Đây là RP thử nghiệm dùng chung với Lab. Trước khi phát hành hãy dùng tên miền riêng lâu dài và chứng thư phát hành được kiểm soát, không tin cậy Lab hoặc debug. Thay RP sẽ cần kế hoạch chuyển khóa trước khi triển khai.
+
+## Thử trên hai máy
+
+1. Máy A vào Tài khoản Google → Mã hóa bằng Passkey, chọn Tiếp tục. Tạo Passkey Summit Drive rồi xác thực để nhận PRF. Chỉ khởi tạo trên một máy. Nếu chưa thành công, dùng Đồng bộ ngay hoặc bật lại đồng bộ. Sau khi chọn bảo vệ, cấu hình máy này không tự quay lại bản rõ khi đăng xuất hoặc tắt đồng bộ.
+2. Tạo dấu trang mẫu, bấm Đồng bộ ngay, chờ thành công. Để A ngoại tuyến. Trên B độc lập, đồng bộ Passkey, dùng đúng tài khoản Drive, chọn Mã hóa bằng Passkey. Phải chọn được khóa hiện có, nếu bị yêu cầu tạo mới hãy hủy. Xác minh dấu trang mẫu, thử chiều ngược lại. Thử hủy rồi xác minh không có tải lên.
+3. Chỉ các bản mới của lịch sử và dấu trang được mã hóa. Không xóa hay cập nhật summit-sync-v1.json khi dùng v2. Máy cũ vẫn có thể ghi bản rõ. Không có khôi phục nếu mất Passkey, chống phát lại phiên bản cũ hoặc xử lý tự động hai lần khởi tạo đồng thời khác khóa. Không bật mặc định trước khi xử lý các giới hạn này.
+
+## Định dạng thử S2
+
+Tệp summit-sync-v2.s2 chứa S2.id.salt.iv.ciphertextAndTag (Base64URL không padding cho từng trường nhị phân). ID Passkey và salt ngẫu nhiên 32 byte công khai. PRF nhận SHA-256 của ngữ cảnh có phiên bản, ID, salt và Google subject đã đối chiếu token. Dùng trực tiếp 32 byte PRF dành riêng cho mục đích này với AES-256-GCM, IV ngẫu nhiên 12 byte mỗi bản, tag 128 bit và cùng ngữ cảnh làm AAD. Không lưu kết quả PRF. Drive vẫn thấy kích thước, thời điểm và ID Passkey. Giới hạn JSON gốc 8 MiB. Chỉ hợp nhất sau xác thực GCM và kiểm tra lược đồ.

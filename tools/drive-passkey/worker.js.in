@@ -1,0 +1,22 @@
+export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname !== "/.well-known/assetlinks.json") {
+      return new Response("Summit Drive Trial", { status: url.pathname === "/" ? 200 : 404 });
+    }
+    if (!["GET", "HEAD"].includes(request.method)) {
+      return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+    }
+    const links = [{
+      relation: ["delegate_permission/common.get_login_creds"],
+      target: {
+        namespace: "android_app",
+        package_name: "com.example.webedge",
+        sha256_cert_fingerprints: ["__CERT_SHA256__"]
+      }
+    }];
+    return new Response(request.method === "HEAD" ? null : JSON.stringify(links), {
+      headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" }
+    });
+  }
+};

@@ -11,16 +11,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Drive v3 REST, limited to Summit's own appDataFolder. Tokens stay in memory. */
-internal class DriveSyncClient(private val token: String) {
+internal class DriveSyncClient(private val token: String) : DriveSnapshots {
     companion object {
         private const val API = "https://www.googleapis.com/drive/v3/files"
         private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
-        private const val NAME = "summit-sync-v1.json"
         private const val LIMIT = 8 * 1024 * 1024
         private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
     }
     private suspend fun request(url: String, method: String = "GET", body: ByteArray? = null,
-                                contentType: String? = null): String {
+                                contentType: String? = null, limit: Int = LIMIT): String {
         currentCoroutineContext().ensureActive()
         val connection = URL(url).openConnection() as HttpsURLConnection
         try {
@@ -37,8 +36,8 @@ internal class DriveSyncClient(private val token: String) {
             val code = connection.responseCode
             if (code !in 200..299) throw IOException("Google API HTTP $code")
             if (code == 204) return ""
-            val bytes = connection.inputStream.use { it.readNBytes(LIMIT + 1) }
-            if (bytes.size > LIMIT) throw IOException("Dữ liệu đồng bộ vượt giới hạn 8 MiB")
+            val bytes = connection.inputStream.use { it.readNBytes(limit + 1) }
+            if (bytes.size > limit) throw IOException("Dữ liệu đồng bộ vượt giới hạn")
             return bytes.toString(Charsets.UTF_8)
         } finally { connection.disconnect() }
     }
@@ -46,7 +45,7 @@ internal class DriveSyncClient(private val token: String) {
         val info = JSONObject(request("https://www.googleapis.com/oauth2/v3/userinfo"))
         check(info.getString("sub") == subject) { "Tài khoản cấp quyền Drive không trùng tài khoản Summit" }
     }
-    private suspend fun ids(): List<String> {
+    override suspend fun ids(name: String): List<String> {
         val ids = linkedSetOf<String>()
         var page = ""
         val seen = mutableSetOf<String>()
@@ -54,7 +53,7 @@ internal class DriveSyncClient(private val token: String) {
             check(seen.add(page)) { "Phân trang Drive không hợp lệ" }
             val result = JSONObject(request("$API?spaces=appDataFolder&pageSize=100&fields=" +
                 encode("nextPageToken,incompleteSearch,files(id)") + "&q=" +
-                encode("name = '$NAME' and trashed = false") +
+                encode("name = '$name' and trashed = false") +
                 if (page.isEmpty()) "" else "&pageToken=${encode(page)}"))
             check(!result.optBoolean("incompleteSearch")) { "Drive chưa trả đủ dữ liệu" }
             val files = result.getJSONArray("files")
@@ -63,37 +62,24 @@ internal class DriveSyncClient(private val token: String) {
         } while (page.isNotBlank())
         return ids.toList()
     }
-    private suspend fun create(data: SyncData): String {
-        val payload = SyncJson.encode(data).toByteArray(Charsets.UTF_8)
-        check(payload.size <= LIMIT) { "Dữ liệu đồng bộ vượt giới hạn 8 MiB" }
+    override suspend fun create(name: String, text: String): String {
+        val payload = text.toByteArray(Charsets.UTF_8)
+        val mime = if (name == DriveTransfer.SEALED) "application/octet-stream" else "application/json"
+        val limit = if (name == DriveTransfer.SEALED) DriveVault.MAX_FILE else LIMIT
+        check(payload.size <= limit) { "Dữ liệu đồng bộ vượt giới hạn 8 MiB" }
         val boundary = "summit-${UUID.randomUUID()}"
-        val metadata = JSONObject().put("name", NAME).put("mimeType", "application/json")
+        val metadata = JSONObject().put("name", name).put("mimeType", mime)
             .put("parents", JSONArray().put("appDataFolder"))
         val prefix = "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n" +
-            "--$boundary\r\nContent-Type: application/json\r\n\r\n"
+            "--$boundary\r\nContent-Type: $mime\r\n\r\n"
         val body = prefix.toByteArray(Charsets.UTF_8) + payload + "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
         return JSONObject(request("$UPLOAD?uploadType=multipart&fields=id", "POST", body,
             "multipart/related; boundary=$boundary")).getString("id")
     }
-    suspend fun synchronize(local: SyncData): SyncData {
-        val existing = ids()
-        var merged = local
-        var onlyRemote: SyncData? = null
-        for (id in existing) {
-            val remote = SyncJson.decode(request("$API/${encode(id)}?alt=media"))
-            if (existing.size == 1) onlyRemote = remote
-            merged = merged.merge(remote)
-        }
-        if (existing.size == 1 && merged == onlyRemote) return merged
-        // Create first, then delete ONLY snapshots whose contents were included in the new file.
-        // Concurrent devices can create independent snapshots; the next sync joins them.
-        val newId = create(merged)
-        for (id in existing) {
-            if (id != newId) {
-                try { request("$API/${encode(id)}", "DELETE") }
-                catch (e: IOException) { /* retry compaction on a later successful sync */ }
-            }
-        }
-        return merged
+    override suspend fun read(id: String, encrypted: Boolean): String =
+        request("$API/${encode(id)}?alt=media", limit = if (encrypted) DriveVault.MAX_FILE else LIMIT)
+
+    override suspend fun remove(id: String) {
+        request("$API/${encode(id)}", "DELETE")
     }
 }
