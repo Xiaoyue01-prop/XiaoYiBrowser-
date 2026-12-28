@@ -929,15 +929,6 @@ internal class MenuController(
                 box.addView(buildGoogleAccountRow(account, signedOutLabel = "Tài khoản Google") {
                     showGoogleAccount(account)
                 })
-                if (RecoveryReminder.due(activity)) {
-                    box.addView(TextView(activity).apply {
-                        text = activity.getString(R.string.recovery_reminder_due)
-                        textSize = 12f
-                        styleSecondary(this)
-                        setPadding(dp(22), 0, dp(22), dp(8))
-                        setOnClickListener { showGoogleAccount(account) }
-                    })
-                }
                 gap(box)
             }
             item("Chế độ đọc", Icons.BOOK_OPEN, true) {
@@ -1205,38 +1196,6 @@ internal class MenuController(
         return row
     }
 
-    private fun addRecoveryEntry(panel: Panel) {
-        val recoveryButton = panelButton(activity.getString(R.string.recovery_export_button), accent) {
-            if (host.isPrivateMode || host.activeWebViewPrivate == true ||
-                !BrowserLockPolicy.allowBrowserWindow(activity)) {
-                host.toast(activity.getString(R.string.recovery_export_blocked))
-                return@panelButton
-            }
-            if (googleSync.busy) {
-                host.toast("Đang đồng bộ")
-                return@panelButton
-            }
-            store.flush()
-            close()
-            activity.startActivity(Intent(activity, RecoveryArchiveActivity::class.java))
-        }
-        val recoveryDetail = TextView(activity).apply {
-            text = buildString {
-                append(RecoveryReminder.description(activity))
-                append("\n").append(activity.getString(R.string.recovery_dashboard_description))
-            }
-            textSize = 12f
-            styleSecondary(this)
-            setPadding(dp(22), dp(8), dp(22), dp(8))
-        }
-        panel.body.addView(InlineHelp.wrap(recoveryButton, "Sao lưu", recoveryDetail, dp(44)), LinearLayout.LayoutParams(-1, -2).apply {
-            setMargins(dp(16), dp(12), dp(12), 0)
-        })
-        if (RecoveryReminder.due(activity)) {
-            panel.body.addView(InlineHelp.text(activity, activity.getString(R.string.recovery_reminder_due)))
-        }
-    }
-
     /** Dedicated thin menu artwork; notification vectors remain unchanged. */
     private fun makeSenseNebula(animated: Boolean): ImageView = ImageView(activity).apply {
         scaleType = ImageView.ScaleType.FIT_CENTER
@@ -1310,7 +1269,6 @@ internal class MenuController(
                     }
                 }
             })
-            addRecoveryEntry(panel)
             showPanel(panel)
             return
         }
@@ -1353,7 +1311,6 @@ internal class MenuController(
             else showDriveProtection(account)
         }
         panel.body.addView(protectButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-        addRecoveryEntry(panel)
         lateinit var syncNow: View
         fun refreshAccount() {
             val card = menuCard as? ViewGroup ?: return

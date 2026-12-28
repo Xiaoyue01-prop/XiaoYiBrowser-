@@ -1,7 +1,6 @@
 package com.example.webedge
 
 import java.io.ByteArrayInputStream
-import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 
 fun main() {
@@ -40,10 +39,5 @@ fun main() {
         check(PreviewFileKey.parse("tab_7_v9223372036854775808.jpg") == null)
         check(PreviewFileKey.parse("../tab_7.jpg") == null)
     }
-    val week = TimeUnit.DAYS.toMillis(7)
-    test("never backed up") { check(RecoveryReminderPolicy.dueAt(0, week)) }
-    test("before threshold") { check(!RecoveryReminderPolicy.dueAt(1, week)) }
-    test("at threshold") { check(RecoveryReminderPolicy.dueAt(1, week + 1)) }
-    test("clock rollback") { check(RecoveryReminderPolicy.dueAt(week, 1)) }
-    println("$count/17 PASS")
+    println("$count tests passed")
 }

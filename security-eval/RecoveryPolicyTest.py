@@ -41,14 +41,13 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertNotIn('editor.remove',body)
         self.assertIn('names.none { sp.contains(it) }',records)
 
-    def test_snapshot_and_cipher_verification(self):
-        records = source('ProtectedRecords').split('internal fun snapshotForRecovery',1)[1].split('private fun emptyForRecovery',1)[0]
-        self.assertIn('synchronized(lock)',records)
-        self.assertIn('check(!failed && syncHealthy())',records)
-        self.assertIn('key(sp, verifyWrapper = true)',records)
+    def test_import_only(self):
+        self.assertNotIn('snapshotForRecovery',source('ProtectedRecords'))
+        for api in ['fun seal(', 'fun newKey(', 'Cipher.ENCRYPT_MODE']:
+            self.assertNotIn(api,source('RecoveryArchive'))
         ui = source('RecoveryArchiveActivity')
         self.assertLess(ui.index('RecoveryArchive.open(archive, key)'),ui.index('Store.restoreBeforeStore'))
-        self.assertIn('actual.contentEquals(archive) && RecoveryArchive.open(actual, key) == entries',ui)
+        self.assertNotIn('openOutputStream',ui)
         self.assertIn('RecoverySnapshotValidation.validate(entries)',ui)
 
     def test_no_key_persistence_and_stale_picker(self):
@@ -57,22 +56,18 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertIn('DocumentsContract.isDocumentUri(this, uri)',ui)
         self.assertIn('ContentResolver.SCHEME_CONTENT',ui)
         self.assertIn('isSaveEnabled = false',ui)
-        self.assertIn('EXTRA_IS_SENSITIVE',ui)
+        self.assertNotIn('ClipboardManager',ui)
         self.assertNotIn('putExtra("key"',ui)
         self.assertNotIn('onSaveInstanceState',ui)
-        self.assertIn('recoveryKey = null',ui)
+        self.assertIn('keyInput.text.clear()',ui)
 
     def test_opt_in_and_private_exclusion(self):
         self.assertNotIn('ProtectedRecords.enable(',source('MainActivity'))
         menu = source('MenuController')
-        entry = menu.split('private fun addRecoveryEntry',1)[1].split('private fun showGoogleAccount',1)[0]
-        self.assertIn('host.isPrivateMode',entry)
-        self.assertIn('host.activeWebViewPrivate == true',entry)
+        self.assertNotIn('RecoveryArchiveActivity',menu)
         main = source('MainActivity')
         self.assertIn('override val isPrivateMode: Boolean get() = tabManager.isPrivateMode',main)
         self.assertIn('override val activeWebViewPrivate: Boolean? get() = tabManager.getForWebView(web)?.isPrivate',main)
-        self.assertIn('!BrowserLockPolicy.allowBrowserWindow(activity)',entry)
-        self.assertLess(entry.index('store.flush()'),entry.index('activity.startActivity'))
         self.assertIn('normalTabs.map',source('TabManager'))
         self.assertIn('const val PREFIX = "s2:"',source('RecordCipher'))
 

@@ -23,19 +23,16 @@ fun main(args: Array<String>) {
         }
     }
     when (args.single()) {
-        "plain-export" -> {
-            val before = sourcePrefs.snapshot()
-            val snapshot = ProtectedRecords.snapshotForRecovery(source) { true }
-            check(snapshot == entries && sourcePrefs.snapshot() == before && sourcePrefs.publications == 0)
-            val key = RecoveryArchive.newKey()
-            restore(values = RecoveryArchive.open(RecoveryArchive.seal(snapshot, key), key))
+        "legacy-import" -> {
+            val key = LegacyArchiveFixture.newKey()
+            restore(values = RecoveryArchive.open(LegacyArchiveFixture.seal(entries, key), key))
             assertRestored(); check(destPrefs.publications == 1)
         }
         "key-loss-portable" -> {
             check(runBlocking { ProtectedRecords.enable(source) }.healthy)
             val before = sourcePrefs.snapshot()
-            val key = RecoveryArchive.newKey()
-            val archive = RecoveryArchive.seal(ProtectedRecords.snapshotForRecovery(source) { true }, key)
+            val key = LegacyArchiveFixture.newKey()
+            val archive = LegacyArchiveFixture.seal(entries, key)
             AdaptiveSecurity.loseKey() // simulated loss of source device's hardware key
             restore(values = RecoveryArchive.open(archive, key))
             assertRestored(); check(sourcePrefs.snapshot() == before)
@@ -58,23 +55,6 @@ fun main(args: Array<String>) {
             rejects { restore(values = entries - "sync_state_v1") }
             check(destPrefs.snapshot().isEmpty() && AdaptiveSecurity.wrapCalls == 0)
         }
-        "failed" -> {
-            sourcePrefs.edit().putString("saved_tabs", "[1]").apply()
-            rejects { ProtectedRecords.snapshotForRecovery(source) { true } }
-            check(ProtectedRecords.failed && !ProtectedRecords.canRestoreArchive(dest))
-            rejects { restore() }; check(destPrefs.snapshot().isEmpty())
-        }
-        "sync-unhealthy" -> {
-            rejects { ProtectedRecords.snapshotForRecovery(source) { false } }
-            check(sourcePrefs.snapshot() == entries && sourcePrefs.publications == 0)
-        }
-        "lost-source-key" -> {
-            check(runBlocking { ProtectedRecords.enable(source) }.healthy)
-            val before = sourcePrefs.snapshot()
-            AdaptiveSecurity.loseKey()
-            rejects { ProtectedRecords.snapshotForRecovery(source) { true } }
-            check(ProtectedRecords.failed && sourcePrefs.snapshot() == before)
-        }
         "commit-before" -> {
             destPrefs.commitMode = FakePreferences.Commit.FAIL_BEFORE_PUBLISH
             rejects { restore() }; check(ProtectedRecords.failed && destPrefs.snapshot().isEmpty())
@@ -86,8 +66,8 @@ fun main(args: Array<String>) {
             rejects { restore() }; check(destPrefs.snapshot() == before)
         }
         "wrong-key" -> {
-            val archive = RecoveryArchive.seal(entries, RecoveryArchive.newKey())
-            rejects { restore(values = RecoveryArchive.open(archive, RecoveryArchive.newKey())) }
+            val archive = LegacyArchiveFixture.seal(entries, LegacyArchiveFixture.newKey())
+            rejects { restore(values = RecoveryArchive.open(archive, LegacyArchiveFixture.newKey())) }
             check(destPrefs.snapshot().isEmpty() && AdaptiveSecurity.wrapCalls == 0)
         }
         else -> error("unknown scenario")

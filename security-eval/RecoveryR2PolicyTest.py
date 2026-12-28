@@ -30,21 +30,15 @@ class R2Policy(unittest.TestCase):
         root = ET.parse(ROOT / 'app/src/main/res/xml/summit_data_extraction_rules.xml')
         for tag in ['cloud-backup','device-transfer']:
             self.assertTrue(any(x.get('domain') == 'file' and x.get('path') == 'tab_thumbnails/' for x in root.findall(tag+'/exclude')))
-    def test_confirmation_before_picker(self):
+    def test_legacy_picker(self):
         s = src('RecoveryArchiveActivity')
-        self.assertLess(s.index('keyInput.text.toString().trim() != generated'), s.index('createDocument.launch'))
+        self.assertNotIn('CreateDocument',s)
+        self.assertIn('OpenDocument',s)
         self.assertIn('keyInput.text.clear()',s)
         self.assertIn('IME_FLAG_NO_PERSONALIZED_LEARNING', s)
-    def test_timestamp_only_after_readback(self):
-        s = src('RecoveryArchiveActivity')
-        self.assertLess(s.index('actual.contentEquals(archive) && RecoveryArchive.open(actual, key) == entries'), s.index('RecoveryReminder.recordVerified'))
-        reminder = src('RecoveryReminder')
-        self.assertIn('putLong(LAST, System.currentTimeMillis()).commit()',reminder)
-        self.assertNotIn('putString', reminder)
-    def test_reminder_in_menu(self):
-        self.assertIn('RecoveryReminder.due(activity)', src('MenuController'))
-        self.assertIn('RecoveryReminder.description(activity)', src('MenuController'))
-        self.assertNotIn('RecoveryReminder', src('BrowserToolsController'))
+    def test_no_reminder(self):
+        for name in ['MenuController','BrowserToolsController','RecoveryArchiveActivity']:
+            self.assertNotIn('RecoveryReminder',src(name))
     def test_opt_in(self):
         self.assertNotIn('ProtectedRecords.enable(', src('MainActivity'))
 if __name__ == '__main__': unittest.main(verbosity=2)

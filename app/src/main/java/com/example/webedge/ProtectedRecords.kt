@@ -169,20 +169,6 @@ internal object ProtectedRecords {
             } catch (e: Exception) { markFailure(e); Status(sp.contains(WRAPPED), false, "Lỗi lưu trữ", 0) }
         }
     }
-    /** Read a point-in-time preferences snapshot under the same lock as record writers. */
-    internal fun snapshotForRecovery(context: Context, syncHealthy: () -> Boolean): Map<String, String> = synchronized(lock) {
-        val sp = prefs(context)
-        check(!failed && syncHealthy())
-        try {
-            validateSyncBinding(sp)
-            if (active(sp)) key(sp, verifyWrapper = true)
-            val records = names.mapNotNull { name -> readLocked(sp, name)?.let { name to it } }.toMap()
-            records.forEach { (name, value) -> RecordSchema.validate(name, value) }
-            val account = sp.getString("sync_account_v1", null)
-            if (account == null) records else records + ("sync_account_v1" to account)
-        } catch (e: Exception) { markFailure(e); throw IllegalStateException("Dữ liệu cục bộ không đọc được") }
-    }
-
     private fun emptyForRecovery(sp: SharedPreferences): Boolean = !failed && !sp.contains(WRAPPED) &&
         names.none { sp.contains(it) } &&
         setOf("sync_account_v1", "sync_success_v1", "sync_failed_v1").none { sp.contains(it) }

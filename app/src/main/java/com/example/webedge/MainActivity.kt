@@ -1461,7 +1461,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         NotifyMeLiveUpdateProbe.handleOpen(this, intent)
         // Fresh launcher only; never bypass an enabled biometric policy or initialize Store before restore.
         if (intent.action == Intent.ACTION_MAIN && !BrowserLockPolicy.enabled(this) && RecoveryArchiveActivity.shouldOffer(this)) {
-            startActivity(Intent(this, RecoveryArchiveActivity::class.java).putExtra(RecoveryArchiveActivity.EXTRA_RESTORE, true))
+            startActivity(Intent(this, RecoveryArchiveActivity::class.java))
             finish()
             return
         }
