@@ -216,41 +216,44 @@ class Store private constructor(context: Context) {
 
     /** Only an explicit user sync may recover a stale failure marker. Never reset the journal. */
     @androidx.annotation.MainThread
-    internal suspend fun recheckSync(subject: String, active: () -> Boolean): Boolean {
+    internal suspend fun recheckSync(subject: String, active: () -> Boolean): JournalIssue? {
         fun eligible() = !ProtectedRecords.failed && syncAccount == subject &&
             sp.getBoolean("sync_failed_v1", false) && active()
-        if (!eligible()) return false
+        if (!eligible()) return JournalIssue.SESSION
         flush()
-        if (historyDirty || !eligible()) return false
+        if (historyDirty || !eligible()) return JournalIssue.WRITE
         // Guard against edits by another window while decrypting and validating on IO.
         val names = listOf("sync_state_v1", "history", "bookmarks")
         val before = names.map { sp.getString(it, null) }
         // A completed sync always persists both lists, even when empty.
-        if (syncLastSuccess > 0 && before.any { it == null }) return false
+        if (syncLastSuccess > 0 && before.any { it == null }) return JournalIssue.MISSING
+        var issue = JournalIssue.READ
         val checked = withContext(Dispatchers.IO) {
             val journal = SyncJson.decode(checkNotNull(ProtectedRecords.read(sp, "sync_state_v1")))
             val history = SyncJournalRepair.entries(ProtectedRecords.read(sp, "history"))
             val bookmarks = SyncJournalRepair.entries(ProtectedRecords.read(sp, "bookmarks"))
-            val next = SyncJournalRepair.reconcile(journal, history, bookmarks) ?: return@withContext null
+            val next = SyncJournalRepair.reconcile(journal, history, bookmarks) { issue = it }
+                ?: return@withContext null
             val updates = if (next == journal) emptyMap() else mapOf("sync_state_v1" to SyncJson.encode(next))
             JournalCheck(journal, history, bookmarks, next, updates)
-        } ?: return false
-        if (!eligible() || historyDirty || names.map { sp.getString(it, null) } != before ||
+        } ?: return issue
+        if (!eligible()) return JournalIssue.SESSION
+        if (historyDirty || names.map { sp.getString(it, null) } != before ||
             (syncLoaded && syncCache != checked.journal) ||
             listCache["history"]?.let { it != checked.history } == true ||
-            listCache["bookmarks"]?.let { it != checked.bookmarks } == true) return false
-        if (!ProtectedRecords.write(sp, checked.updates) { it.remove("sync_failed_v1") }) return false
+            listCache["bookmarks"]?.let { it != checked.bookmarks } == true) return JournalIssue.CACHE
+        if (!ProtectedRecords.write(sp, checked.updates) { it.remove("sync_failed_v1") }) return JournalIssue.WRITE
         syncCache = checked.next
         syncLoaded = true
-        return syncHealthy()
+        return if (syncHealthy()) null else JournalIssue.WRITE
     }
 
     internal fun applySync(account: String, received: SyncData) {
         check(syncAccount == account && syncHealthy())
-        val data = checkNotNull(syncSnapshot()).merge(received)
-        val localHistory = list("history").filterNot { SyncData.allowed(it.url) }
+        val previous = checkNotNull(syncSnapshot())
+        val data = previous.merge(received)
         val localBookmarks = list("bookmarks").filterNot { SyncData.allowed(it.url) }
-        val history = (data.historyEntries() + localHistory).sortedByDescending { it.time }.take(300)
+        val history = SyncJournalRepair.localHistory(previous, data, list("history"))
         val bookmarks = (data.bookmarkEntries() + localBookmarks).sortedByDescending { it.time }
         // Publish the merged view and sync state in the same SharedPreferences transaction.
         check(ProtectedRecords.write(sp, mapOf("history" to encodeList(history),

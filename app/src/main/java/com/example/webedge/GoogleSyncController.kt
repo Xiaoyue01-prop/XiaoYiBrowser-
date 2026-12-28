@@ -89,7 +89,7 @@ internal class GoogleSyncController(
             manual = true
             onDone = done
             activity.lifecycleScope.launch {
-                val recovered = try {
+                val issue = try {
                     store.recheckSync(profile.subject) {
                         !activity.isFinishing && !activity.isDestroyed && !isPrivate() &&
                             account.profile == profile && BrowserLockPolicy.allowBrowserWindow(activity)
@@ -97,10 +97,9 @@ internal class GoogleSyncController(
                 } catch (e: CancellationException) {
                     finish(null)
                     throw e
-                } catch (_: Exception) { false }
-                if (!recovered) {
-                    finish(if (ProtectedRecords.failed) "Không đọc được kho dữ liệu. Đã dừng đồng bộ."
-                        else "Nhật ký chưa khớp dữ liệu trên máy. Chưa tải lên Drive.")
+                } catch (_: Exception) { JournalIssue.READ }
+                if (issue != null) {
+                    finish("${issue.label} [${issue.name}]. Chưa tải lên Drive.")
                     return@launch
                 }
                 // Re-enter all account, protection and OAuth checks with the original action.

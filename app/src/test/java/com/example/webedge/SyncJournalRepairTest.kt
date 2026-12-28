@@ -59,4 +59,40 @@ class SyncJournalRepairTest {
         assertEquals(listOf(a,b), SyncJournalRepair.entries(rows))
         assertTrue(runCatching { SyncJournalRepair.entries("[{}]") }.isFailure)
     }
+
+    private val rows = (1..300).map { Entry("p$it", "https://example.org/$it", it.toLong()) }
+    private val reloaded = rows.last().copy(time = 301)
+    private val capped = SyncData.seed(rows, emptyList()).visit(reloaded, 301)
+    private val screen = listOf(reloaded) + rows.dropLast(1).reversed()
+
+    @Test fun repeatedLoadAtCapacityPreservesOlderLocalRowWithoutUploadingIt() {
+        assertEquals(300, screen.size)
+        assertEquals(299, capped.historyEntries().size)
+        val repaired = requireNotNull(reconcile(capped, screen, emptyList()))
+        assertSame(capped, repaired)
+        assertFalse(repaired.visits.containsKey(SyncData.visitKey(rows.first())))
+        assertEquals(screen, SyncJournalRepair.localHistory(capped, repaired, screen))
+    }
+
+    @Test fun remoteDeletionAndClearStillRemoveOlderLocalRows() {
+        val removed = capped.removeHistory(rows.first().url, 302)
+        assertEquals(screen.dropLast(1), SyncJournalRepair.localHistory(capped, removed, screen))
+        assertTrue(SyncJournalRepair.localHistory(capped, capped.clearHistory(302), screen).isEmpty())
+        assertNull(reconcile(removed, screen, emptyList()))
+    }
+
+    @Test fun olderTailCannotHideAMissingRecentVisitOrBookmark() {
+        var issue: JournalIssue? = null
+        assertNull(SyncJournalRepair.reconcile(capped, screen.drop(1), emptyList()) { issue = it })
+        assertEquals(JournalIssue.HISTORY, issue)
+        assertNull(SyncJournalRepair.reconcile(capped.bookmark(b, b.url, 302), screen, emptyList()) { issue = it })
+        assertEquals(JournalIssue.BOOKMARK, issue)
+    }
+
+    @Test fun olderEntriesOutsideRetentionSuffixRemainBlocked() {
+        var issue: JournalIssue? = null
+        assertNull(SyncJournalRepair.reconcile(capped, listOf(rows.first()) + screen.dropLast(1),
+            emptyList()) { issue = it })
+        assertEquals(JournalIssue.HISTORY_TIME, issue)
+    }
 }
