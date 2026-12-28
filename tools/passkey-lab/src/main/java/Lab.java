@@ -45,9 +45,9 @@ public final class Lab extends Activity {
         body.setPadding(pad, pad*3, pad, pad*3);
         scroll.addView(body);
         setContentView(scroll);
-        label("Summit Passkey Lab", 26);
+        label("Summit Passkey Lab 1.2", 26);
         label("Chỉ dùng dữ liệu mẫu. Chọn Google Password Manager và cùng một Passkey trên hai máy.", 16);
-        button("1 · Máy A — Tạo Passkey thử", v -> createPasskey());
+        button("1 · Máy A — Tạo Passkey thử", v -> createPasskey(true));
         button("2 · Máy A — Mã hóa mẫu", v -> evaluate(true));
         label("Sao chép mã mẫu sang máy B. Có thể thử mở ngay trên A trước.", 16);
         token = new EditText(this);
@@ -65,6 +65,8 @@ public final class Lab extends Activity {
         button("3 · Mở mã mẫu trên A hoặc B", v -> evaluate(false));
         status = label("Máy B chỉ cần dán mã và thực hiện bước 3.", 17);
         label(RP, 13);
+        label("Chỉ khi bước 1 lỗi. Phép thử này có thể tạo thêm một Passkey riêng, không dùng cho bước 2.", 14);
+        button("Thử đăng ký không yêu cầu PRF", v -> createPasskey(false));
     }
     TextView label(String text, int size) {
         TextView t = new TextView(this);
@@ -98,33 +100,58 @@ public final class Lab extends Activity {
         super.onDestroy();
     }
     private static String describeError(Exception error) {
+        String type = error.getClass().getSimpleName();
+        CharSequence detail = null;
         if (error instanceof CreatePublicKeyCredentialDomException) {
-            return ((CreatePublicKeyCredentialDomException) error).getDomError().getClass().getSimpleName();
+            CreatePublicKeyCredentialDomException e = (CreatePublicKeyCredentialDomException) error;
+            type = e.getDomError().getClass().getSimpleName();
+            detail = e.getErrorMessage();
+        } else if (error instanceof GetPublicKeyCredentialDomException) {
+            GetPublicKeyCredentialDomException e = (GetPublicKeyCredentialDomException) error;
+            type = e.getDomError().getClass().getSimpleName();
+            detail = e.getErrorMessage();
         }
-        if (error instanceof GetPublicKeyCredentialDomException) {
-            return ((GetPublicKeyCredentialDomException) error).getDomError().getClass().getSimpleName();
-        }
-        return error.getClass().getSimpleName();
+        return type + " · " + hints(detail == null ? error.getMessage() : detail.toString());
     }
 
-    void createPasskey() {
+    // Only display fixed labels and provider status codes. Never echo provider input.
+    static String hints(String message) {
+        if (message == null || message.trim().isEmpty()) return "NO_DETAIL";
+        String m = message.toLowerCase(Locale.ROOT);
+        List<String> tags = new ArrayList<>();
+        java.util.regex.Matcher code = java.util.regex.Pattern.compile("\\b50[0-9]{3}\\b").matcher(m);
+        if (code.find()) tags.add(code.group());
+        if (m.matches("(?s).*(asset[ _-]?links?|\\bdal\\b|affiliation).*")) tags.add("DAL");
+        if (m.matches("(?s).*(relying party|rp[ _-]?id|domain).*")) tags.add("RP");
+        if (m.contains("origin")) tags.add("ORIGIN");
+        if (m.contains("certificat") || m.contains("signature")) tags.add("CERT");
+        if (m.contains("package") || m.contains("calling app")) tags.add("APP");
+        if (m.contains("validat") || m.contains("verif")) tags.add("VERIFY");
+        if (m.contains("network") || m.contains("timeout")) tags.add("NETWORK");
+        if (m.contains("prf")) tags.add("PRF");
+        if (m.contains("unsupported") || m.contains("not supported")) tags.add("UNSUPPORTED");
+        return tags.isEmpty() ? "OTHER" : String.join("/", tags);
+    }
+
+    void createPasskey(boolean withPrf) {
         busy();
         try {
-            String name = "Summit Lab " + encode(random(4));
+            String name = (withPrf ? "Summit Lab " : "Control ") + encode(random(4));
             JSONObject request = new JSONObject()
                 .put("rp", new JSONObject().put("id",RP).put("name","Summit Passkey Lab"))
                 .put("user",new JSONObject().put("id",encode(random(32))).put("name",name).put("displayName",name))
                 .put("challenge",encode(random(32)))
                 .put("pubKeyCredParams",new JSONArray().put(new JSONObject().put("type","public-key").put("alg",-7)))
-                .put("authenticatorSelection",new JSONObject().put("residentKey","required").put("userVerification","required"))
-                .put("extensions",new JSONObject().put("prf",new JSONObject()));
+                .put("authenticatorSelection",new JSONObject().put("residentKey","required").put("userVerification","required"));
+            if (withPrf) request.put("extensions",new JSONObject().put("prf",new JSONObject()));
             manager.createCredentialAsync(this,new CreatePublicKeyCredentialRequest(request.toString()),
                 stop,getMainExecutor(),new CredentialManagerCallback<CreateCredentialResponse,CreateCredentialException>() {
                     public void onResult(CreateCredentialResponse response) {
-                        finishStep("Đã tạo " + name + ". Chọn đúng tên này ở bước 2 và 3.");
+                        finishStep(withPrf ? "Đã tạo " + name + ". Chọn đúng tên này ở bước 2 và 3."
+                            : "Control OK · Đã tạo " + name + ". Dừng tại đây.");
                     }
                     public void onError(CreateCredentialException e) {
-                        finishStep("Bước 1 · Tạo Passkey thất bại · " + describeError(e));
+                        finishStep((withPrf ? "Bước 1" : "Control") + " · " + describeError(e));
                     }
                 });
         } catch (Exception e) { finishStep("Lỗi tạo yêu cầu · " + e.getClass().getSimpleName()); }
