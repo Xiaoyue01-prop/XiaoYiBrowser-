@@ -28,6 +28,26 @@ internal open class LiquidGlassBlurView(
     override fun setupWith(rootView: BlurTarget): BlurViewFacade = setupWith(rootView, 4f, false)
 
     private var program: RuntimeShader? = null
+    private var orbAccent: Int? = null
+    private var orbTone: Int? = null
+    private var lagX = 0f
+    private var lagY = 0f
+
+    // Only OrbMenu opts in, before attachment. Other round buttons keep their lens.
+    internal fun enableOrbWater(accent: Int) {
+        if (!seabedGlass || railFusion) return
+        orbAccent = accent
+        orbTone = GlassSystem.currentPageBackground()
+    }
+
+    internal fun updateOrbWater(tone: Int?, x: Float, y: Float) {
+        if (orbAccent == null || (orbTone == tone && lagX == x && lagY == y)) return
+        orbTone = tone
+        lagX = x
+        lagY = y
+        if (opticalActive) updateOpticalEffect(force = true)
+    }
+
     private var sourceColor: Int? = null
     private var sourceWeight = 0f
     fun setSourceTint(color: Int?, weight: Float) {
@@ -162,6 +182,8 @@ internal open class LiquidGlassBlurView(
         clearOpticalEffect()
         movingContour = null
         movingGain = 1f
+        lagX = 0f
+        lagY = 0f
         super.onDetachedFromWindow()
     }
 
@@ -194,7 +216,11 @@ internal open class LiquidGlassBlurView(
         if (DeveloperTools.ENABLED && program == null) RenderingCounters.add(Event.OPTICAL_SHADER_ATTEMPT)
         try {
             val program = program ?: RuntimeShader(
-                if (seabedGlass) SEABED_REFRACTION_AGSL else REFRACTION_AGSL
+                when {
+                    orbAccent != null -> ORB_REFRACTION_AGSL
+                    seabedGlass -> SEABED_REFRACTION_AGSL
+                    else -> REFRACTION_AGSL
+                }
             ).also { shader ->
                 this.program = shader
                 shader.setFloatUniform("density", density)
@@ -212,7 +238,19 @@ internal open class LiquidGlassBlurView(
                 (contour?.top ?: 0f) + h / 2f)
             val radius = (contour?.radius ?: presetRadius).coerceIn(0f, minOf(w, h) * .5f)
             program.setFloatUniform("corner", radius)
-            if (seabedGlass) setWaterGeometry(program, w, h, radius)
+            if (seabedGlass) {
+                val accent = orbAccent
+                val round = if (accent == null) 0f else {
+                    val t = ((2f * radius / maxOf(w, h, 1f) - .8f) * 5f).coerceIn(0f, 1f)
+                    t * t * (3f - 2f * t)
+                }
+                setWaterGeometry(program, w, h, radius, round = round)
+                if (accent != null) {
+                    program.setFloatUniform("orbMotion", lagX, lagY, round)
+                    program.setColorUniform("accentLight", accent)
+                    program.setColorUniform("pageLight", orbTone ?: Color.TRANSPARENT)
+                }
+            }
             // Apply the effect to BlurView's already-composited local pixels.
             // No custom draw(), nested RenderNode, source display-list access or frame listener.
             installOpticalEffect(program)
@@ -230,7 +268,7 @@ internal open class LiquidGlassBlurView(
     // Interpolate the square and dock fits in contour space, including during a morph.
     // Scale the thickness and shoulder together so a large menu keeps a flat center.
     private fun setWaterGeometry(
-        shader: RuntimeShader, w: Float, h: Float, radius: Float, search: Boolean = false
+        shader: RuntimeShader, w: Float, h: Float, radius: Float, search: Boolean = false, round: Float = 0f
     ) {
         val short = minOf(w, h).coerceAtLeast(1f)
         val aspect = ((1f - short / maxOf(w, h, short)) / .76547f).coerceIn(0f, 1f)
@@ -247,11 +285,18 @@ internal open class LiquidGlassBlurView(
         val amplitude = scale * blend(.263060f, .582589f)
         val guide = minOf(short * .5f, maxOf(.85f * amplitude, 1.18f * band,
             radius + band * blend(.475001f, .572445f)))
-        shader.setFloatUniform(if (search) "searchProfile" else "waterProfile", amplitude, band, blend(8.108933f, 7.126489f),
+        // Angular means of sin²(2θ) and sin²(2θ)cos²(2θ) are 1/2 and 1/8.
+        // Interpolate the entire amplitude polynomial as the disc becomes a card.
+        val a = blend(.063912f, .059881f)
+        val beta = blend(.000846f, .366042f)
+        val mean = 1f + round * (.5f * a + .125f * beta)
+        val angular = (1f - round) / mean
+        shader.setFloatUniform(if (search) "searchProfile" else "waterProfile",
+            amplitude * mean, band, blend(8.108933f, 7.126489f),
             blend(-7.745603f, -7.780378f))
         shader.setFloatUniform(if (search) "searchGuide" else "waterGuide", blend(5.599765f, 7.701014f), guide,
-            scale * blend(.009685f, .008396f), blend(.063912f, .059881f))
-        shader.setFloatUniform(if (search) "searchShapeFit" else "waterShape", blend(.000846f, .366042f), z)
+            scale * blend(.009685f, .008396f), a * angular)
+        shader.setFloatUniform(if (search) "searchShapeFit" else "waterShape", beta * angular, z)
     }
 
     private fun installOpticalEffect(shader: RuntimeShader) {
@@ -447,12 +492,15 @@ half4 waterSample(float2 p, float2 source, float depth, float band, float s, flo
 }
 """
 
-        private const val SEABED_REFRACTION_AGSL = REFRACTION_UNIFORMS_AGSL + WATER_LENS_AGSL + """
+        private const val WATER_START_AGSL = REFRACTION_UNIFORMS_AGSL + WATER_LENS_AGSL + """
 float glassBand(float2 h) {
     return waterProfile.y;
 }
 """ + CONTOUR_START_AGSL + """
     float3 ray = waterRay(v, h, depth, waterProfile, waterGuide, waterShape.x);
+"""
+
+        private const val WATER_SOURCE_AGSL = """
     // Transport the full sampling point through the same bounded contour warp.
     float2 source = v + ray.xy;
     if (warped) {
@@ -460,7 +508,49 @@ float glassBand(float2 h) {
         source += h * contourWarp * (1.0 - local * local);
     }
     float ny2 = arc.y * arc.y / max(0.00001, dot(arc, arc));
-    return waterSample(p, (source + surfaceCenter) / contentScale, depth, band, ray.z, waterShape.y, ny2);
+    half4 result = waterSample(p, (source + surfaceCenter) / contentScale, depth, band, ray.z, waterShape.y, ny2);
+"""
+
+        private const val SEABED_REFRACTION_AGSL = WATER_START_AGSL + WATER_SOURCE_AGSL + """
+    return result;
+}
+"""
+
+        private const val ORB_REFRACTION_AGSL = """
+uniform float3 orbMotion;
+layout(color) uniform half4 accentLight;
+layout(color) uniform half4 pageLight;
+""" + WATER_START_AGSL + """
+    float2 normal = v / max(length(v), 0.001);
+    float u = depth / band;
+    float fall = 1.0 - u;
+    // Zero at both shoulders, with a peak at one quarter of the band.
+    float inertia = dot(orbMotion.xy, normal) * orbMotion.z * 9.48148148 * u * fall*fall*fall;
+    ray.xy -= normal * inertia;
+""" + WATER_SOURCE_AGSL + """
+    if (u < 0.35 && result.a > 0.0 && orbMotion.z > 0.0) {
+        // Recover incidence from the unguarded profile, then reflect the view
+        // vector into a two-lobe studio environment driven by the UI palette.
+        float k = 0.945137354 * ray.z;
+        float l = 1.5 - sqrt(1.0 + k*k);
+        float c = l / length(float2(l, 1.5*k));
+        float3 reflected = float3(normal * (2.0*c*sqrt(max(0.0, 1.0-c*c))), 2.0*c*c-1.0);
+        float key = pow(max(0.0, dot(reflected, float3(-0.48,-0.48,-0.7343))), 9.0);
+        float fill = pow(max(0.0, dot(reflected, float3(0.48,-0.36,-0.8))), 13.0);
+        float3 accent = toLinearSrgb(float3(accentLight.rgb));
+        float3 page = toLinearSrgb(float3(pageLight.rgb));
+        float3 env = key * accent * float(accentLight.a) + fill * page * float(pageLight.a);
+        float n2 = 1.333 * 1.333;
+        float w = sqrt(n2 - 1.0 + c*c);
+        float rs = (c-w)/(c+w);
+        float rp = (n2*c-w)/(n2*c+w);
+        float mixLight = 0.10 * (rs*rs + rp*rp) * orbMotion.z * (1.0-smoothstep(0.0,0.35,u));
+        float alpha = float(result.a);
+        float3 base = toLinearSrgb(float3(result.rgb) / alpha);
+        float3 lit = base + mixLight * max(env-base, 0.0);
+        result.rgb = half3(fromLinearSrgb(lit) * alpha);
+    }
+    return result;
 }
 """
     }

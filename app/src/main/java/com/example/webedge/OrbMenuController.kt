@@ -81,9 +81,19 @@ class OrbMenuController internal constructor(
     private val anchorLocation = IntArray(2)
     private val rootLocation = IntArray(2)
 
-    private fun createGlass(preset: GlassSystem.Preset): View =
-        GlassSystem.createBlurView(rootLayout.context, blurTarget, preset, d, isNight,
-            liveAffine = true, seabedGlass = true)
+    // Use the active theme rather than hard-coding the study's test lights.
+    private val orbAccent = rootLayout.context.obtainStyledAttributes(
+        intArrayOf(android.R.attr.colorAccent)
+    ).let { colors ->
+        try { colors.getColor(0, android.graphics.Color.TRANSPARENT) }
+        finally { colors.recycle() }
+    }
+
+    private fun createGlass(preset: GlassSystem.Preset): LiquidGlassBlurView =
+        (GlassSystem.createBlurView(rootLayout.context, blurTarget, preset, d, isNight,
+            liveAffine = true, seabedGlass = true) as LiquidGlassBlurView).apply {
+            enableOrbWater(orbAccent)
+        }
 
     private fun createIcon(path: String?, ring: Boolean = false): ImageView =
         ImageView(rootLayout.context).apply {
@@ -97,10 +107,9 @@ class OrbMenuController internal constructor(
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
-    private val mainGlass = GlassSystem.createBlurView(
-        rootLayout.context, blurTarget, GlassSystem.Preset.ORB_BUTTON, d, isNight,
-        liveAffine = true, seabedGlass = true
-    )
+    private val mainGlass = createGlass(GlassSystem.Preset.ORB_BUTTON)
+    private val pullMotion = OrbPullMotion()
+    private val pullCenter = FloatArray(2)
     private var backdropSampler: PillBackdropSampler? = null
     private var backdropOwner: WebView? = null
     private var backdropFrameExposed = false
@@ -461,10 +470,32 @@ class OrbMenuController internal constructor(
         updatePosition()
         val listener = ViewTreeObserver.OnPreDrawListener {
             updatePosition()
+            updateWater()
             true
         }
         preDrawListener = listener
         backBtn.viewTreeObserver.addOnPreDrawListener(listener)
+    }
+
+    private fun updateWater() {
+        val tone = GlassSystem.currentPageBackground()
+        for (button in subBtns) {
+            (button.getChildAt(0) as? LiquidGlassBlurView)?.updateOrbWater(tone, 0f, 0f)
+        }
+        if (dockSlot != null || !mainBtn.isShown || mainBtn.alpha <= 0f ||
+            !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            pullMotion.reset()
+        } else {
+            val cx = mainBtn.width * .5f
+            val cy = mainBtn.height * .5f
+            pullCenter[0] = cx
+            pullCenter[1] = cy
+            LiveAffineCoordinates.mapPull(mainBtn, pullCenter)
+            pullMotion.sample(android.view.animation.AnimationUtils.currentAnimationTimeMillis(),
+                (pullCenter[0] - cx) / d, (pullCenter[1] - cy) / d)
+        }
+        mainGlass.updateOrbWater(tone, pullMotion.x * d, pullMotion.y * d)
+        if (pullMotion.settling) mainBtn.postInvalidateOnAnimation()
     }
 
     internal fun bindTabBackdrop(window: Window, source: (WebView) -> View?, trace: ((String) -> Unit)?) {
@@ -787,6 +818,8 @@ class OrbMenuController internal constructor(
     }
 
     fun dismissForRotation() {
+        pullMotion.reset()
+        mainGlass.updateOrbWater(GlassSystem.currentPageBackground(), 0f, 0f)
         isAbsorbed = false
         collapseImmediately()
         applyAvailability()
@@ -907,5 +940,94 @@ class OrbMenuController internal constructor(
         }
         (mainBtn.parent as? ViewGroup)?.removeView(mainBtn)
         subBtns.clear()
+    }
+}
+
+/** Acceleration response in dp. Only ElasticPull moves this optical field. */
+private class OrbPullMotion {
+    private class Axis {
+        var last = 0f
+        var speed = 0f
+        var displacement = 0f
+        var velocity = 0f
+
+        fun reset(value: Float) {
+            last = value
+            speed = 0f
+            displacement = 0f
+            velocity = 0f
+        }
+
+        fun advance(value: Float, dt: Float, decay: Float, cosine: Float, sineOverFreq: Float) {
+            val next = (value - last) / dt
+            velocity -= .16f * (next - speed)
+            last = value
+            speed = next
+            // Exact damped free response following the change in host velocity.
+            val previous = displacement
+            displacement = decay * (previous * cosine + (velocity + DAMPING * previous) * sineOverFreq)
+            velocity = decay * (velocity * cosine - (DAMPING * velocity + W * W * previous) * sineOverFreq)
+        }
+
+        fun atRest() = speed == 0f && kotlin.math.abs(displacement) < .001f && kotlin.math.abs(velocity) < .04f
+    }
+
+    private val horizontal = Axis()
+    private val vertical = Axis()
+    private var time = -1L
+    var x = 0f
+        private set
+    var y = 0f
+        private set
+    var settling = false
+        private set
+
+    fun reset() {
+        horizontal.reset(0f)
+        vertical.reset(0f)
+        time = -1L
+        x = 0f
+        y = 0f
+        settling = false
+    }
+
+    fun sample(now: Long, dx: Float, dy: Float) {
+        val elapsed = now - time
+        if (elapsed == 0L) return
+        if (time < 0L || elapsed !in 1L..80L ||
+            kotlin.math.hypot(dx - horizontal.last, dy - vertical.last) > 24f) {
+            reset()
+            horizontal.reset(dx)
+            vertical.reset(dy)
+            time = now
+            return
+        }
+        time = now
+        if (!settling && dx == horizontal.last && dy == vertical.last) return
+        val dt = elapsed * .001f
+        val decay = kotlin.math.exp(-DAMPING * dt)
+        val cosine = kotlin.math.cos(FREQ * dt)
+        val sine = kotlin.math.sin(FREQ * dt) / FREQ
+        horizontal.advance(dx, dt, decay, cosine, sine)
+        vertical.advance(dy, dt, decay, cosine, sine)
+        settling = !horizontal.atRest() || !vertical.atRest()
+        if (!settling) {
+            horizontal.reset(dx)
+            vertical.reset(dy)
+            x = 0f
+            y = 0f
+            return
+        }
+        val length = kotlin.math.hypot(horizontal.displacement, vertical.displacement)
+        val scale = LIMIT * kotlin.math.tanh(length / LIMIT) / length.coerceAtLeast(.000001f)
+        x = horizontal.displacement * scale
+        y = vertical.displacement * scale
+    }
+
+    private companion object {
+        const val W = 40.840705f // 2π × 6.5 Hz
+        const val DAMPING = .78f * W
+        val FREQ = kotlin.math.sqrt(W * W - DAMPING * DAMPING)
+        const val LIMIT = .28f
     }
 }

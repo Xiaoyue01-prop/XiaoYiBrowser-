@@ -12,6 +12,11 @@ internal object LiveAffineCoordinates {
         if (matrix == null) active.remove(view) else active[view] = matrix
     }
 
+    /** Map only the pull, excluding page scroll, alignment and layout transitions. */
+    fun mapPull(view: View, point: FloatArray) {
+        active[view]?.mapPoints(point)
+    }
+
     /** Same HWUI ordering as MenuGlassBackdropView: layout, pull, view properties. */
     fun toGlobal(view: View, out: Matrix) {
         out.reset()

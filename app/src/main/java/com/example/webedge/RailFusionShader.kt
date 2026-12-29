@@ -91,6 +91,12 @@ half4 main(float2 p) {
         // Blend coordinates before sampling. Opposing gradients at the saddle
         // must not create a second bright rim or flip between distant texels.
         float coherence = smoothstep(0.0, 0.75, slope / metric);
+        // Start damping before the gradients cancel. Restrict it to points
+        // close to both shapes and restore the standalone ray on separation.
+        float radius = max(0.001, min(searchShape.z, railShape.z));
+        float nearJoin = 1.0 - smoothstep(0.02, 0.60, max(a.x, b.x) / radius);
+        float approaching = smoothstep(0.0, 0.23, smoothing / radius);
+        coherence *= 1.0 - 0.84 * nearJoin * approaching;
         float2 source = clamp(p + coherence * ray.xy, float2(0.5), samplerSize - 0.5);
         float ny = shell.z / max(slope, 0.001);
         glass = waterSample(p, source, d, band, ray.z, mix(waterShape.y, searchShapeFit.y, weight),
