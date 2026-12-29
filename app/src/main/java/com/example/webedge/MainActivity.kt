@@ -1459,9 +1459,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             window.setBackgroundDrawable(ColorDrawable(if (dark) 0xFF141416.toInt() else Color.WHITE))
         }
         NotifyMeLiveUpdateProbe.handleOpen(this, intent)
-        // Fresh launcher only; never bypass an enabled biometric policy or initialize Store before restore.
-        if (intent.action == Intent.ACTION_MAIN && !BrowserLockPolicy.enabled(this) && RecoveryArchiveActivity.shouldOffer(this)) {
-            startActivity(Intent(this, RecoveryArchiveActivity::class.java))
+        // Offer onboarding only on a fresh launch before Store initialization, respecting the app lock.
+        if (intent.action == Intent.ACTION_MAIN && !BrowserLockPolicy.enabled(this) && WelcomeActivity.shouldOffer(this)) {
+            startActivity(Intent(this, WelcomeActivity::class.java))
             finish()
             return
         }

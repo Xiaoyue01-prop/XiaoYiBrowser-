@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="welcome_google">Đăng nhập Google</string>
+    <string name="welcome_skip">Bỏ qua</string>
+    <string name="welcome_google_error">Chưa đăng nhập được Google. Hãy thử lại hoặc chọn Bỏ qua.</string>
+    <string name="welcome_setup_error">Chưa lưu được thiết lập ban đầu. Hãy thử lại.</string>
+</resources>

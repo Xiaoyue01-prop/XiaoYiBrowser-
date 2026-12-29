@@ -10,7 +10,7 @@ class GraphitePalettePolicyTest(unittest.TestCase):
         self.assertIn('Color.rgb(54, 54, 56) else Color.WHITE', s)
         self.assertIn('Color.rgb(69, 69, 71) else Color.rgb(229, 229, 232)', s)
     def test_surface_shared(self):
-        for n in ['BrowserBottomSheet','PopupWindowController','OverlayBrowserActivity','SheetChoiceNavigation','TabSwitcherController','BiometricBrowserActivity','RecoveryArchiveActivity']:
+        for n in ['BrowserBottomSheet','PopupWindowController','OverlayBrowserActivity','SheetChoiceNavigation','TabSwitcherController','BiometricBrowserActivity','WelcomeActivity']:
             with self.subTest(n=n): self.assertIn('GlassSystem.pageSurfaceColor(', source(n))
         for n in ['BrowserToolsController','EntryListSheet','FootballSheetController','SenseSheetStyle']:
             with self.subTest(n=n): self.assertIn('GlassSystem.pageCardColor(', source(n))

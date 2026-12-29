@@ -76,7 +76,7 @@
         </activity>
 
         <activity
-            android:name=".RecoveryArchiveActivity"
+            android:name=".WelcomeActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:screenOrientation="portrait" />

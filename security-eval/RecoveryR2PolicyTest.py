@@ -30,14 +30,8 @@ class R2Policy(unittest.TestCase):
         root = ET.parse(ROOT / 'app/src/main/res/xml/summit_data_extraction_rules.xml')
         for tag in ['cloud-backup','device-transfer']:
             self.assertTrue(any(x.get('domain') == 'file' and x.get('path') == 'tab_thumbnails/' for x in root.findall(tag+'/exclude')))
-    def test_legacy_picker(self):
-        s = src('RecoveryArchiveActivity')
-        self.assertNotIn('CreateDocument',s)
-        self.assertIn('OpenDocument',s)
-        self.assertIn('keyInput.text.clear()',s)
-        self.assertIn('IME_FLAG_NO_PERSONALIZED_LEARNING', s)
     def test_no_reminder(self):
-        for name in ['MenuController','BrowserToolsController','RecoveryArchiveActivity']:
+        for name in ['MenuController','BrowserToolsController','WelcomeActivity']:
             self.assertNotIn('RecoveryReminder',src(name))
     def test_opt_in(self):
         self.assertNotIn('ProtectedRecords.enable(', src('MainActivity'))

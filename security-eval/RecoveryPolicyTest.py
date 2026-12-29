@@ -11,9 +11,9 @@ class RecoveryPolicyTest(unittest.TestCase):
     def test_private_activity_uses_existing_lock(self):
         ns = '{http://schemas.android.com/apk/res/android}'
         manifest = ET.parse(ROOT / 'app/src/main/AndroidManifest.xml')
-        activity = next(a for a in manifest.findall('.//activity') if a.get(ns+'name') == '.RecoveryArchiveActivity')
+        activity = next(a for a in manifest.findall('.//activity') if a.get(ns+'name') == '.WelcomeActivity')
         self.assertEqual(activity.get(ns+'exported'), 'false')
-        ui = source('RecoveryArchiveActivity')
+        ui = source('WelcomeActivity')
         self.assertIn(': BiometricBrowserActivity()', ui)
         self.assertIn('FLAG_SECURE', ui)
         self.assertIn('setRecentsScreenshotEnabled(false)', ui)
@@ -21,50 +21,37 @@ class RecoveryPolicyTest(unittest.TestCase):
 
     def test_fresh_offer_before_store_start(self):
         main = source('MainActivity').split('override fun onCreate',1)[1].split('private fun initializeBrowser',1)[0]
-        self.assertLess(main.index('RecoveryArchiveActivity.shouldOffer'), main.index('startProtectedBrowser'))
+        self.assertLess(main.index('WelcomeActivity.shouldOffer'), main.index('startProtectedBrowser'))
         self.assertIn('!BrowserLockPolicy.enabled(this)',main)
-        self.assertIn('Store.unusedForRecovery() && ProtectedRecords.canRestoreArchive(context)', source('RecoveryArchiveActivity'))
+        self.assertIn('Store.isUninitialized() && ProtectedRecords.isFreshInstall(context)', source('WelcomeActivity'))
 
-    def test_store_guard_and_google_profile(self):
-        store = source('Store').split('internal fun restoreBeforeStore',1)[1].split('private const val TAG',1)[0]
-        self.assertIn('check(instance == null)',store)
-        self.assertLess(store.index('check(instance == null)'),store.index('ProtectedRecords.restoreArchive'))
-        self.assertIn('getSharedPreferences("google_account"',store)
+    def test_welcome_choices(self):
+        ui = source('WelcomeActivity')
+        self.assertEqual(ui.count('= pillButton('), 2)
+        self.assertIn('R.string.welcome_google',ui)
+        self.assertIn('R.string.welcome_skip',ui)
+        self.assertIn('AuthManager.signIn(this@WelcomeActivity)',ui)
+        self.assertIn('recovery_setup_seen_v1',ui)
+        self.assertIn('putBoolean(SEEN, true)',ui)
+        for token in ['OpenDocument', 'CreateDocument', 'keyInput', 'restoreToggle', 'openInputStream']:
+            self.assertNotIn(token,ui)
 
-    def test_no_overwrite_and_preflight(self):
-        records = source('ProtectedRecords')
-        body = records.split('internal fun restoreArchive',1)[1].split('private fun statusLocked',1)[0]
-        self.assertIn('check(emptyForRecovery(sp))',body)
-        self.assertLess(body.index('RecordSchema.validate'),body.index('AdaptiveSecurity.wrapRecordsKey'))
-        self.assertLess(body.index('RecordWritePolicy.sealVerified'),body.index('editor.commit()'))
-        self.assertIn('markFailure(e)',body)
-        self.assertNotIn('editor.remove',body)
-        self.assertIn('names.none { sp.contains(it) }',records)
-
-    def test_import_only(self):
-        self.assertNotIn('snapshotForRecovery',source('ProtectedRecords'))
-        for api in ['fun seal(', 'fun newKey(', 'Cipher.ENCRYPT_MODE']:
-            self.assertNotIn(api,source('RecoveryArchive'))
-        ui = source('RecoveryArchiveActivity')
-        self.assertLess(ui.index('RecoveryArchive.open(archive, key)'),ui.index('Store.restoreBeforeStore'))
-        self.assertNotIn('openOutputStream',ui)
-        self.assertIn('RecoverySnapshotValidation.validate(entries)',ui)
-
-    def test_no_key_persistence_and_stale_picker(self):
-        ui = source('RecoveryArchiveActivity')
-        self.assertIn('if (!pickerOpen) return',ui)
-        self.assertIn('DocumentsContract.isDocumentUri(this, uri)',ui)
-        self.assertIn('ContentResolver.SCHEME_CONTENT',ui)
-        self.assertIn('isSaveEnabled = false',ui)
-        self.assertNotIn('ClipboardManager',ui)
-        self.assertNotIn('putExtra("key"',ui)
-        self.assertNotIn('onSaveInstanceState',ui)
-        self.assertIn('keyInput.text.clear()',ui)
+    def test_no_archive_import_or_export(self):
+        main = ROOT / 'app/src/main'
+        self.assertNotIn('RecoveryArchiveActivity',(main / 'AndroidManifest.xml').read_text())
+        for name in ['RecoveryArchive', 'RecoveryArchiveActivity', 'RecoverySnapshotValidation']:
+            self.assertFalse((SRC / (name + '.kt')).exists())
+        for api in ['restoreArchive(', 'snapshotForRecovery(']:
+            self.assertNotIn(api,source('ProtectedRecords'))
+        self.assertNotIn('restoreBeforeStore(',source('Store'))
+        for path in (main / 'res').glob('values*/*.xml'):
+            for token in ['welcome_restore_key', 'recovery_select_file', 'recovery_export_button']:
+                self.assertNotIn(token,path.read_text())
 
     def test_opt_in_and_private_exclusion(self):
         self.assertNotIn('ProtectedRecords.enable(',source('MainActivity'))
         menu = source('MenuController')
-        self.assertNotIn('RecoveryArchiveActivity',menu)
+        self.assertNotIn('WelcomeActivity',menu)
         main = source('MainActivity')
         self.assertIn('override val isPrivateMode: Boolean get() = tabManager.isPrivateMode',main)
         self.assertIn('override val activeWebViewPrivate: Boolean? get() = tabManager.getForWebView(web)?.isPrivate',main)

@@ -23,7 +23,7 @@ class RecoveryMenuPlacementTest(unittest.TestCase):
         self.assertIn('showGoogleAccount(account)', menu.split('private fun buildGoogleAccountRow',1)[0])
 
     def test_only_first_run_launch(self):
-        self.assertNotIn('RecoveryArchiveActivity', source('MenuController'))
-        self.assertIn('RecoveryArchiveActivity.shouldOffer(this)', source('MainActivity'))
+        self.assertNotIn('WelcomeActivity', source('MenuController'))
+        self.assertIn('WelcomeActivity.shouldOffer(this)', source('MainActivity'))
 
 if __name__ == '__main__': unittest.main(verbosity=2)
