@@ -1,0 +1,10 @@
+EasyPrivacy by The EasyList authors (https://easylist.to/)
+https://easylist.to/easylist/easyprivacy.txt
+Version 202612290643, upstream commit 5c44d4208e3e5526e3ba1484da5c57a51768bcbe
+Original SHA-256 7ba0ba2d9c8d1167be3739993153e719982049835808a7d1916d1d9a7ab1d85f
+License choice https://easylist.to/pages/licence.html
+This adapted list is shared under Creative Commons Attribution-ShareAlike 3.0 Unported.
+https://creativecommons.org/licenses/by-sa/3.0/
+Summit Privacy Lab adaptation: third-party network subset, lowercased,
+deduplicated, simplified modifiers and broadened exceptions. No endorsement.
+See tests/compile_easyprivacy.py in the Lab source.

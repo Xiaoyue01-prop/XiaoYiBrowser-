@@ -1,0 +1,86 @@
+name: Summit Privacy trial
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [summit-rebuild]
+    paths:
+      - .github/workflows/privacy-trial.yml
+      - app/src/privacyTrial/**
+      - app/src/privacyTrialTest/**
+      - app/build.gradle.kts
+      - app/src/main/java/com/example/webedge/BrowserWebViewClient.kt
+      - app/src/main/java/com/example/webedge/BrowserToolsController.kt
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Prepare Welcome Nunito font
+        run: python3 tools/fetch-welcome-font.py
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "build-tools;36.0.0"
+
+      - name: Set up Gradle 9.7.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.7.0
+
+      - name: Generate verified Gradle Wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gradle-wrapper-bootstrap"
+          cd "$RUNNER_TEMP/gradle-wrapper-bootstrap"
+          touch build.gradle
+          gradle --no-daemon wrapper --gradle-version 9.7.0 --distribution-type bin
+          install -D -m 0755 gradlew "$GITHUB_WORKSPACE/gradlew"
+          install -D -m 0644 gradlew.bat "$GITHUB_WORKSPACE/gradlew.bat"
+          install -D -m 0644 gradle/wrapper/gradle-wrapper.jar "$GITHUB_WORKSPACE/gradle/wrapper/gradle-wrapper.jar"
+          install -D -m 0644 gradle/wrapper/gradle-wrapper.properties "$GITHUB_WORKSPACE/gradle/wrapper/gradle-wrapper.properties"
+          printf '\ndistributionSha256Sum=84fbba45c7f4c64abc77460e1c00f541e9f960e3c7ed2538f1ede19eacd873ae\n' >> "$GITHUB_WORKSPACE/gradle/wrapper/gradle-wrapper.properties"
+
+      - name: Verify Gradle Wrapper
+        run: ./gradlew --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify direct-only trial and its own application ID
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon -PsummitPrivacyTrial=true :app:assembleDebug :app:testDebugUnitTest --tests '*PrivacyTrialTest'
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" > "$RUNNER_TEMP/manifest.txt"
+          grep -F "package: name='com.example.webedge.privacytrial'" "$RUNNER_TEMP/manifest.txt"
+          unzip -p "$apk" assets/easyprivacy.txt > "$RUNNER_TEMP/list"
+          echo "a09f6a6d456451372d8aafabf3b1e51626709bfdec5408de5af1e77805efb962  $RUNNER_TEMP/list" | sha256sum -c -
+          unzip -p "$apk" assets/EASYPRIVACY-NOTICE.txt | cmp - app/src/privacyTrial/assets/EASYPRIVACY-NOTICE.txt
+          cp "$apk" Summit-Privacy-Trial.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Summit-Privacy-Trial
+          path: Summit-Privacy-Trial.apk
+          if-no-files-found: error
+          retention-days: 14

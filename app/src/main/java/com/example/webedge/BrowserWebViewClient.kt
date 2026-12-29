@@ -158,6 +158,7 @@ internal class BrowserWebViewClient(
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
         if (!request.isForMainFrame || host.isDestroyed) return
+        if (PrivacyTrial.AVAILABLE) PrivacyTrial.forget(view)
         if (ThumbnailReuseTrial.ENABLED) ThumbnailReuseSignals.invalidateDocument(view)
         val failedUrl = request.url.toString()
         if (host.isMounted(view)) fadeEvents?.onError(view, failedUrl)
@@ -235,6 +236,7 @@ internal class BrowserWebViewClient(
         if (EchoHistorySearch.canCapture(url, host.tabs.tabPrivacy(view))) {
             echoLoads[view] = EchoLoad(url, host.visitHistory.echoDeletionVersion)
         }
+        if (PrivacyTrial.AVAILABLE) PrivacyTrial.forget(view)
         host.onListeningNavigation(view, url)
         // Trang chủ: nền tối ngay khi bắt đầu tải (hết nháy trắng); trang khác: về nền mặc định.
         view.setBackgroundColor(
@@ -273,6 +275,10 @@ internal class BrowserWebViewClient(
     override fun onPageCommitVisible(view: WebView, url: String) {
         if (!host.isDestroyed && !isErrorPage(view, url) && view.url == url) {
             visibleDocuments[view] = url
+            if (PrivacyTrial.AVAILABLE) {
+                if (host.tabs.tabPrivacy(view) == false) PrivacyTrial.commit(view, url)
+                else PrivacyTrial.forget(view)
+            }
         }
         if (!host.isDestroyed && host.isMounted(view)) {
             host.onActiveWebViewCommitVisible(view)
@@ -296,6 +302,9 @@ internal class BrowserWebViewClient(
             return AdBlocker.createEmptyResponse()
         }
         if (host.requestPreferences.youtubeAdBlockEnabled && YouTubeAdBlocker.shouldBlock(request, view)) {
+            return AdBlocker.createEmptyResponse()
+        }
+        if (PrivacyTrial.AVAILABLE && PrivacyTrial.block(view, request, host.requestPreferences)) {
             return AdBlocker.createEmptyResponse()
         }
         return super.shouldInterceptRequest(view, request)

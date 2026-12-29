@@ -422,6 +422,7 @@ class BrowserToolsController(
                 if (!sheet.isShowing) return
                 val stats = AdBlocker.stats()
                 blockedSummary?.text = "${stats.blockedRequests} yêu cầu bị chặn · ${stats.uniqueHosts} máy chủ"
+                if (PrivacyTrial.AVAILABLE) trialCounter?.text = PrivacyTrial.summary()
                 val youtubeStats = YouTubeAdBlocker.stats()
                 youtubeBlockedSummary?.text = "${youtubeStats.blockedRequests} yêu cầu quảng cáo YouTube bị chặn · ${youtubeStats.uniqueHosts} máy chủ"
                 handler.postDelayed(this, PRIVACY_REFRESH_MS)
@@ -431,6 +432,7 @@ class BrowserToolsController(
             "Privacy Dashboard", page,
             onDismiss = {
                 handler.removeCallbacks(refreshStats)
+                trialCounter = null
                 blockedSummary = null
                 youtubeBlockedSummary = null
                 clearActiveToneUpdates()
@@ -443,6 +445,7 @@ class BrowserToolsController(
         handler.post(refreshStats)
     }
 
+    private var trialCounter: TextView? = null
     private var blockedSummary: TextView? = null
     private var youtubeBlockedSummary: TextView? = null
 
@@ -652,14 +655,38 @@ class BrowserToolsController(
             13f, muted
         ).apply { setPadding(0, dp(5), 0, 0) }
         statsCard.addView(blockedSummary)
+        val trialSummary = if (PrivacyTrial.AVAILABLE && !isPrivateMode()) {
+            text(PrivacyTrial.summary(), 12f, muted)
+        } else null
+        trialCounter = trialSummary
         val resetStats = actionButton("Đặt lại thống kê", muted, standalone = true) {
             AdBlocker.resetStats()
+            if (PrivacyTrial.AVAILABLE) {
+                PrivacyTrial.reset()
+                trialSummary?.text = PrivacyTrial.summary()
+            }
             YouTubeAdBlocker.resetStats()
             blockedSummary?.text = "0 yêu cầu bị chặn · 0 máy chủ"
             youtubeBlockedSummary?.text = "0 yêu cầu quảng cáo YouTube bị chặn · 0 máy chủ"
         }
         statsCard.addView(resetStats, sheetActionParams().apply { topMargin = dp(10) })
         body.addView(statsCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        if (PrivacyTrial.AVAILABLE && trialSummary != null) {
+            val trial = card()
+            trial.addView(text("EasyPrivacy · Thử nghiệm", 14f, foreground, true))
+            trial.addView(text("Tab thường · Chọn chế độ rồi tải lại trang. Chỉ xét tài nguyên HTTPS sau khi trang hiển thị. Tự tắt khi ứng dụng dừng hẳn.", 12f, muted))
+            val modes = GlassSystem.SegmentedControl(
+                activity, density, isNight(), listOf("Tắt", "Quan sát", "Chặn"), PrivacyTrial.mode,
+                accent, muted, GlassSystem.createSegmentedTrack(PILL_RADIUS_DP, density, isNight())
+            ) { choice ->
+                PrivacyTrial.select(activity, choice) { trialSummary.text = PrivacyTrial.summary() }
+            }
+            activeToneUpdates += { dark -> modes.applyPageTone(dark, accent, muted) }
+            trial.addView(modes.view, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+            trial.addView(trialSummary.apply { setPadding(0, dp(8), 0, 0) })
+            body.addView(trial, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
 
         val filterCard = card()
         val filterRow = LinearLayout(activity).apply {
@@ -810,6 +837,7 @@ class BrowserToolsController(
     private fun renderPermissions(body: LinearLayout) {
         activeToneUpdates.clear()
         body.removeAllViews()
+        trialCounter = null
         blockedSummary = null
         youtubeBlockedSummary = null
         val privateSession = isPrivateMode()

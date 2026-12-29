@@ -25,6 +25,8 @@ internal object WebSiteIdentity {
         }
     }
 
+    fun trialParty(host: String): String? = suffixes?.registrableDomain(host)
+
     fun party(rawHost: String): String? = UrlIdentity.canonicalHost(rawHost)?.let { host ->
         // Without the list, use exact host equality instead of merging unrelated tenants.
         suffixes?.registrableDomain(host) ?: host

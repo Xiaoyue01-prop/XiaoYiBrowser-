@@ -37,6 +37,7 @@ val releaseKeystorePassword = releaseSigningValue("SUMMIT_RELEASE_KEYSTORE_PASSW
 val releaseKeyAlias = releaseSigningValue("SUMMIT_RELEASE_KEY_ALIAS")
 val releaseKeyPassword = releaseSigningValue("SUMMIT_RELEASE_KEY_PASSWORD")
 // Explicit local opt-in only. Keep variant artifacts and signing separate.
+val privacyTrial = providers.gradleProperty("summitPrivacyTrial").orNull == "true"
 val menuTabsTrial = providers.gradleProperty("summitMenuTabsTrial").orNull == "true"
 if (menuTabsTrial) layout.buildDirectory.set(layout.projectDirectory.dir("build-menu-tabs-trial"))
 // R3.2 thumbnail reuse trial: debug-only opt-in. Release always compiles the OFF source set.
@@ -140,6 +141,12 @@ android {
     }
 
     sourceSets {
+        getByName("debug").java.srcDir(if (privacyTrial) "src/privacyTrial/java" else "src/withoutPrivacyTrial/java")
+        getByName("release").java.srcDir("src/withoutPrivacyTrial/java")
+        if (privacyTrial) {
+            getByName("debug").assets.srcDir("src/privacyTrial/assets")
+            maybeCreate("testDebug").java.srcDir("src/privacyTrialTest/java")
+        }
         getByName("debug").java.srcDir("src/withoutMenuTabs/java")
         getByName("debug").java.srcDir(
             if (thumbnailReuseTrial) "src/thumbnailReuseTrial/java" else "src/withoutThumbnailReuseTrial/java"
@@ -151,6 +158,11 @@ android {
     }
 
     buildTypes {
+        if (privacyTrial) getByName("debug") {
+            applicationIdSuffix = ".privacytrial"
+            versionNameSuffix = "-Privacy"
+            manifestPlaceholders["summitLabel"] = "Summit Privacy"
+        }
         release {
             if (menuTabsTrial) {
                 applicationIdSuffix = ".menutabstrial"
