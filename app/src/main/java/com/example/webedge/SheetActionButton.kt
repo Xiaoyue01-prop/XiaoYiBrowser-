@@ -5,13 +5,13 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.InsetDrawable
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.widget.AppCompatButton
 import kotlin.math.roundToInt
 
 /** Standalone sheet action. Keep the whole touch target in the press/pull animation. */
-internal class SheetActionButton(context: Context) : Button(context, null, android.R.attr.textViewStyle) {
+internal class SheetActionButton(context: Context) : AppCompatButton(context, null, android.R.attr.textViewStyle) {
     private fun pixels(dp: Int) = (dp * resources.displayMetrics.density).roundToInt()
 
     init {
