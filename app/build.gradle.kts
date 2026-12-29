@@ -118,7 +118,8 @@ android {
         manifestPlaceholders["summitLabel"] = "Summit"
         minSdk = 36
         targetSdk = 36
-        testInstrumentationRunner = "com.example.webedge.SecurityInstrumentation"
+        testInstrumentationRunner = if (privacyTrial) "com.example.webedge.PrivacyTrialProbe"
+            else "com.example.webedge.SecurityInstrumentation"
         versionCode = 8
         versionName = "1.2"
         resValue("string", "google_web_client_id", googleWebClientId)
@@ -145,6 +146,7 @@ android {
         getByName("release").java.srcDir("src/withoutPrivacyTrial/java")
         if (privacyTrial) {
             getByName("debug").assets.srcDir("src/privacyTrial/assets")
+            getByName("androidTest").java.srcDir("src/privacyTrialAndroidTest/java")
             maybeCreate("testDebug").java.srcDir("src/privacyTrialTest/java")
         }
         getByName("debug").java.srcDir("src/withoutMenuTabs/java")

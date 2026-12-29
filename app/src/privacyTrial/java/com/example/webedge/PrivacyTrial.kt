@@ -27,8 +27,10 @@ internal object PrivacyTrial {
         mode = choice
         reset()
         failed = false
-        update()
-        if (choice == 0 || engine != null || loading) return
+        if (choice == 0 || engine != null || loading) {
+            update()
+            return
+        }
         loading = true
         update()
         val assets = context.applicationContext.assets

@@ -8,6 +8,8 @@ on:
       - .github/workflows/privacy-trial.yml
       - app/src/privacyTrial/**
       - app/src/privacyTrialTest/**
+      - app/src/privacyTrialAndroidTest/**
+      - tools/privacy-trial/**
       - app/build.gradle.kts
       - app/src/main/java/com/example/webedge/BrowserWebViewClient.kt
       - app/src/main/java/com/example/webedge/BrowserToolsController.kt
@@ -70,7 +72,7 @@ jobs:
       - name: Verify direct-only trial and its own application ID
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon -PsummitPrivacyTrial=true :app:assembleDebug :app:testDebugUnitTest --tests '*PrivacyTrialTest'
+          ./gradlew --no-daemon -PsummitPrivacyTrial=true :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests '*PrivacyTrialTest'
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" > "$RUNNER_TEMP/manifest.txt"
           grep -F "package: name='com.example.webedge.privacytrial'" "$RUNNER_TEMP/manifest.txt"
@@ -78,6 +80,14 @@ jobs:
           echo "a09f6a6d456451372d8aafabf3b1e51626709bfdec5408de5af1e77805efb962  $RUNNER_TEMP/list" | sha256sum -c -
           unzip -p "$apk" assets/EASYPRIVACY-NOTICE.txt | cmp - app/src/privacyTrial/assets/EASYPRIVACY-NOTICE.txt
           cp "$apk" Summit-Privacy-Trial.apk
+      - name: Exercise real WebView on Android 16 offline
+        timeout-minutes: 12
+        run: bash tools/privacy-trial/emulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Trial-WebView-report
+          path: evidence
       - uses: actions/upload-artifact@v4
         with:
           name: Summit-Privacy-Trial
