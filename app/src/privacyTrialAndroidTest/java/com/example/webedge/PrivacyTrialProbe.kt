@@ -79,8 +79,15 @@ class PrivacyTrialProbe : Instrumentation() {
                     complete.countDown()
                 }
             }
-            activity.startActivity(Intent().setClassName(targetContext.packageName,
-                "com.example.webedge.ProxyTrialActivity").putExtra("reply", reply))
+            // Marshal the framework receiver, never the instrumentation-only subclass.
+            val parcel = android.os.Parcel.obtain()
+            val remote = try {
+                reply.writeToParcel(parcel, 0)
+                parcel.setDataPosition(0)
+                android.os.ResultReceiver.CREATOR.createFromParcel(parcel)
+            } finally { parcel.recycle() }
+            runOnMainSync { activity.startActivity(Intent().setClassName(targetContext.packageName,
+                "com.example.webedge.ProxyTrialActivity").putExtra("reply", remote)) }
             check(complete.await(40, TimeUnit.SECONDS)) { "proxy timeout" }
             check(result.getString("proxy") == "PASS") { "proxy test failed" }
             runOnMainSync { activity.finish() }

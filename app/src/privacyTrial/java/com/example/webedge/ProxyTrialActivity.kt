@@ -50,6 +50,7 @@ class ProxyTrialActivity : Activity() {
             } finally {
                 busy.set(false)
             }
+            android.util.Log.i("ProxyTrial", "Result $result receiver=${reply != null}")
             runOnUiThread {
                 label.text = if (result == "PASS")
                     "Đạt · Proxy cục bộ\n\nWorker đã đi qua proxy. Sau khi gỡ proxy, yêu cầu gửi muộn bị chặn. Máy chủ thử nhận 0 yêu cầu ngoài đối chứng.\n\nPhép thử chỉ chạy trên máy."
@@ -67,6 +68,7 @@ class ProxyTrialActivity : Activity() {
     }
 
     private fun step(name: String, title: String) {
+        android.util.Log.i("ProxyTrial", name)
         stage = name
         ui {
             check(!isDestroyed && !isFinishing)
