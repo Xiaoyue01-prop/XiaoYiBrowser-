@@ -83,6 +83,13 @@ internal class VisualIntelligenceController(
     private fun label(value: String, size: Float = 14f, secondary: Boolean = false) = TextView(activity).apply {
         text = value; textSize = size; GlassSystem.setGlassTextPalette(this, secondary)
     }
+    private fun actionButton(value: String) = SheetActionButton(activity).apply {
+        text = value
+        textSize = 14f
+        setSurface(GlassSystem.sheetControlBackground(density))
+        GlassSystem.setGlassTextPalette(this)
+        AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
+    }
     private fun button(value: String) = Button(activity).apply {
         text = value; isAllCaps = false; textSize = 14f; minHeight = dp(44); minimumHeight = dp(44)
         setPadding(dp(12), 0, dp(12), 0); backgroundTintList = null
@@ -94,7 +101,7 @@ internal class VisualIntelligenceController(
         orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(22))
     }
     private fun LinearLayout.addControl(view: View, height: Int = -2) {
-        addView(view, LinearLayout.LayoutParams(-1, if (height < 0) height else dp(height)).apply { bottomMargin = dp(8) })
+        addView(view, view.sheetItemParams(if (height < 0) height else dp(height)).apply { bottomMargin = dp(8) })
     }
     private fun showSheet(owner: BrowserBottomSheet, title: String, body: View, onDismiss: () -> Unit = {}) {
         sheet = owner
@@ -252,9 +259,9 @@ internal class VisualIntelligenceController(
                 }
             }
         }
-        val action = button(if (captured == null) "Lấy ảnh lại" else "Nhận diện lại")
+        val action = actionButton(if (captured == null) "Lấy ảnh lại" else "Nhận diện lại")
         val translateButton = button("Dịch sang tiếng Việt")
-        val qrButton = button("Quét QR")
+        val qrButton = actionButton("Quét QR")
         val preview = ImagePreview(activity).apply {
             contentDescription = "Ảnh và các vùng văn bản nhận diện"
             bitmap = captured?.bitmap

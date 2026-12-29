@@ -37,10 +37,21 @@ class SheetGlassPolicyTest(unittest.TestCase):
                      'PopupWindowController','OverlayBrowserActivity']:
             with self.subTest(name=name):
                 self.assertIn('GlassSystem.sheetControlBackground(', source(name))
+    def test_standalone_action_keeps_touch_target_and_pull_room(self):
+        button = source('SheetActionButton')
+        self.assertIn('minHeight = pixels(48)', button)
+        self.assertIn('InsetDrawable(surface, 0, inset, 0, inset)', button)
+        self.assertIn('AnimationSystem.GLASS_PRESS_SCALE', button)
+        self.assertIn('Gravity.CENTER_HORIZONTAL', button)
+        notify = source('NotifyMeSheetController')
+        self.assertIn('parent.addView(view, view.sheetItemParams()', notify)
+        self.assertIn('if (inRow) TextView(activity) else SheetActionButton(activity)', notify)
+        self.assertIn('button("Xem ngay", inRow = true)', notify)
+
     def test_primary_notify_keeps_disabled_contrast(self):
         s = source('NotifyMeSheetController')
         self.assertIn('intArrayOf(-android.R.attr.state_enabled)', s)
-        self.assertIn('background = GlassSystem.localControlBackground(density, PILL_RADIUS_DP, fill)', s)
+        self.assertIn('setActionSurface(GlassSystem.localControlBackground(density, PILL_RADIUS_DP, fill))', s)
         self.assertIn('foreground = null', s)
         self.assertIn('GlassSystem.preserveForegroundPalette(this)', s)
         self.assertIn('setTextColor(ColorStateList(states, intArrayOf(', s)

@@ -73,7 +73,7 @@ internal class NotifyMeSheetController(
         clipToPadding = false
     }
     private fun add(parent: LinearLayout, view: View, top: Int = 0) {
-        parent.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) })
+        parent.addView(view, view.sheetItemParams().apply { topMargin = dp(top) })
     }
     private fun label(value: String, size: Float, secondary: Boolean = false, bold: Boolean = false) = TextView(activity).apply {
         text = value
@@ -111,7 +111,9 @@ internal class NotifyMeSheetController(
         tones += update
         parent.addView(line, LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(10); bottomMargin = dp(10) })
     }
-    private fun button(value: String, primary: Boolean = false, action: () -> Unit): TextView = TextView(activity).apply {
+    private fun button(
+        value: String, primary: Boolean = false, inRow: Boolean = false, action: () -> Unit
+    ): TextView = (if (inRow) TextView(activity) else SheetActionButton(activity)).apply {
         text = value
         textSize = 15f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -132,14 +134,14 @@ internal class NotifyMeSheetController(
                         if (dark) Color.rgb(63, 65, 73) else Color.rgb(224, 225, 230),
                         if (dark) Color.WHITE else Color.rgb(25, 26, 30)
                     ))
-                    background = GlassSystem.localControlBackground(density, PILL_RADIUS_DP, fill)
+                    setActionSurface(GlassSystem.localControlBackground(density, PILL_RADIUS_DP, fill))
                     foreground = null
                     backgroundTintList = null
                     setTextColor(ColorStateList(states, intArrayOf(
                         if (dark) Color.rgb(202, 204, 212) else Color.rgb(82, 82, 88),
                         if (dark) Color.rgb(25, 26, 30) else Color.WHITE
                     )))
-                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    if (inRow) setPadding(dp(12), dp(10), dp(12), dp(10))
                     refreshDrawableState()
                     appliedDark = dark
                 }
@@ -150,9 +152,9 @@ internal class NotifyMeSheetController(
             val update: (Int?) -> Unit = { color -> setTextColor(GlassSystem.pagePrimaryText(color)) }
             update(GlassSystem.currentPageBackground())
             tones += update
-            background = GlassSystem.sheetControlBackground(density)
+            setActionSurface(GlassSystem.sheetControlBackground(density))
         }
-        setPadding(dp(12), dp(10), dp(12), dp(10))
+        if (inRow) setPadding(dp(12), dp(10), dp(12), dp(10))
         setOnClickListener { if (allowed()) action() }
         AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
     }
@@ -372,7 +374,7 @@ internal class NotifyMeSheetController(
                                 add(item, label("$unit ${rule.optString("latest")} · ${rule.optString("latest_url")}", 13f, true), 5)
                                 add(item, button("Phân tích lại") { if (!busy) { preview = null; previewPage(); redraw() } }.apply { isEnabled = !busy }, 8)
                             } else {
-                                add(item, InlineHelp.wrap(button(if (busy) "Đang xử lý…" else "AI phân tích", primary = true) { previewPage() }.apply { isEnabled = !busy }, "AI phân tích", label("AI chọn danh sách tập/chương; server kiểm tra lại trang công khai.", 13f, true)), 8)
+                                add(item, InlineHelp.wrap(button(if (busy) "Đang xử lý…" else "AI phân tích", primary = true, inRow = true) { previewPage() }.apply { isEnabled = !busy }, "AI phân tích", label("AI chọn danh sách tập/chương; server kiểm tra lại trang công khai.", 13f, true)), 8)
                             }
                         }
                         add(body, item)
@@ -487,13 +489,13 @@ internal class NotifyMeSheetController(
                                 return false
                             }
                             val actions = row()
-                            actions.addView(button("Xem ngay") {
+                            actions.addView(button("Xem ngay", inRow = true) {
                                 if (remove()) {
                                     dismiss()
                                     openInNewTab(item.url)
                                 }
                             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
-                            actions.addView(button("Xóa") { if (remove()) render() }, LinearLayout.LayoutParams(0, -2, 1f))
+                            actions.addView(button("Xóa", inRow = true) { if (remove()) render() }, LinearLayout.LayoutParams(0, -2, 1f))
                             add(this, actions, 8)
                         }, 10)
                     }
@@ -502,10 +504,10 @@ internal class NotifyMeSheetController(
                             add(this, label(item.title, 17f, bold = true))
                             add(this, label(item.episode + " · DEMO", 13f, true), 5)
                             val actions = row()
-                            actions.addView(button("Xem ngay (DEMO)") {
+                            actions.addView(button("Xem ngay (DEMO)", inRow = true) {
                                 NotifyMePreviewLater.remove(item.id); toast("DEMO: Đã mở mẫu, không điều hướng web"); render()
                             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
-                            actions.addView(button("Xóa") { NotifyMePreviewLater.remove(item.id); render() }, LinearLayout.LayoutParams(0, -2, 1f))
+                            actions.addView(button("Xóa", inRow = true) { NotifyMePreviewLater.remove(item.id); render() }, LinearLayout.LayoutParams(0, -2, 1f))
                             add(this, actions, 8)
                         }, 10)
                     }

@@ -559,7 +559,7 @@ internal class FootballSheetController(
             subheading(selected.label)
             val view = requireNotNull(competitionView)
             val choices = selected.format.views
-            val chooser = button("${view.label} ▾")
+            val chooser = picker("${view.label} ▾")
             click(chooser) {
                 sheet.chooseMenu(chooser, selected.label, choices.map { it.label }, choices.indexOf(view)) { index ->
                     if (section == Section.COMPETITIONS && competition == selected && competitionView == view) {
@@ -782,7 +782,7 @@ internal class FootballSheetController(
     private fun square() = LinearLayout.LayoutParams(dp(46), dp(46))
 
     private fun LinearLayout.addBlock(view: View, gap: Int = 8) {
-        addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(gap) })
+        addView(view, view.sheetItemParams().apply { bottomMargin = dp(gap) })
     }
 
     private fun label(value: String, size: Float, secondary: Boolean = false, bold: Boolean = false) =
@@ -813,12 +813,20 @@ internal class FootballSheetController(
         view.setOnClickListener { action() }
     }
 
-    private fun button(value: String, action: (() -> Unit)? = null) = label(value, 14f, bold = true).apply {
+    private fun button(value: String, action: (() -> Unit)? = null) = SheetActionButton(activity).apply {
+        text = value
+        textSize = 14f
+        typeface = Typeface.DEFAULT_BOLD
+        GlassSystem.setGlassTextPalette(this)
+        setSurface(GlassSystem.sheetControlBackground(density))
+        if (action != null) click(this, action)
+    }
+
+    private fun picker(value: String) = label(value, 14f, bold = true).apply {
         gravity = Gravity.CENTER
         minimumHeight = dp(44)
         setPadding(dp(12), dp(6), dp(12), dp(6))
         background = GlassSystem.sheetControlBackground(density)
-        if (action != null) click(this, action)
     }
 
     private fun icon(path: String, description: String, action: () -> Unit) = ImageView(activity).apply {

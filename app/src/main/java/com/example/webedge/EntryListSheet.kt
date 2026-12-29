@@ -348,14 +348,12 @@ class EntryListSheet(
     // ---------------- Thành phần nhỏ ----------------
 
     /** Nút viên thuốc giống actionButton của Privacy Dashboard; [color] null = nút trung tính. */
-    private fun pillButton(label: String, color: Int?, onClick: () -> Unit): TextView = TextView(activity).apply {
+    private fun pillButton(label: String, color: Int?, onClick: () -> Unit): TextView = SheetActionButton(activity).apply {
         text = label
         textSize = 12f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        gravity = Gravity.CENTER
-        setPadding(dp(12), 0, dp(12), 0)
         setTextColor(color ?: fgColor)
-        background = GlassSystem.sheetControlBackground(density)
+        setSurface(GlassSystem.sheetControlBackground(density))
         setOnClickListener { onClick() }
         AnimationSystem.press(this, Constants.PRESS_SCALE_PILL)
     }
@@ -413,8 +411,7 @@ class EntryListSheet(
         if (shownCount < visible.size) {
             val more = pillButton("Xem thêm ${visible.size - shownCount} mục", null) { appendRows() }
             moreButton = more
-            holder.addView(more, LinearLayout.LayoutParams(-2, dp(36)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
+            holder.addView(more, sheetActionParams().apply {
                 topMargin = dp(2)
             })
         }

@@ -553,7 +553,7 @@ class BrowserToolsController(
             checkButton.alpha = if (value) 0.6f else 1f
             enableButton.alpha = if (value) 0.6f else 1f
         }
-        checkButton = actionButton("Kiểm tra bảo mật thiết bị", accent) {
+        checkButton = actionButton("Kiểm tra bảo mật thiết bị", accent, standalone = true) {
             if (running || host == null) return@actionButton
             busy(true)
             checkButton.text = "Đang kiểm tra…"
@@ -570,7 +570,7 @@ class BrowserToolsController(
                 finally { busy(false); checkButton.text = "Kiểm tra lại bảo mật" }
             }
         }
-        enableButton = actionButton("Bật mã hóa dữ liệu trên máy", accent) {
+        enableButton = actionButton("Bật mã hóa dữ liệu trên máy", accent, standalone = true) {
             if (running || enabled || host == null) return@actionButton
             sheet.confirm("Bật mã hóa dữ liệu?", "Lịch sử, dấu trang, tab, nhóm tab và nhật ký đồng bộ sẽ được mã hóa bằng khóa gắn với thiết bị. Nếu mất khóa Keystore vĩnh viễn, dữ liệu đã mã hóa có thể không khôi phục được. Android Backup không lưu các bản ghi này; Drive chỉ đồng bộ lịch sử và dấu trang. Hãy sao lưu dữ liệu quan trọng trước. Không đọc được bằng Summit cũ; không mã hóa dữ liệu trên Drive hay ảnh tab.", "Bật mã hóa") {
                 if (running || enabled) return@confirm
@@ -587,8 +587,8 @@ class BrowserToolsController(
                 }
             }
         }.apply { visibility = View.GONE }
-        security.addView(checkButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(12) })
-        security.addView(enableButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
+        security.addView(checkButton, sheetActionParams().apply { topMargin = dp(12) })
+        security.addView(enableButton, sheetActionParams().apply { topMargin = dp(8) })
         line()
         section("KHÓA SINH TRẮC HỌC")
         val gateHost = activity as? BiometricBrowserActivity
@@ -652,13 +652,13 @@ class BrowserToolsController(
             13f, muted
         ).apply { setPadding(0, dp(5), 0, 0) }
         statsCard.addView(blockedSummary)
-        val resetStats = actionButton("Đặt lại thống kê", muted) {
+        val resetStats = actionButton("Đặt lại thống kê", muted, standalone = true) {
             AdBlocker.resetStats()
             YouTubeAdBlocker.resetStats()
             blockedSummary?.text = "0 yêu cầu bị chặn · 0 máy chủ"
             youtubeBlockedSummary?.text = "0 yêu cầu quảng cáo YouTube bị chặn · 0 máy chủ"
         }
-        statsCard.addView(resetStats, LinearLayout.LayoutParams(-2, dp(36)).apply { topMargin = dp(10) })
+        statsCard.addView(resetStats, sheetActionParams().apply { topMargin = dp(10) })
         body.addView(statsCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
         val filterCard = card()
@@ -754,7 +754,7 @@ class BrowserToolsController(
         addSectionTitle(body, "Dữ liệu website")
         val dataCard = card()
         dataCard.addView(InlineHelp.wrap(text("Xóa bộ nhớ website hiện tại", 13f, foreground, true), "Bộ nhớ website", InlineHelp.text(activity, "Xóa local storage và dữ liệu Web Storage của origin đang mở.")))
-        dataCard.addView(actionButton("Xóa dữ liệu website", Theme.DANGER_RED) {
+        dataCard.addView(actionButton("Xóa dữ liệu website", Theme.DANGER_RED, standalone = true) {
             val site = SiteOrigin.fromUrl(currentUrl())
             if (site == null) {
                 toast("Không xác định được website hiện tại")
@@ -768,7 +768,7 @@ class BrowserToolsController(
                     toast("Đã xóa dữ liệu Web Storage của website")
                 }
             }
-        }, LinearLayout.LayoutParams(-2, dp(38)))
+        }, sheetActionParams())
         val divider = View(activity)
         fun updateDividerTone(dark: Boolean) {
             divider.setBackgroundColor(if (dark) Color.rgb(70, 70, 76) else Color.rgb(225, 225, 230))
@@ -857,7 +857,7 @@ class BrowserToolsController(
                 saved.keys.none { it != current } -> body.addView(text("Chưa có website khác được lưu quyền.", 13f, muted))
                 else -> saved.forEach { (origin, permissions) -> if (origin != current) domain(origin, permissions) }
             }
-            body.addView(actionButton("Đặt lại tất cả quyền đã lưu", Theme.DANGER_RED) {
+            body.addView(actionButton("Đặt lại tất cả quyền đã lưu", Theme.DANGER_RED, standalone = true) {
                 sheet.confirm(
                     title = "Đặt lại mọi quyền website?",
                     message = "Tất cả website sẽ trở về Hỏi lại. Hãy tải lại trang để dừng phiên sử dụng máy ảnh hoặc micro đang chạy.",
@@ -868,7 +868,7 @@ class BrowserToolsController(
                         renderPermissions(body)
                     }
                 }
-            }, LinearLayout.LayoutParams(-2, dp(44)).apply { topMargin = dp(10) })
+            }, sheetActionParams().apply { topMargin = dp(10) })
         }
         applyActivePageTone(GlassSystem.currentPageBackground())
     }
@@ -970,8 +970,8 @@ class BrowserToolsController(
             if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
 
-    private fun actionButton(label: String, color: Int, onClick: () -> Unit): TextView {
-        val button = TextView(activity).apply {
+    private fun actionButton(label: String, color: Int, standalone: Boolean = false, onClick: () -> Unit): TextView {
+        val button = (if (standalone) SheetActionButton(activity) else TextView(activity)).apply {
             text = label
             textSize = 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -980,7 +980,7 @@ class BrowserToolsController(
         }
         val usesMutedColor = color == muted
         button.setTextColor(if (usesMutedColor) foreground else color)
-        button.background = GlassSystem.sheetControlBackground(density)
+        button.setActionSurface(GlassSystem.sheetControlBackground(density))
         button.setOnClickListener { onClick() }
         AnimationSystem.press(button, Constants.PRESS_SCALE_PILL)
         return button

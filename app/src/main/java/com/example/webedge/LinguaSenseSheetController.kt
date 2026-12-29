@@ -140,14 +140,22 @@ internal class LinguaSenseSheetController(
             view.setTextColor(color(GlassSystem.currentPageBackground()))
             tones += { tone -> view.setTextColor(color(tone)) }
         }
-        private fun button(value: String) = label(value).apply {
+        private fun button(value: String) = SheetActionButton(activity).apply {
+            text = value
+            textSize = 15f
+            GlassSystem.setGlassTextPalette(this)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setSurface(GlassSystem.sheetControlBackground(density))
+            AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
+        }
+        private fun picker() = label("").apply {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER; minHeight = dp(48)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             background = GlassSystem.sheetControlBackground(density); AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
         }
         private fun addTo(parent: LinearLayout, view: View, margin: Int = 10) {
-            parent.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(margin) })
+            parent.addView(view, view.sheetItemParams().apply { topMargin = dp(margin) })
         }
         private fun add(view: View, margin: Int = 12) = addTo(body, view, margin)
         private fun card(caption: String, value: TextView) = LinearLayout(activity).apply {
@@ -300,8 +308,8 @@ internal class LinguaSenseSheetController(
             val selected = initialText.trim().take(5000)
             var source = initialSource?.takeIf { it in languages } ?: TranslateLanguage.ENGLISH
             var target = if (source == TranslateLanguage.VIETNAMESE) TranslateLanguage.ENGLISH else TranslateLanguage.VIETNAMESE
-            val from = button("").apply { textSize = 14f }
-            val to = button("").apply { textSize = 14f }
+            val from = picker().apply { textSize = 14f }
+            val to = picker().apply { textSize = 14f }
             val swap = TextView(activity).apply {
                 text = "⇄"; textSize = 21f; gravity = Gravity.CENTER
                 minHeight = dp(48); contentDescription = "Đảo ngôn ngữ"
@@ -520,7 +528,7 @@ internal class LinguaSenseSheetController(
                 }.format(rounded)
             }
             val sourceValue = value("${format(quantity.amount)} ${quantity.unit.symbol}", 24f)
-            val targetPicker = button("")
+            val targetPicker = picker()
             val converted = value("", 28f, true).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
             val copy = button("Sao chép kết quả").apply { if (privateTab) visibility = View.GONE }
             var copyValue: String? = null

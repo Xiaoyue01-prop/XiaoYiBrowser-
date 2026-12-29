@@ -449,11 +449,12 @@ internal class SmartOrganizerController(
         }
         fun action(parent: LinearLayout, label: String, primary: Boolean = false, run: () -> Unit): TextView {
             val density = activity.resources.displayMetrics.density
-            val button = TextView(activity).apply {
+            val paired = parent.orientation == LinearLayout.HORIZONTAL
+            val button = (if (paired) TextView(activity) else SheetActionButton(activity)).apply {
                 text = label; textSize = 15f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 gravity = Gravity.CENTER; minimumHeight = dp(48)
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+                if (paired) setPadding(dp(12), dp(10), dp(12), dp(10))
                 if (primary) {
                     // Match the standard Notify Me sheet control in both tones and enabled states.
                     GlassSystem.preserveForegroundPalette(this)
@@ -467,7 +468,7 @@ internal class SmartOrganizerController(
                             val fill = ColorStateList(states, intArrayOf(
                                 if (dark) Color.rgb(63, 65, 73) else Color.rgb(224, 225, 230),
                                 if (dark) Color.WHITE else Color.rgb(25, 26, 30)))
-                            background = GlassSystem.localControlBackground(density, PILL_RADIUS_DP, fill)
+                            setActionSurface(GlassSystem.localControlBackground(density, PILL_RADIUS_DP, fill))
                             foreground = null
                             backgroundTintList = null
                             setTextColor(ColorStateList(states, intArrayOf(
@@ -483,16 +484,16 @@ internal class SmartOrganizerController(
                     val update: (Int?) -> Unit = { color -> setTextColor(GlassSystem.pagePrimaryText(color)) }
                     update(GlassSystem.currentPageBackground())
                     tones += update
-                    background = GlassSystem.sheetControlBackground(density)
+                    setActionSurface(GlassSystem.sheetControlBackground(density))
                 }
                 AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
                 setOnClickListener { if (allowed()) run() }; isFocusable = true
             }
-            val lp = if (parent.orientation == LinearLayout.HORIZONTAL) {
+            val lp = if (paired) {
                 LinearLayout.LayoutParams(0, -1, 1f).apply {
                     if (parent.childCount > 0) marginStart = dp(8)
                 }
-            } else LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+            } else sheetActionParams().apply { topMargin = dp(10) }
             parent.addView(button, lp)
             return button
         }
