@@ -9,7 +9,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Only the isolated Android test APK includes this runner. No origin connections. */
+/** Only the isolated Android test APK includes this runner. Loopback fixtures only. */
 class PrivacyTrialProbe : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -72,6 +72,17 @@ class PrivacyTrialProbe : Instrumentation() {
                 }
                 result.putString(test, "PASS")
             }
+            val complete = CountDownLatch(1)
+            val reply = object : android.os.ResultReceiver(null) {
+                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                    result.putString("proxy", resultData?.getString("status") ?: "missing")
+                    complete.countDown()
+                }
+            }
+            activity.startActivity(Intent().setClassName(targetContext.packageName,
+                "com.example.webedge.ProxyTrialActivity").putExtra("reply", reply))
+            check(complete.await(40, TimeUnit.SECONDS)) { "proxy timeout" }
+            check(result.getString("proxy") == "PASS") { "proxy test failed" }
             runOnMainSync { activity.finish() }
             result.putString("privacyTrial", "PASS")
             finish(Activity.RESULT_OK, result)

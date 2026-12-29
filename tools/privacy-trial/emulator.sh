@@ -35,3 +35,4 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -t -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 timeout 110 adb shell am instrument -w -r com.example.webedge.privacytrial.test/com.example.webedge.PrivacyTrialProbe | tee evidence/trial.txt
 grep -q 'privacyTrial=PASS' evidence/trial.txt
+grep -q 'proxy=PASS' evidence/trial.txt

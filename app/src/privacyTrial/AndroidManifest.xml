@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/menu_backdrop_fixture_network">
+        <!-- Empty, private window for the optical WebView / PixelCopy instrumentation fixture. -->
+        <activity android:name="android.app.Activity" android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"/>
+        <activity android:name=".NativeSelectionLabActivity" android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"/>
+        <receiver android:name=".NotifyMeProbeReceiver" android:exported="false" />
+        <activity android:name=".ProxyTrialActivity" android:exported="false"
+            android:process=":proxytrial" android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+    </application>
+</manifest>

@@ -685,6 +685,9 @@ class BrowserToolsController(
             activeToneUpdates += { dark -> modes.applyPageTone(dark, accent, muted) }
             trial.addView(modes.view, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
             trial.addView(trialSummary.apply { setPadding(0, dp(8), 0, 0) })
+            trial.addView(actionButton("Thử đóng proxy cục bộ", accent, standalone = true) {
+                PrivacyTrial.testProxy(activity)
+            }, sheetActionParams().apply { topMargin = dp(10) })
             body.addView(trial, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
 

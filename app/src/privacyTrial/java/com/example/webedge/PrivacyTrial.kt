@@ -9,6 +9,9 @@ import java.util.WeakHashMap
 
 /** Process-local trial. Never persist a URL, decision or mode. */
 internal object PrivacyTrial {
+    fun testProxy(context: Context) {
+        context.startActivity(android.content.Intent(context, ProxyTrialActivity::class.java))
+    }
     const val AVAILABLE = true
     private class Page(val host: String, val site: String, val key: String)
     private val pages = WeakHashMap<WebView, Page>()
