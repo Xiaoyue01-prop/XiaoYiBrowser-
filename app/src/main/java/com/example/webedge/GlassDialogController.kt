@@ -169,11 +169,12 @@ class GlassDialogController(
             isClickable = true
             isFocusable = true
         }
-        val holder = FrameLayout(activity).apply { setPadding(0, dp(48), 0, dp(48)) }
-        // Khi bàn phím hiện (prompt), đẩy hộp thoại lên để không bị che.
+        val holder = FrameLayout(activity).apply { setPadding(0, dp(24), 0, dp(10)) }
+        // Căn đáy hộp thoại thẳng hàng với đáy toolbar (systemBars/IME + 10dp); khi bàn phím hiện tự đẩy lên trên bàn phím.
         ViewCompat.setOnApplyWindowInsetsListener(layer) { _, insets ->
+            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            holder.setPadding(0, dp(48), 0, dp(48) + ime)
+            holder.setPadding(0, sys.top + dp(16), 0, maxOf(sys.bottom, ime) + dp(10))
             insets
         }
 
@@ -374,8 +375,8 @@ class GlassDialogController(
 
         card.addView(content, FrameLayout.LayoutParams(-1, -2))
 
-        val width = minOf(dp(300), activity.resources.displayMetrics.widthPixels - dp(48))
-        holder.addView(card, FrameLayout.LayoutParams(width, -2, Gravity.CENTER))
+        val width = minOf(dp(340), activity.resources.displayMetrics.widthPixels - dp(28))
+        holder.addView(card, FrameLayout.LayoutParams(width, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         // Nổi trên mọi lớp phủ có elevation (vd. bảng tab) để hộp thoại không bị che.
         layer.elevation = dp(32).toFloat()
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
@@ -391,7 +392,7 @@ class GlassDialogController(
 
         AnimationSystem.fade(scrim, 1f, AnimationSystem.SETTLE)
         card.alpha = 0f
-        LiquidMotionEngine.enter(card, offsetDp = -56f, radiusDp = GlassSystem.Preset.MENU_CARD.radiusDp,
+        LiquidMotionEngine.enter(card, offsetDp = 56f, radiusDp = GlassSystem.Preset.MENU_CARD.radiusDp,
             preset = LiquidMotionEngine.Preset.DIALOG)
 
         activeInput?.let { input ->

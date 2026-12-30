@@ -20,6 +20,7 @@ internal object BrowserSheetMotion {
     const val HEADER_HEIGHT_DP = 69 // tay nắm (13dp) + thanh tiêu đề (56dp)
     private const val CLOSE_FALLBACK_MS = 900L
     private const val DISMISS_DISTANCE_DP = 120
+    private const val ENTER_OFFSET_DP = 140
     private const val EXIT_OFFSET_DP = 120
 
     /**
@@ -121,7 +122,7 @@ internal object BrowserSheetMotion {
             }
         }
 
-        /** Hiện sheet ở nấc mặc định (thấp hơn một chút so với hết cỡ). */
+        /** Hiện sheet ở nấc mặc định (mềm mại với spring SETTLE + nở nhẹ từ đáy như MagicOS/iOS). */
         fun show() {
             val run = {
                 shown = true
@@ -129,7 +130,16 @@ internal object BrowserSheetMotion {
                 restOffset = offsetOf(index)
                 syncSlideLimit()
                 applyScrollPadding(restOffset)
-                AnimationSystem.spring(surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS)
+                surface.translationY = minOf(surface.translationY, restOffset + dp(ENTER_OFFSET_DP))
+                surface.pivotX = surface.width * 0.5f
+                surface.pivotY = (surface.height - restOffset).coerceAtLeast(1f)
+                surface.scaleX = AnimationSystem.SURFACE_SCALE
+                surface.scaleY = AnimationSystem.SURFACE_SCALE
+                surface.alpha = 0f
+                AnimationSystem.spring(surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.SETTLE)
+                AnimationSystem.spring(surface, DynamicAnimation.SCALE_X, 1f, AnimationSystem.SETTLE)
+                AnimationSystem.spring(surface, DynamicAnimation.SCALE_Y, 1f, AnimationSystem.SETTLE)
+                AnimationSystem.fade(surface, 1f, AnimationSystem.QUICK)
                 AnimationSystem.fade(scrim, SCRIM_ALPHA, AnimationSystem.SETTLE)
             }
             if (surface.height > 0) run()
@@ -159,7 +169,7 @@ internal object BrowserSheetMotion {
             restOffset = offsetOf(i)
             applyScrollPadding(restOffset)
             AnimationSystem.spring(
-                surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.DISMISS, velocity
+                surface, DynamicAnimation.TRANSLATION_Y, restOffset, AnimationSystem.SETTLE, velocity
             )
             AnimationSystem.fade(scrim, SCRIM_ALPHA, AnimationSystem.SETTLE)
         }
@@ -209,6 +219,9 @@ internal object BrowserSheetMotion {
                     tracker = VelocityTracker.obtain().also { it.addMovement(event) }
                     detents.hold()
                     AnimationSystem.cancel(sheet)
+                    sheet.scaleX = 1f
+                    sheet.scaleY = 1f
+                    sheet.alpha = 1f
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -249,11 +262,20 @@ internal object BrowserSheetMotion {
             dialog.dismiss()
             return
         }
+        sheet.pivotX = sheet.width * 0.5f
+        sheet.pivotY = (sheet.height - sheet.translationY.coerceAtLeast(0f)).coerceAtLeast(1f)
+        val offscreen = sheet.height.toFloat() + dp(EXIT_OFFSET_DP)
+        val targetY = if (velocity > 0f) offscreen else minOf(offscreen, sheet.translationY + dp(ENTER_OFFSET_DP))
         AnimationSystem.fade(scrim, 0f, AnimationSystem.DISMISS)
+        AnimationSystem.fade(sheet, 0f, AnimationSystem.DISMISS)
+        if (velocity <= 0f) {
+            AnimationSystem.spring(sheet, DynamicAnimation.SCALE_X, AnimationSystem.SURFACE_SCALE, AnimationSystem.DISMISS)
+            AnimationSystem.spring(sheet, DynamicAnimation.SCALE_Y, AnimationSystem.SURFACE_SCALE, AnimationSystem.DISMISS)
+        }
         AnimationSystem.spring(
             sheet,
             DynamicAnimation.TRANSLATION_Y,
-            sheet.height.toFloat() + dp(EXIT_OFFSET_DP),
+            targetY,
             AnimationSystem.DISMISS,
             velocity
         ) { if (dialog.isShowing) dialog.dismiss() }
