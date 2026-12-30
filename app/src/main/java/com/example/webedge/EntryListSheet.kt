@@ -684,7 +684,7 @@ class EntryListSheet(
                 card,
                 anchor,
                 endCornerRadiusPx = preset.radiusDp * d,
-                springSpec = AnimationSystem.MENU_MORPH,
+                springSpec = AnimationSystem.MENU_OPEN,
                 glass = glass,
                 contentViews = { listOf(col) },
                 contentStart = 0f,

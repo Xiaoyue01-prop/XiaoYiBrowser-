@@ -497,7 +497,7 @@ class ContextMenuController(
                     origin = null,
                     originRect = RectF(sx - half, sy - half, sx + half, sy + half),
                     endCornerRadiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * density,
-                    springSpec = AnimationSystem.MENU_MORPH,
+                    springSpec = AnimationSystem.MENU_OPEN,
                     // Vỏ kính đặc ngay từ điểm chạm, chỉ nội dung hiện muộn hơn (như menu ba chấm).
 
                     glass = blur,

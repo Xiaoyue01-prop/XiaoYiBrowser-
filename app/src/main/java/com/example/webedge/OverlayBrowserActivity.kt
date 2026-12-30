@@ -630,7 +630,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
                 card,
                 anchor,
                 endCornerRadiusPx = radiusPx,
-                springSpec = AnimationSystem.MENU_MORPH,
+                springSpec = AnimationSystem.MENU_OPEN,
                 // Vỏ kính mờ đặc ngay từ nút; chỉ nội dung hiện muộn.
 
                 // BlurView nằm trong thẻ nên bù ngược transform để vùng blur đứng yên theo toạ độ cửa sổ.

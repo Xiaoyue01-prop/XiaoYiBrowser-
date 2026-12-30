@@ -247,7 +247,7 @@ internal class AnchoredChoiceMenu(
             if (form == null) scroll.scrollTo(0, initialScroll)
             panel.alpha = 1f
             val started = LiquidMotionEngine.open(panel, origin = anchor,
-                endCornerRadiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * density, springSpec = AnimationSystem.MENU_MORPH,
+                endCornerRadiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * density, springSpec = AnimationSystem.MENU_OPEN,
                 glass = blur, contentViews = { listOf<View>(scroll) }, contentStart = 0f, contentSpan = .25f)
             if (!started) {
                 dismiss()

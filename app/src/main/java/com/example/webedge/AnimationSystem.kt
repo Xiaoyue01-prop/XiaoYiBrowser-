@@ -37,16 +37,18 @@ object AnimationSystem {
     val QUICK = SpringSpec(0.20f, 1.0f)
     /** Nhả tay sau khi nhấn: nảy rõ, đúng cảm giác nút kính của iOS. */
     val PRESS_RELEASE = SpringSpec(0.40f, 0.30f)
-    /** Preset mặc định: bề mặt mở ra/bung từ nút (menu, dialog, sheet, thẻ, bảng tab, nút Orb). Phồng vượt đích ~20% → co nhẹ ~4% → dừng êm. */
-    val SETTLE = SpringSpec(0.54f, 0.46f)
-    /** Menu ba chấm & menu trang: phồng đàn hồi ~20% khi mở ra. */
-    val MENU_MORPH = SpringSpec(0.46f, 0.46f)
+    /** Preset mặc định: bề mặt mở ra/bung từ nút (sheet, thẻ, bảng tab, nút Orb). Nhún mềm ~5% kiểu iOS 26. */
+    val SETTLE = SpringSpec(0.52f, 0.68f)
+    /** Thanh công cụ, nút bung ra từ viên thuốc địa chỉ, rail: mượt gọn, không bị lắc. */
+    val MENU_MORPH = SpringSpec(0.34f, 0.85f)
+    /** Menu nổi bung ra từ nút (menu 3 chấm, menu trang, menu ngữ cảnh...): đàn hồi ~12% kiểu kính lỏng. */
+    val MENU_OPEN = SpringSpec(0.46f, 0.56f)
     /** Menu ba chấm khi đóng: đóng gọn, không nảy. */
     val MENU_MORPH_CLOSE = SpringSpec(0.27f, 1.0f)
     /** Nút ba chấm nảy sang khung to hơn trước khi menu bung (video: nảy lên rồi nở): nảy rõ, nhanh. */
     val MENU_POP = SpringSpec(0.22f, 0.60f)
-    /** Khi đóng: thẻ thu về khung nảy trước, rồi nút phồng đón và đàn hồi về kích thước gốc. */
-    val MENU_POP_BACK = SpringSpec(0.36f, 0.46f)
+    /** Khi đóng: thẻ thu về khung nảy trước, rồi nút phồng đón và rút về kích thước gốc. */
+    val MENU_POP_BACK = SpringSpec(0.28f, 0.64f)
     /** Viên gạt của công tắc chạy về hai đầu: nảy nhẹ rồi đứng yên, giống công tắc iOS 26. */
     val SWITCH = SpringSpec(0.32f, 0.70f)
     /** Đóng lại, thu về nút, trả về vị trí cũ (scale/alpha được chặn ở 0 nên không bị lật): gần như không nảy, không chạy lố qua nút. */
@@ -87,8 +89,8 @@ object AnimationSystem {
     }
 
     // === Hằng số ===
-    /** Nút kính phồng lên +40% khi nhấn (như Liquid Glass của iOS 26). */
-    const val GLASS_PRESS_SCALE = 1.40f
+    /** Nút kính phồng lên +20% khi nhấn (như Liquid Glass của iOS 26). */
+    const val GLASS_PRESS_SCALE = 1.20f
 
     /** Scale đầu/cuối chung của mọi bề mặt hiện/ẩn (menu, dialog, thẻ, thanh...). Chỉ truyền 1f khi muốn thuần fade/trượt. */
     const val SURFACE_SCALE = 0.94f

@@ -376,7 +376,7 @@ class OrbMenuController internal constructor(
                 contentStart = 0.38f,
                 contentSpan = 0.42f,
                 stableCapsule = true,
-                springSpec = AnimationSystem.MENU_MORPH,
+                springSpec = AnimationSystem.MENU_OPEN,
                 // Dùng đúng preset nảy của menu ba chấm: nút pop trước, thẻ morph sau.
                 popScale = Constants.MENU_POP_SCALE,
                 popTowardTarget = Constants.MENU_POP_TOWARD,

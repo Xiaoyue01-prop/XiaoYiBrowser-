@@ -968,7 +968,7 @@ internal class ReaderModeController(
                 card,
                 origin,
                 endCornerRadiusPx = preset.radiusDp * density,
-                springSpec = AnimationSystem.MENU_MORPH,
+                springSpec = AnimationSystem.MENU_OPEN,
 
                 // Ảnh blur được bù transform để luôn khớp toạ độ bài đọc phía sau, không bị phóng theo vỏ thẻ.
                 glass = glass,
