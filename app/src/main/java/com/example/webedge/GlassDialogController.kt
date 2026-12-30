@@ -341,16 +341,28 @@ class GlassDialogController(
         }
 
         if (req.choices != null) {
+            val rowHeight = dp(50)
+            val rowStep = rowHeight + 1
             val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
             req.choices.forEachIndexed { index, label ->
                 val selected = index == req.selectedIndex
                 column.addView(button(if (selected) "✓  $label" else label, selected) {
                     finish(false, choice = index)
-                }, LinearLayout.LayoutParams(-1, dp(50)))
+                }, LinearLayout.LayoutParams(-1, rowHeight))
                 column.addView(gapView(), LinearLayout.LayoutParams(-1, 1))
             }
-            val options = ScrollView(activity).apply { addView(column) }
-            content.addView(options, LinearLayout.LayoutParams(-1, 0, 1f))
+            val maxListHeight = (activity.resources.displayMetrics.heightPixels * 0.44f).toInt().coerceAtLeast(dp(200))
+            val listHeight = minOf(req.choices.size * rowStep, maxListHeight)
+            val options = ScrollView(activity).apply {
+                addView(column)
+                if (req.selectedIndex > 0) {
+                    post {
+                        val target = (req.selectedIndex * rowStep - listHeight / 2 + rowHeight / 2).coerceAtLeast(0)
+                        scrollTo(0, target)
+                    }
+                }
+            }
+            content.addView(options, LinearLayout.LayoutParams(-1, listHeight))
             content.addView(button("Hủy", false) { finish(false) }, LinearLayout.LayoutParams(-1, dp(50)))
         } else if (req.neutral != null) {
             // Ba lựa chọn xếp dọc (như alert iOS): khẳng định, chỉ lần này, từ chối.

@@ -2492,6 +2492,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         override val downloads: DownloadController get() = this@MainActivity.downloads
         override val downloadPrompt: DownloadPromptController? get() = downloadPromptController
         override val contextMenu: ContextMenuController? get() = contextMenuController
+        override val glassDialog: GlassDialogController get() = this@MainActivity.glassDialog
         override val isUrlBarFocused: Boolean get() = urlBar.hasFocus()
         override fun createChromeClient(owner: WebView?, isPrivateSource: () -> Boolean): WebChromeClient =
             this@MainActivity.createChromeClient(owner, isPrivateSource)

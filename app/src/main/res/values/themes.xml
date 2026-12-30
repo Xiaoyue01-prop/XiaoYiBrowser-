@@ -2,14 +2,16 @@
 <resources>
     <style name="SummitWebDialogLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
         <item name="android:windowBackground">@drawable/bg_webview_dialog_light</item>
-        <item name="android:colorBackgroundFloating">#F5F6FA</item>
+        <item name="android:colorBackgroundFloating">#CCF5F6FA</item>
+        <item name="android:windowBackgroundBlurRadius">28dp</item>
         <item name="android:dialogCornerRadius">24dp</item>
         <item name="android:colorAccent">#0A84FF</item>
     </style>
 
     <style name="SummitWebDialogDark" parent="@android:style/Theme.Material.Dialog.Alert">
         <item name="android:windowBackground">@drawable/bg_webview_dialog_dark</item>
-        <item name="android:colorBackgroundFloating">#1C1C1E</item>
+        <item name="android:colorBackgroundFloating">#B81C1C1E</item>
+        <item name="android:windowBackgroundBlurRadius">28dp</item>
         <item name="android:dialogCornerRadius">24dp</item>
         <item name="android:colorAccent">#0A84FF</item>
     </style>

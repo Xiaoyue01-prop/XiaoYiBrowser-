@@ -26,6 +26,7 @@ internal interface TabWebViewConfigHost {
     val downloads: DownloadController
     val downloadPrompt: DownloadPromptController?
     val contextMenu: ContextMenuController?
+    val glassDialog: GlassDialogController
     val isUrlBarFocused: Boolean
     fun createChromeClient(owner: WebView?, isPrivateSource: () -> Boolean): WebChromeClient
     fun setBarHidden(hide: Boolean)
@@ -177,6 +178,7 @@ internal class TabWebViewConfigurator(private val host: TabWebViewConfigHost) {
             WebViewCompat.addDocumentStartJavaScript(view, MEDIA_JS, setOf("*"))
             WebViewCompat.addDocumentStartJavaScript(view, LONG_PRESS_JS, setOf("*"))
         }
+        WebSelectPicker.install(view) { host.glassDialog }
         YouTubeAdBlocker.updateDocumentStart(view, host.youtubeAdBlockEnabled)
         view.setFindListener { active, total, _ ->
             if (view === host.web) host.setFindCount(if (total == 0) "0" else "${active + 1}/$total")
