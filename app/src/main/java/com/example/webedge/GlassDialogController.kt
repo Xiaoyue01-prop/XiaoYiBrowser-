@@ -169,8 +169,14 @@ class GlassDialogController(
         val layer = FrameLayout(activity).apply {
             isClickable = true
             isFocusable = true
+            clipChildren = false
+            clipToPadding = false
         }
-        val holder = FrameLayout(activity).apply { setPadding(0, dp(24), 0, dp(10)) }
+        val holder = FrameLayout(activity).apply {
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, dp(24), 0, dp(10))
+        }
         // Căn đáy hộp thoại thẳng hàng với đáy toolbar (systemBars/IME + 10dp); khi bàn phím hiện tự đẩy lên trên bàn phím.
         ViewCompat.setOnApplyWindowInsetsListener(layer) { _, insets ->
             val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
