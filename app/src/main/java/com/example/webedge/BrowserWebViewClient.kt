@@ -297,7 +297,8 @@ internal class BrowserWebViewClient(
     ): WebResourceResponse? {
         // Trang chủ Summit nằm trong assets: phục vụ tại chỗ, không đi qua bộ chặn quảng cáo.
         HomePage.intercept(view.context, request)?.let { return it }
-        if (host.requestPreferences.adBlockEnabled && AdBlocker.shouldBlock(request, view, host.requestPreferences::isAdBlockDisabledFor)) {
+        val adsOnly = PrivacyTrial.AVAILABLE && PrivacyTrial.handlesTrackers(view)
+        if (host.requestPreferences.adBlockEnabled && AdBlocker.shouldBlock(request, view, host.requestPreferences::isAdBlockDisabledFor, adsOnly)) {
             YouTubeAdBlocker.recordGlobalBlockIfRelevant(request, view)
             return AdBlocker.createEmptyResponse()
         }

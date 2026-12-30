@@ -36,4 +36,5 @@ adb install -t -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.
 trap 'adb logcat -d -s AndroidRuntime:E ProxyTrial:I ActivityTaskManager:W | tail -100' EXIT
 timeout 110 adb shell am instrument -w -r com.example.webedge.privacytrial.test/com.example.webedge.PrivacyTrialProbe | tee evidence/trial.txt
 grep -q 'privacyTrial=PASS' evidence/trial.txt
+grep -q 'combos=PASS' evidence/trial.txt
 grep -q 'proxy=PASS' evidence/trial.txt

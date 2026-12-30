@@ -61,6 +61,8 @@ internal object PrivacyTrial {
         else -> "$counted yêu cầu đã xét · $matched " + if (mode == 2) "đã chặn" else "khớp quy tắc"
     }
     @Synchronized fun forget(view: WebView) { pages.remove(view) }
+    @Synchronized fun handlesTrackers(view: WebView): Boolean =
+        mode != 0 && !failed && engine != null && pages.containsKey(view)
 
     @Synchronized fun commit(view: WebView, url: String) {
         pages.remove(view)

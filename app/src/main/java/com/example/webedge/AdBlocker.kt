@@ -17,11 +17,13 @@ import java.util.concurrent.atomic.AtomicLong
  */
 object AdBlocker {
     @Volatile private var blockedDomains: Set<String> = emptySet()
+    @Volatile private var adDomains: Set<String> = emptySet()
     @Volatile private var initialized = false
 
     // shouldInterceptRequest chạy trên luồng nền và mỗi trang bắn hàng trăm request tới vài chục host quen thuộc,
     // nên nhớ kết quả theo host để khỏi dò lại danh sách mỗi lần.
     private val hostCache = ConcurrentHashMap<String, Boolean>()
+    private val adHostCache = ConcurrentHashMap<String, Boolean>()
     private val blockedRequestCount = AtomicLong(0L)
     private val blockedResourceHosts = ConcurrentHashMap.newKeySet<String>()
     private const val HOST_CACHE_MAX = 2000
@@ -29,7 +31,8 @@ object AdBlocker {
 
     // Các file danh sách trong assets/ (mỗi dòng một domain, # là chú thích). File thiếu thì bỏ qua.
     // tracker_domains.txt do tools/update_tracker_list.sh sinh ra; identity_resolution_domains.txt xem ghi chú trong file.
-    private val LIST_FILES = listOf("adblock_domains.txt", "tracker_domains.txt", "identity_resolution_domains.txt")
+    private const val AD_LIST_FILE = "adblock_domains.txt"
+    private val LIST_FILES = listOf(AD_LIST_FILE, "tracker_domains.txt", "identity_resolution_domains.txt")
 
     // Host của trang đang mở theo từng WebView; ghi từ luồng UI, đọc ở luồng nền của shouldInterceptRequest.
     private data class TopSite(val party: String?, val preferenceKey: String)
@@ -69,13 +72,17 @@ object AdBlocker {
     fun init(context: Context) {
         if (initialized) return
         val loaded = HashSet<String>()
+        val adsOnlySet = HashSet<String>()
         browserStartupTrace("Summit filter load domain files") {
             for (name in LIST_FILES) {
                 try {
                     context.assets.open(name).bufferedReader().use { reader ->
                         reader.forEachLine { line ->
                             val domain = line.trim().lowercase()
-                            if (domain.isNotEmpty() && !domain.startsWith("#")) loaded.add(domain)
+                            if (domain.isNotEmpty() && !domain.startsWith("#")) {
+                                loaded.add(domain)
+                                if (name == AD_LIST_FILE) adsOnlySet.add(domain)
+                            }
                         }
                     }
                 } catch (_: Exception) { }
@@ -85,7 +92,9 @@ object AdBlocker {
             WebSiteIdentity.initialize(context.assets)
         }
         blockedDomains = loaded
+        adDomains = adsOnlySet
         hostCache.clear()
+        adHostCache.clear()
         initialized = true
     }
 
@@ -113,31 +122,38 @@ object AdBlocker {
      * Không chặn khi người dùng chủ động mở trang (vd. vào thẳng sentry.io); chỉ chặn tài nguyên con.
      * Không chặn request cùng site với trang đang mở (không phải theo dõi bên thứ ba, tránh làm hỏng trang),
      * và không chặn gì trên site mà người dùng đã tắt chặn ([isSiteDisabled]).
+     * Khi [adsOnly] = true (lớp EasyPrivacy mới đang hoạt động cho trang này), chỉ khớp danh sách quảng cáo
+     * để tránh chặn/đếm trùng với bộ lọc tracker riêng.
      */
-    fun shouldBlock(request: WebResourceRequest, view: WebView, isSiteDisabled: (String) -> Boolean): Boolean {
+    fun shouldBlock(
+        request: WebResourceRequest,
+        view: WebView,
+        isSiteDisabled: (String) -> Boolean,
+        adsOnly: Boolean = false
+    ): Boolean {
         if (request.isForMainFrame) return false
         val host = request.url.host ?: return false
         val top = topSites[view]
         if (top != null && isSiteDisabled(top.preferenceKey)) return false
         if (host.isEmpty()) return false
         val normalizedHost = host.lowercase().trimEnd('.')
-        if (!isAdHost(normalizedHost)) return false
+        if (!isAdHost(normalizedHost, adsOnly)) return false
         if (top?.party != null && WebSiteIdentity.party(host) == top.party) return false
         blockedRequestCount.incrementAndGet()
         blockedResourceHosts.add(normalizedHost)
         return true
     }
 
-    private fun isAdHost(host: String): Boolean {
-        hostCache[host]?.let { return it }
-        val result = matchesBlockedDomain(host)
-        if (hostCache.size >= HOST_CACHE_MAX) hostCache.clear()
-        hostCache[host] = result
+    private fun isAdHost(host: String, adsOnly: Boolean): Boolean {
+        val cache = if (adsOnly) adHostCache else hostCache
+        cache[host]?.let { return it }
+        val result = matchesBlockedDomain(host, if (adsOnly) adDomains else blockedDomains)
+        if (cache.size >= HOST_CACHE_MAX) cache.clear()
+        cache[host] = result
         return result
     }
 
-    private fun matchesBlockedDomain(host: String): Boolean {
-        val domains = blockedDomains
+    private fun matchesBlockedDomain(host: String, domains: Set<String>): Boolean {
         // Exact match
         if (domains.contains(host)) return true
 

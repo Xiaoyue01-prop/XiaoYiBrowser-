@@ -7,10 +7,12 @@ on:
     paths:
       - .github/workflows/privacy-trial.yml
       - app/src/privacyTrial/**
+      - app/src/withoutPrivacyTrial/**
       - app/src/privacyTrialTest/**
       - app/src/privacyTrialAndroidTest/**
       - tools/privacy-trial/**
       - app/build.gradle.kts
+      - app/src/main/java/com/example/webedge/AdBlocker.kt
       - app/src/main/java/com/example/webedge/BrowserWebViewClient.kt
       - app/src/main/java/com/example/webedge/BrowserToolsController.kt
 

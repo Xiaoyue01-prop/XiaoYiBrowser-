@@ -14,6 +14,7 @@ internal object PrivacyTrial {
     fun summary() = ""
     fun reset() {}
     fun forget(view: WebView) {}
+    fun handlesTrackers(view: WebView) = false
     fun commit(view: WebView, url: String) {}
     fun block(view: WebView, request: WebResourceRequest, preferences: WebRequestPreferences) = false
 }
