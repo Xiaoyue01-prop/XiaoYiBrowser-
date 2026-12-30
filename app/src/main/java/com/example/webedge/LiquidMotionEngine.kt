@@ -50,16 +50,7 @@ internal object LiquidMotionEngine {
 
     private val sessions = mutableMapOf<View, Session>()
     private val pending = mutableMapOf<View, OneShotPreDrawListener>()
-    private val droplets = mutableMapOf<View, DropletRun>()
     private val hidden = WeakHashMap<View, Source>()
-
-    private class DropletRun(
-        val droplet: View,
-        val parent: ViewGroup,
-        val animator: ValueAnimator,
-        val frameRateOwner: Any,
-        var cancelled: Boolean = false,
-    )
 
     private class Source(val alpha: Float, var owners: Int = 0)
 
@@ -610,104 +601,45 @@ internal object LiquidMotionEngine {
         val glass = view.getChildAt(0) as? LiquidGlassBlurView
         if (preset.isTransient) glass?.useTransientFallback()
         view.alpha = 0f
-        fun launchMorph(seedRect: RectF?, popDelayMs: Long) {
-            if (
-                !open(
-                    view,
-                    null,
-                    radiusDp * d,
-                    glass = glass,
-                    preset = preset,
-                    popDelayMs = popDelayMs,
-                    popMaxDistancePx = abs(offsetDp) * d,
-                    upperEdgeAnchor = upperEdgeAnchor,
-                    originRect = seedRect?.let { RectF(it) },
-                    hideVirtualSeed = seedRect != null,
-                    contentViews = {
-                        (0 until view.childCount)
-                            .map { view.getChildAt(it) }
-                            .filter { it !== glass }
-                    },
-                )
-            )
-                view.alpha = 1f
-        }
         val listener =
             OneShotPreDrawListener.add(view) {
                 view.removeOnAttachStateChangeListener(pendingDetach)
                 pending.remove(view)
-                val parent = view.parent as? android.widget.FrameLayout
-                val target = if (preset.isTransient && originRect == null && upperEdgeAnchor == null) {
-                    boundsOnScreen(view)
-                } else null
-                if (parent == null || target == null || parent.height <= 0) {
-                    launchMorph(originRect, 48L)
-                    return@add
-                }
-                val safe = Rect()
-                view.getWindowVisibleDisplayFrame(safe)
-                val fromTop = target.centerY() < safe.centerY()
-                val dropletW = (54f * d).toInt()
-                val dropletH = (32f * d).toInt()
-                val centerX = view.left + view.width * 0.5f
-                val startY = if (fromTop) -(dropletH + 10f * d) else parent.height + 10f * d
-                val arriveY = if (fromTop) {
-                    (view.top - 10f * d).coerceAtLeast(0f)
-                } else {
-                    (view.bottom - dropletH + 10f * d).coerceAtMost((parent.height - dropletH).toFloat())
-                }
-                val droplet = View(view.context).apply {
-                    background = GlassSystem.sheetControlBackground(d)
-                    isClickable = false
-                    isFocusable = false
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    elevation = view.elevation
-                    translationX = centerX - dropletW * 0.5f
-                    translationY = startY
-                    scaleX = 0.86f
-                    scaleY = 0.86f
-                    alpha = 0f
-                }
-                parent.addView(
-                    droplet,
-                    android.widget.FrameLayout.LayoutParams(
-                        dropletW, dropletH, android.view.Gravity.TOP or android.view.Gravity.START
-                    ),
-                )
-                val frameRateOwner = Any()
-                AnimationSystem.boostFrameRate(view, frameRateOwner)
-                val animator = AnimationSystem.floatTimeline(
-                    0f, 1f, 140L, android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
-                )
-                val run = DropletRun(droplet, parent, animator, frameRateOwner)
-                droplets[view] = run
-                view.addOnAttachStateChangeListener(pendingDetach)
-                animator.addUpdateListener { anim ->
-                    if (run.cancelled) return@addUpdateListener
-                    val t = anim.animatedValue as Float
-                    droplet.translationY = startY + (arriveY - startY) * t
-                    val s = 0.86f + 0.14f * t
-                    droplet.scaleX = s
-                    droplet.scaleY = s
-                    droplet.alpha = (t * 2.6f).coerceAtMost(1f)
-                }
-                animator.addListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: android.animation.Animator) {
-                        if (run.cancelled) return
-                        droplets.remove(view)
-                        view.removeOnAttachStateChangeListener(pendingDetach)
-                        AnimationSystem.releaseFrameRate(view, frameRateOwner)
-                        val pLoc = IntArray(2)
-                        parent.getLocationOnScreen(pLoc)
-                        val left = pLoc[0] + droplet.translationX
-                        val top = pLoc[1] + droplet.translationY
-                        val seedRect = RectF(left, top, left + dropletW, top + dropletH)
-                        parent.removeView(droplet)
-                        if (view.isAttachedToWindow) launchMorph(seedRect, 0L)
-                        else view.alpha = 1f
+                val edgeSeed = if (preset.isTransient && originRect == null && upperEdgeAnchor == null) {
+                    boundsOnScreen(view)?.let { target ->
+                        val safe = Rect()
+                        view.getWindowVisibleDisplayFrame(safe)
+                        val fromTop = target.centerY() < safe.centerY()
+                        val halfW = minOf(27f * d, target.width() * 0.4f)
+                        val halfH = minOf(16f * d, target.height() * 0.4f)
+                        val cx = target.centerX()
+                        val cy = if (fromTop) safe.top.toFloat() else safe.bottom.toFloat()
+                        RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
                     }
-                })
-                animator.start()
+                } else null
+                val seed = originRect?.let { RectF(it) } ?: edgeSeed
+                val continuousEdge = edgeSeed != null
+                if (
+                    !open(
+                        view,
+                        null,
+                        radiusDp * d,
+                        glass = glass,
+                        preset = preset,
+                        popScale = if (continuousEdge) 1f else Constants.MENU_POP_SCALE,
+                        popDelayMs = if (continuousEdge) 0L else 48L,
+                        popMaxDistancePx = if (continuousEdge) 0f else abs(offsetDp) * d,
+                        upperEdgeAnchor = upperEdgeAnchor,
+                        originRect = seed,
+                        hideVirtualSeed = seed != null,
+                        contentViews = {
+                            (0 until view.childCount)
+                                .map { view.getChildAt(it) }
+                                .filter { it !== glass }
+                        },
+                    )
+                )
+                    view.alpha = 1f
             }
         pending[view] = listener
         view.addOnAttachStateChangeListener(pendingDetach)
@@ -727,13 +659,6 @@ internal object LiquidMotionEngine {
             it.removeListener()
             v.alpha = 1f
         }
-        droplets.remove(v)?.let { run ->
-            run.cancelled = true
-            AnimationSystem.discardTimeline(run.animator)
-            run.parent.removeView(run.droplet)
-            AnimationSystem.releaseFrameRate(v, run.frameRateOwner)
-            v.alpha = 1f
-        }
         v.removeOnAttachStateChangeListener(pendingDetach)
     }
 
@@ -742,7 +667,7 @@ internal object LiquidMotionEngine {
         sessions[view]?.let { it.held && it.source?.get() === source } == true
 
     fun acceptsInput(v: View) =
-        v !in pending && v !in droplets && sessions[v]?.let { it.direction == 1f && it.p >= .9f } != false
+        v !in pending && sessions[v]?.let { it.direction == 1f && it.p >= .9f } != false
 
     fun finish(v: View) {
         cancelPending(v)
