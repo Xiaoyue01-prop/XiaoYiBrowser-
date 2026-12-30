@@ -2003,17 +2003,48 @@ class TabSwitcherController(
                 statusFade.layoutParams = lp
             }
         }
+        var initialScrollDone = false
+        fun scrollToActiveTabIfNeeded() {
+            if (initialScrollDone || closing || !scroll.isAttachedToWindow) return
+            if (scroll.scrollY != 0) {
+                initialScrollDone = true
+                return
+            }
+            val activeCard = cardViews.values.firstOrNull { it.owner.isActive } ?: return
+            if (scroll.height <= 0 || columns.height <= 0 || activeCard.height <= 0) return
+            val topPad = if (header.height > 0) header.bottom + dp(2) else scroll.paddingTop
+            val botPad = if (bottomBar.height > 0 && root.height > 0) (root.height - bottomBar.top) + dp(4) else scroll.paddingBottom
+            if (scroll.paddingTop != topPad || scroll.paddingBottom != botPad) {
+                scroll.setPadding(scroll.paddingLeft, topPad, scroll.paddingRight, botPad)
+            }
+            var y = activeCard.top
+            var p = activeCard.parent as? View
+            while (p != null && p !== columns) {
+                y += p.top
+                p = p.parent as? View
+            }
+            val visibleH = (scroll.height - topPad - botPad).coerceAtLeast(1)
+            val maxScroll = (columns.height - visibleH).coerceAtLeast(0)
+            val targetY = (y + activeCard.height / 2 - visibleH / 2).coerceIn(0, maxScroll)
+            initialScrollDone = true
+            if (targetY > 0) {
+                scroll.scrollTo(0, targetY)
+                scheduleThumbnailScan()
+            }
+        }
         header.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, _ ->
             updateTopFadeHeight(bottom + dp(GlassSystem.TOP_FADE_EXTRA_DP))
             scroll.post {
                 val top = bottom + dp(2)
                 if (scroll.paddingTop != top) scroll.setPadding(scroll.paddingLeft, top, scroll.paddingRight, scroll.paddingBottom)
+                if (bottomBar.height > 0) scrollToActiveTabIfNeeded()
             }
         }
         bottomBar.addOnLayoutChangeListener { _, _, top, _, _, _, _, _, _ ->
             scroll.post {
                 val pad = (root.height - top) + dp(4)
                 if (scroll.paddingBottom != pad) scroll.setPadding(scroll.paddingLeft, scroll.paddingTop, scroll.paddingRight, pad)
+                if (header.height > 0) scrollToActiveTabIfNeeded()
             }
         }
 
@@ -2044,6 +2075,7 @@ class TabSwitcherController(
                 if (morphStarted || closing || !container.isAttachedToWindow) return
                 if (container.width <= 0 || container.height <= 0) return
                 morphStarted = true
+                scrollToActiveTabIfNeeded()
 
                 // Nút Tab nảy lên trước rồi bảng mới nở ra, giống menu ba chấm. Thanh dưới thu gọn (nút ẩn) thì bỏ qua.
                 val canPop = origin != null && origin.isShown && origin.alpha > 0.9f
