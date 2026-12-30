@@ -29,17 +29,17 @@ internal object LiquidMotionEngine {
             AnimationSystem.MENU_POP,
         ),
         BANNER(
-            AnimationSystem.SpringSpec(.76f, .84f),
+            AnimationSystem.SpringSpec(.70f, .46f),
             AnimationSystem.SpringSpec(.58f, .96f),
             AnimationSystem.SpringSpec(.34f, .67f),
         ),
         TOAST(
-            AnimationSystem.SpringSpec(.62f, .84f),
+            AnimationSystem.SpringSpec(.58f, .46f),
             AnimationSystem.SpringSpec(.46f, .96f),
             AnimationSystem.SpringSpec(.25f, .80f),
         ),
         DIALOG(
-            AnimationSystem.SpringSpec(.74f, .84f),
+            AnimationSystem.SpringSpec(.68f, .46f),
             AnimationSystem.SpringSpec(.54f, .94f),
             AnimationSystem.SpringSpec(.30f, .78f),
         ),
