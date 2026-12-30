@@ -10,7 +10,7 @@ import android.os.Handler
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
-import android.view.animation.LinearInterpolator
+import android.view.animation.PathInterpolator
 import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -129,7 +129,7 @@ internal class WebNavigationFade(
             return
         }
 
-        val animator = AnimationSystem.floatTimeline(1f, 0f, FADE_MS, LinearInterpolator())
+        val animator = AnimationSystem.floatTimeline(1f, 0f, FADE_MS, FADE_EASE)
         animator.addUpdateListener { cover.image.alpha = it.animatedValue as Float }
         animator.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
@@ -140,7 +140,12 @@ internal class WebNavigationFade(
             }
         })
         cover.animator = animator
-        animator.start()
+        // Wait one display frame so the first committed WebView paint is composited before lifting the cover.
+        view.postOnAnimation {
+            if (active === cover && cover.animator === animator && view.isAttachedToWindow) {
+                animator.start()
+            }
+        }
     }
 
     fun failed(view: WebView, url: String) {
@@ -182,9 +187,10 @@ internal class WebNavigationFade(
     private companion object {
         const val MAX_PIXELS = 2_500_000
         const val HOLD_TIMEOUT_MS = 10_000L
-        // The first usable frame has already been submitted. Do not animate an immediate restore.
-        const val INSTANT_FRAME_MS = 100L
-        const val FADE_MS = 160L
+        // Keep a subtle cross-dissolve even on quick cached restores; only skip near-instant frames.
+        const val INSTANT_FRAME_MS = 30L
+        const val FADE_MS = 230L
+        val FADE_EASE = PathInterpolator(0.2f, 0f, 0f, 1f)
 
         fun documentUrl(url: String): String {
             val origin = UrlIdentity.parse(url)?.origin ?: return url.substringBefore('#')

@@ -29,18 +29,18 @@ internal object LiquidMotionEngine {
             AnimationSystem.MENU_POP,
         ),
         BANNER(
-            AnimationSystem.SpringSpec(.60f, .85f),
-            AnimationSystem.SpringSpec(.46f, 1f),
+            AnimationSystem.SpringSpec(.76f, .84f),
+            AnimationSystem.SpringSpec(.58f, .96f),
             AnimationSystem.SpringSpec(.34f, .67f),
         ),
         TOAST(
-            AnimationSystem.SpringSpec(.40f, .85f),
-            AnimationSystem.SpringSpec(.30f, 1f),
+            AnimationSystem.SpringSpec(.62f, .84f),
+            AnimationSystem.SpringSpec(.46f, .96f),
             AnimationSystem.SpringSpec(.25f, .80f),
         ),
         DIALOG(
-            AnimationSystem.SpringSpec(.54f, .85f),
-            AnimationSystem.DISMISS,
+            AnimationSystem.SpringSpec(.74f, .84f),
+            AnimationSystem.SpringSpec(.54f, .94f),
             AnimationSystem.SpringSpec(.30f, .78f),
         ),
     }
@@ -611,10 +611,10 @@ internal object LiquidMotionEngine {
                         val topEdge = rootBounds?.top ?: 0f
                         val bottomEdge = rootBounds?.bottom ?: view.resources.displayMetrics.heightPixels.toFloat()
                         val fromTop = target.centerY() < (topEdge + bottomEdge) * 0.5f
-                        val halfW = (target.width() * 0.34f).coerceAtLeast(minOf(48f * d, target.width() * 0.45f))
-                        val halfH = minOf(13f * d, target.height() * 0.28f)
+                        val halfW = (target.width() * 0.28f).coerceAtLeast(minOf(42f * d, target.width() * 0.40f))
+                        val halfH = minOf(5f * d, target.height() * 0.14f)
                         val cx = target.centerX()
-                        val cy = if (fromTop) topEdge else bottomEdge
+                        val cy = if (fromTop) topEdge - halfH else bottomEdge + halfH
                         RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
                     }
                 } else null
