@@ -186,11 +186,6 @@ class GlassDialogController(
         }
         layer.addView(scrim, FrameLayout.LayoutParams(-1, -1))
         layer.addView(holder, FrameLayout.LayoutParams(-1, -1))
-        val gapViews = mutableListOf<View>()
-        fun gapView(): View = View(activity).apply {
-            setBackgroundColor(Theme.gapColor(night))
-            gapViews += this
-        }
 
         // Vỏ bo góc, BlurView và viền dùng chung với thẻ menu.
         val card = FrameLayout(activity).apply {
@@ -218,15 +213,28 @@ class GlassDialogController(
         val linkFont = SummitFonts.semiBold(activity)
         val actionFont = SummitFonts.bold(activity)
 
-        if (req.title != null) {
-            content.addView(TextView(activity).apply {
-                text = req.title
-                textSize = 17f
-                typeface = titleFont
-                GlassSystem.setGlassTextPalette(this)
-                gravity = Gravity.CENTER
-                setPadding(dp(22), dp(20), dp(22), 0)
-            })
+        if (!req.title.isNullOrBlank()) {
+            if (req.choices != null) {
+                content.addView(TextView(activity).apply {
+                    text = req.title
+                    textSize = 13f
+                    typeface = linkFont
+                    GlassSystem.setGlassTextPalette(this, secondary = true)
+                    gravity = Gravity.START
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(20), dp(14), dp(20), dp(4))
+                })
+            } else {
+                content.addView(TextView(activity).apply {
+                    text = req.title
+                    textSize = 17f
+                    typeface = titleFont
+                    GlassSystem.setGlassTextPalette(this)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(22), dp(20), dp(22), 0)
+                })
+            }
         }
 
         // Nội dung dài (alert của trang) cuộn được thay vì tràn khỏi màn hình.
@@ -237,7 +245,7 @@ class GlassDialogController(
             GlassSystem.setGlassTextPalette(this)
             typeface = bodyFont
             gravity = Gravity.CENTER
-            val top = if (req.title != null) dp(8) else dp(22)
+            val top = if (!req.title.isNullOrBlank()) dp(8) else dp(22)
             val bottom = if (req.defaultInput != null) dp(12) else dp(18)
             setPadding(dp(22), top, dp(22), bottom)
         }
@@ -280,8 +288,6 @@ class GlassDialogController(
             }
             scroll.addView(messages)
             content.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        } else {
-            content.addView(View(activity), LinearLayout.LayoutParams(-1, dp(16)))
         }
 
         activeInput = null
@@ -368,54 +374,69 @@ class GlassDialogController(
             return b
         }
 
-        fun choiceRow(label: String, selected: Boolean, onClick: () -> Unit): TextView {
-            val b = TextView(activity).apply {
-                text = if (selected) "✓  $label" else label
-                textSize = 15f
-                typeface = if (selected) actionFont else bodyFont
-                if (selected) setTextColor(accent) else GlassSystem.setGlassTextPalette(this)
-                gravity = Gravity.CENTER
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(18), 0, dp(18), 0)
+        fun choiceRow(label: String, selected: Boolean, onClick: () -> Unit): LinearLayout {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(20), 0, dp(18), 0)
                 background = ripple()
+                isClickable = true
+                isFocusable = true
                 setOnClickListener { if (LiquidMotionEngine.acceptsInput(card)) onClick() }
             }
-            AnimationSystem.press(b, Constants.PRESS_SCALE_ROW)
-            return b
+            val labelView = TextView(activity).apply {
+                text = label
+                textSize = 15f
+                typeface = if (selected) actionFont else bodyFont
+                GlassSystem.setGlassTextPalette(this)
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            row.addView(labelView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (selected) {
+                val check = TextView(activity).apply {
+                    text = "✓"
+                    textSize = 16f
+                    typeface = actionFont
+                    setTextColor(accent)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(12), 0, 0, 0)
+                }
+                row.addView(check, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            AnimationSystem.press(row, Constants.PRESS_SCALE_ROW)
+            return row
         }
 
         if (req.choices != null) {
-            content.addView(gapView(), LinearLayout.LayoutParams(-1, 1))
-            val rowHeight = dp(50)
-            val rowStep = rowHeight + 1
-            val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            val rowHeight = dp(44)
+            val padTop = if (req.title.isNullOrBlank()) dp(8) else dp(4)
+            val padBottom = dp(8)
+            val column = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, padTop, 0, padBottom)
+            }
             req.choices.forEachIndexed { index, label ->
                 val selected = index == req.selectedIndex
                 column.addView(choiceRow(label, selected) {
                     finish(false, choice = index)
                 }, LinearLayout.LayoutParams(-1, rowHeight))
-                if (index < req.choices.lastIndex) {
-                    column.addView(gapView(), LinearLayout.LayoutParams(-1, 1))
-                }
             }
-            val maxListHeight = (activity.resources.displayMetrics.heightPixels * 0.44f).toInt().coerceAtLeast(dp(200))
-            val listHeight = minOf(req.choices.size * rowStep, maxListHeight)
+            val totalHeight = req.choices.size * rowHeight + padTop + padBottom
+            val maxListHeight = (activity.resources.displayMetrics.heightPixels * 0.42f).toInt().coerceAtLeast(dp(180))
+            val listHeight = minOf(totalHeight, maxListHeight)
             val options = ScrollView(activity).apply {
+                isVerticalScrollBarEnabled = false
                 addView(column)
                 if (req.selectedIndex > 0) {
                     post {
-                        val target = (req.selectedIndex * rowStep - listHeight / 2 + rowHeight / 2).coerceAtLeast(0)
+                        val target = (padTop + req.selectedIndex * rowHeight - listHeight / 2 + rowHeight / 2).coerceAtLeast(0)
                         scrollTo(0, target)
                     }
                 }
             }
             content.addView(options, LinearLayout.LayoutParams(-1, listHeight))
-            val cancelWrap = FrameLayout(activity).apply {
-                setPadding(dp(16), dp(10), dp(16), dp(16))
-                addView(pillButton("Hủy", primary = false) { finish(false) }, FrameLayout.LayoutParams(-1, dp(48)))
-            }
-            content.addView(cancelWrap, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         } else if (req.neutral != null) {
             // Ba lựa chọn xếp dọc dạng nút viên thuốc iOS 26: khẳng định, chỉ lần này, từ chối.
             val column = LinearLayout(activity).apply {
@@ -445,7 +466,11 @@ class GlassDialogController(
 
         card.addView(content, FrameLayout.LayoutParams(-1, -2))
 
-        val width = minOf(dp(340), activity.resources.displayMetrics.widthPixels - dp(28))
+        val width = if (req.choices != null) {
+            minOf(dp(232), activity.resources.displayMetrics.widthPixels - dp(48))
+        } else {
+            minOf(dp(340), activity.resources.displayMetrics.widthPixels - dp(28))
+        }
         holder.addView(card, FrameLayout.LayoutParams(width, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         // Nổi trên mọi lớp phủ có elevation (vd. bảng tab) để hộp thoại không bị che.
         layer.elevation = dp(32).toFloat()
@@ -454,8 +479,6 @@ class GlassDialogController(
         GlassSystem.observePageTone(layer) { color ->
             val dark = GlassSystem.isDarkPage(color)
             scrim.setBackgroundColor(Color.argb(if (dark) 120 else 80, 0, 0, 0))
-            val divider = Theme.gapColor(dark)
-            gapViews.forEach { it.setBackgroundColor(divider) }
             val pillBg = GlassSystem.pageSheetButtonColor(color)
             secondaryPills.forEach { (btn, surface) ->
                 surface.setColor(pillBg)

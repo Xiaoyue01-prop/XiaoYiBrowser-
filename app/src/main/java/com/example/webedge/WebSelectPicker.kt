@@ -123,7 +123,7 @@ internal object WebSelectPicker {
                         labels += arr.optString(i, "").take(MAX_LABEL_CHARS)
                     }
                     val selected = parsed.optInt("s", -1).let { if (it in labels.indices) it else -1 }
-                    val title = parsed.optString("t", "").trim().take(MAX_TITLE_CHARS).ifEmpty { "Chọn" }
+                    val title = parsed.optString("t", "").trim().take(MAX_TITLE_CHARS)
                     webView.post {
                         if (!webView.isAttachedToWindow || !webView.isShown) return@post
                         dialogs().choose(title, labels, selected) { chosen ->
