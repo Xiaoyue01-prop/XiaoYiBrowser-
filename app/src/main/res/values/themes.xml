@@ -1,9 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <style name="SummitWebDialogLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_webview_dialog_light</item>
+        <item name="android:colorBackgroundFloating">#F5F6FA</item>
+        <item name="android:dialogCornerRadius">24dp</item>
+        <item name="android:colorAccent">#0A84FF</item>
+    </style>
+
+    <style name="SummitWebDialogDark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_webview_dialog_dark</item>
+        <item name="android:colorBackgroundFloating">#1C1C1E</item>
+        <item name="android:dialogCornerRadius">24dp</item>
+        <item name="android:colorAccent">#0A84FF</item>
+    </style>
+
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@android:color/white</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:colorAccent">#0A84FF</item>
+        <item name="android:alertDialogTheme">@style/SummitWebDialogLight</item>
+        <item name="android:dialogTheme">@style/SummitWebDialogLight</item>
+        <item name="android:datePickerDialogTheme">@style/SummitWebDialogLight</item>
+        <item name="android:timePickerDialogTheme">@style/SummitWebDialogLight</item>
     </style>
 
     <style name="AppTheme.MainBrowser" parent="AppTheme">
@@ -21,6 +39,10 @@
          prefers-color-scheme: dark cho trang. Giao diện app và việc darkening thuật toán không đổi. -->
     <style name="WebDarkTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:colorAccent">#0A84FF</item>
+        <item name="android:alertDialogTheme">@style/SummitWebDialogDark</item>
+        <item name="android:dialogTheme">@style/SummitWebDialogDark</item>
+        <item name="android:datePickerDialogTheme">@style/SummitWebDialogDark</item>
+        <item name="android:timePickerDialogTheme">@style/SummitWebDialogDark</item>
     </style>
 
     <!-- Sheet xem nhanh link từ app khác (OverlayBrowserActivity): cửa sổ trong suốt để thấy app gọi phía sau. -->
@@ -30,6 +52,10 @@
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:colorAccent">#0A84FF</item>
+        <item name="android:alertDialogTheme">@style/SummitWebDialogLight</item>
+        <item name="android:dialogTheme">@style/SummitWebDialogLight</item>
+        <item name="android:datePickerDialogTheme">@style/SummitWebDialogLight</item>
+        <item name="android:timePickerDialogTheme">@style/SummitWebDialogLight</item>
     </style>
     <style name="NotifyOpenTheme" parent="OverlayTheme">
         <item name="android:windowNoTitle">true</item>

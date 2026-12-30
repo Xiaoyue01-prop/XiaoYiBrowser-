@@ -24,7 +24,8 @@ internal class ListeningSpaceSheet(
     private val density: Float,
     private val accent: Int,
     private val allowed: () -> Boolean,
-    private val onPlay: (ListeningSpaceStore.Item, RectF?) -> Unit
+    private val onPlay: (ListeningSpaceStore.Item, RectF?) -> Unit,
+    private val onToast: (String) -> Unit = { Toast.makeText(activity, it, Toast.LENGTH_SHORT).show() }
 ) {
     private val sheet = BrowserBottomSheet(activity, density, { GlassSystem.isDarkPage() },
         GlassSystem.pagePrimaryText(), accent)
@@ -165,7 +166,7 @@ internal class ListeningSpaceSheet(
         sheet.confirm("Xóa bài nghe?", "Bài viết sẽ được xóa khỏi Listening Space.", "Xóa") {
             if (!allowed()) return@confirm
             val ok = runCatching { ListeningSpaceStore.clear(activity, item.url); ReaderSpeechResume.clear(activity, item.url) }.isSuccess
-            if (!ok) Toast.makeText(activity, "Không xóa được bài nghe", Toast.LENGTH_SHORT).show()
+            if (!ok) onToast("Không xóa được bài nghe")
             render()
         }
     }

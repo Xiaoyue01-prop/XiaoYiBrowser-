@@ -1475,7 +1475,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
     private fun initializeBrowser(savedInstanceState: Bundle?) {
         lifecycleScope.launch { AdaptiveSecurity.migrateExisting(applicationContext) }
         enableEdgeToEdge()
-        pipController = PictureInPictureController(this)
+        pipController = PictureInPictureController(this, ::toast)
         WebMediaHub.bindRunner(mediaScriptRunner)
 
         store = browserStartupTrace("Summit open Store") { Store.get(this) }
@@ -3310,7 +3310,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private fun showListeningSpace() {
         if (!canOpenListeningSpace()) { toast("Không khả dụng trong phiên được bảo vệ"); return }
-        ListeningSpaceSheet(this, d, accent, ::canOpenListeningSpace, ::openListeningItem).show()
+        ListeningSpaceSheet(this, d, accent, ::canOpenListeningSpace, ::openListeningItem, ::toast).show()
     }
 
     private fun openListeningItem(item: ListeningSpaceStore.Item, originRect: android.graphics.RectF?) {

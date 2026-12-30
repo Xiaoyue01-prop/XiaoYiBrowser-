@@ -25,7 +25,8 @@ import android.widget.Toast
  * Nút điều khiển trong cửa sổ PiP do MediaSession (WebMediaService) cung cấp.
  */
 class PictureInPictureController(
-    private val activity: ComponentActivity
+    private val activity: ComponentActivity,
+    private val onToast: (String) -> Unit = { Toast.makeText(activity, it, Toast.LENGTH_LONG).show() }
 ) {
     // Executor chính: tham số được áp theo đúng thứ tự gọi, nên enterNow() (gọi qua view.post sau khi bật) luôn thấy tham số mới nhất.
     private val pip = VideoPlaybackPictureInPicture(activity, ContextCompat.getMainExecutor(activity))
@@ -195,7 +196,7 @@ class PictureInPictureController(
         get() = android.os.SystemClock.uptimeMillis() - enterRequestedUptime < ENTER_WINDOW_MS
 
     private fun report(reason: String) {
-        Toast.makeText(activity, "Không vào được PiP: $reason", Toast.LENGTH_LONG).show()
+        onToast("Không vào được PiP: $reason")
     }
 
     /** Vùng video thật sự được vẽ trong view toàn màn hình (video co vừa khung, có viền đen), không phải cả view. */
