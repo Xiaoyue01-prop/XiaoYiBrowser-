@@ -2,7 +2,6 @@ package com.example.webedge
 
 import android.app.Activity
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
@@ -114,19 +113,21 @@ class DownloadPromptController(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), 0, 0, 0)
         }
+        val titleFont = SummitFonts.bold(activity)
+        val bodyFont = SummitFonts.medium(activity)
         fileText.addView(TextView(activity).apply {
             text = prompt.fileName
-            textSize = 14f
+            textSize = 15f
             GlassSystem.setGlassTextPalette(this)
-            setTypeface(typeface, Typeface.BOLD)
+            typeface = titleFont
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
         val subtitleView = TextView(activity).apply {
             text = "Trang web muốn tải file xuống"
-            textSize = 12f
+            textSize = 13f
             GlassSystem.setGlassTextPalette(this, secondary = true)
-            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+            typeface = bodyFont
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
@@ -145,16 +146,18 @@ class DownloadPromptController(
         fun button(label: String, primary: Boolean, onClick: () -> Unit): TextView {
             val button = TextView(activity).apply {
                 text = label
-                textSize = 14f
-                setTypeface(typeface, Typeface.BOLD)
+                textSize = 15f
+                typeface = titleFont
                 gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(14), 0, dp(14), 0)
                 if (primary) setTextColor(Color.WHITE) else GlassSystem.setGlassTextPalette(this)
                 background = GradientDrawable().apply {
                     cornerRadius = pillRadiusPx()
                     setColor(
                         if (primary) accentColor
-                        else if (night) Color.argb(42, 255, 255, 255)
-                        else Color.argb(24, 0, 0, 0)
+                        else GlassSystem.pageSheetButtonColor(if (night) Color.BLACK else Color.WHITE)
                     )
                 }
                 isClickable = true

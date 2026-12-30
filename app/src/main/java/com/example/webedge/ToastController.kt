@@ -1,7 +1,6 @@
 package com.example.webedge
 
 import android.content.Context
-import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -66,7 +65,7 @@ class ToastController(
             text = msg
             textSize = 14f
             GlassSystem.setGlassTextPalette(this)
-            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+            typeface = SummitFonts.medium(context)
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
@@ -87,7 +86,7 @@ class ToastController(
                 text = actionLabel
                 textSize = 14f
                 setTextColor(Theme.safariButtonBlue(isNight()))
-                setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
+                typeface = SummitFonts.bold(context)
                 gravity = Gravity.CENTER
                 setPadding(dp(14), dp(12), dp(16), dp(12))
                 background = context.roundedPressBackground(isNight())

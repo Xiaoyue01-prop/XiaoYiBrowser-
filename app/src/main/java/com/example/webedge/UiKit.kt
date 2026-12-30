@@ -11,11 +11,13 @@ import android.graphics.PathMeasure
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.StateListDrawable
+import java.util.concurrent.ConcurrentHashMap
 
 // UI cơ bản dùng chung toàn app: hằng số, màu, icon vector và các Drawable nhỏ.
 
@@ -203,3 +205,24 @@ class PillProgress(color: Int, private val strokePx: Float) : Drawable() {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
+
+/** Font Nunito biến thiên dùng chung cho hộp thoại và thông báo của Summit (có cache theo độ dày). */
+object SummitFonts {
+    private val cache = ConcurrentHashMap<Int, Typeface>()
+
+    fun nunito(context: Context, weight: Int): Typeface = cache.getOrPut(weight) {
+        val appContext = context.applicationContext ?: context
+        runCatching {
+            Typeface.Builder(appContext.assets, "home/fonts/welcome-nunito.ttf")
+                .setFontVariationSettings("'wght' $weight")
+                .setWeight(weight)
+                .build()
+        }.getOrNull() ?: Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), weight, false)
+    }
+
+    fun regular(context: Context): Typeface = nunito(context, 400)
+    fun medium(context: Context): Typeface = nunito(context, 500)
+    fun semiBold(context: Context): Typeface = nunito(context, 600)
+    fun bold(context: Context): Typeface = nunito(context, 700)
+}
+
