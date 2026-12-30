@@ -1492,7 +1492,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             isActivityDestroyed = { isActivityDestroyed || isLockUiActive() },
             isPopupShowing = { popup.isShowing }
         )
-        browserStartupTrace("Summit filter initialization") { AdBlocker.init(this) }
+        browserStartupTrace("Summit filter initialization") {
+            AdBlocker.init(this)
+            if (!PrivacyTrial.AVAILABLE && store.linkProtectionEnabled) TrackerBlocker.preload(this)
+        }
         val session = BrowserTabSession(handler, store) { LiveEventHub.removeForTab(it) }
         browserTabs = session
         browserStartupTrace("Summit restore tab session") {

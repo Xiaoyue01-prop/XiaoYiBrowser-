@@ -108,6 +108,7 @@ object AdBlocker {
 
     fun forget(view: WebView) {
         if (PrivacyTrial.AVAILABLE) PrivacyTrial.forget(view)
+        TrackerBlocker.forget(view)
         topSites.remove(view)
     }
 

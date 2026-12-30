@@ -33,7 +33,7 @@ class WebsitePermissionPolicyTest(unittest.TestCase):
 
     def test_dashboard_uses_existing_surfaces(self):
         ui = source("BrowserToolsController").split("fun showPrivacy()", 1)[1]
-        self.assertIn('listOf("Bảo mật", "Quyền website")', ui)
+        self.assertIn('listOf("Bảo mật", "Quyền website", "Ghi công")', ui)
         self.assertIn('listOf("Cho phép", "Hỏi lại", "Chặn")', ui)
         self.assertIn("sheet.showForm(anchor, origin, form)", ui)
         self.assertIn("SiteCapability.entries.forEach", ui)

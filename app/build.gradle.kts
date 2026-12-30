@@ -146,7 +146,6 @@ android {
         getByName("release").java.srcDir("src/withoutPrivacyTrial/java")
         if (privacyTrial) {
             getByName("debug").manifest.srcFile("src/privacyTrial/AndroidManifest.xml")
-            getByName("debug").assets.srcDir("src/privacyTrial/assets")
             getByName("androidTest").java.srcDir("src/privacyTrialAndroidTest/java")
             maybeCreate("testDebug").java.srcDir("src/privacyTrialTest/java")
         }

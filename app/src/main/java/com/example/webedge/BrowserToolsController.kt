@@ -402,10 +402,14 @@ class BrowserToolsController(
         val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val tabs = GlassSystem.SegmentedControl(
-            activity, density, isNight(), listOf("Bảo mật", "Quyền website"), 0,
+            activity, density, isNight(), listOf("Bảo mật", "Quyền website", "Ghi công"), 0,
             accent, muted, GlassSystem.createSegmentedTrack(PILL_RADIUS_DP, density, isNight())
         ) { index ->
-            if (index == 0) renderPrivacy(body) else renderPermissions(body)
+            when (index) {
+                0 -> renderPrivacy(body)
+                1 -> renderPermissions(body)
+                else -> renderAttribution(body)
+            }
             scroll.scrollTo(0, 0)
         }
         list.addView(tabs.view, LinearLayout.LayoutParams(-2, dp(48)).apply {
@@ -421,7 +425,8 @@ class BrowserToolsController(
             override fun run() {
                 if (!sheet.isShowing) return
                 val stats = AdBlocker.stats()
-                blockedSummary?.text = "${stats.blockedRequests} yêu cầu bị chặn · ${stats.uniqueHosts} máy chủ"
+                blockedSummary?.text = "${stats.blockedRequests} quảng cáo bị chặn · ${stats.uniqueHosts} máy chủ"
+                if (!PrivacyTrial.AVAILABLE) trackerBlockedSummary?.text = formatTrackerSummary()
                 if (PrivacyTrial.AVAILABLE) trialCounter?.text = PrivacyTrial.summary()
                 val youtubeStats = YouTubeAdBlocker.stats()
                 youtubeBlockedSummary?.text = "${youtubeStats.blockedRequests} yêu cầu quảng cáo YouTube bị chặn · ${youtubeStats.uniqueHosts} máy chủ"
@@ -434,6 +439,7 @@ class BrowserToolsController(
                 handler.removeCallbacks(refreshStats)
                 trialCounter = null
                 blockedSummary = null
+                trackerBlockedSummary = null
                 youtubeBlockedSummary = null
                 clearActiveToneUpdates()
             },
@@ -447,7 +453,18 @@ class BrowserToolsController(
 
     private var trialCounter: TextView? = null
     private var blockedSummary: TextView? = null
+    private var trackerBlockedSummary: TextView? = null
     private var youtubeBlockedSummary: TextView? = null
+
+    private fun formatTrackerSummary(): String {
+        val t = TrackerBlocker.stats()
+        return when {
+            !store.linkProtectionEnabled -> "Chặn theo dõi đang tắt"
+            t.failed -> "Không đọc được EasyPrivacy · đang dùng bộ lọc dự phòng"
+            t.loading -> "Đang tải bộ lọc EasyPrivacy trên máy…"
+            else -> "${t.blockedRequests} theo dõi bị chặn · ${t.uniqueHosts} máy chủ"
+        }
+    }
 
     private fun addAdaptiveSecurityCard(body: LinearLayout) {
         val security = card()
@@ -649,24 +666,31 @@ class BrowserToolsController(
         addAdaptiveSecurityCard(body)
         val stats = AdBlocker.stats()
         val statsCard = card()
-        statsCard.addView(InlineHelp.wrap(text("Bảo vệ trong phiên này", 14f, foreground, true), "Thống kê chặn", InlineHelp.text(activity, "Thống kê chặn chỉ phản ánh các request mà danh sách domain hiện tại nhận diện được; Summit chưa phân loại riêng toàn bộ tracker.")))
+        statsCard.addView(InlineHelp.wrap(text("Bảo vệ trong phiên này", 14f, foreground, true), "Thống kê chặn", InlineHelp.text(activity, "Đếm các yêu cầu quảng cáo và theo dõi (EasyPrivacy) bị chặn thực tế trong phiên hiện tại. Tab riêng tư không ghi nhận vào thống kê.")))
         blockedSummary = text(
-            "${stats.blockedRequests} yêu cầu bị chặn · ${stats.uniqueHosts} máy chủ",
+            "${stats.blockedRequests} quảng cáo bị chặn · ${stats.uniqueHosts} máy chủ",
             13f, muted
         ).apply { setPadding(0, dp(5), 0, 0) }
         statsCard.addView(blockedSummary)
+        trackerBlockedSummary = if (!PrivacyTrial.AVAILABLE && !isPrivateMode()) {
+            text(formatTrackerSummary(), 13f, muted).apply {
+                setPadding(0, dp(3), 0, 0)
+            }.also { statsCard.addView(it) }
+        } else null
         val trialSummary = if (PrivacyTrial.AVAILABLE && !isPrivateMode()) {
             text(PrivacyTrial.summary(), 12f, muted)
         } else null
         trialCounter = trialSummary
         val resetStats = actionButton("Đặt lại thống kê", muted, standalone = true) {
             AdBlocker.resetStats()
+            TrackerBlocker.resetStats()
             if (PrivacyTrial.AVAILABLE) {
                 PrivacyTrial.reset()
                 trialSummary?.text = PrivacyTrial.summary()
             }
             YouTubeAdBlocker.resetStats()
-            blockedSummary?.text = "0 yêu cầu bị chặn · 0 máy chủ"
+            blockedSummary?.text = "0 quảng cáo bị chặn · 0 máy chủ"
+            if (!PrivacyTrial.AVAILABLE) trackerBlockedSummary?.text = formatTrackerSummary()
             youtubeBlockedSummary?.text = "0 yêu cầu quảng cáo YouTube bị chặn · 0 máy chủ"
         }
         statsCard.addView(resetStats, sheetActionParams().apply { topMargin = dp(10) })
@@ -688,8 +712,34 @@ class BrowserToolsController(
             trial.addView(actionButton("Thử đóng proxy cục bộ", accent, standalone = true) {
                 PrivacyTrial.testProxy(activity)
             }, sheetActionParams().apply { topMargin = dp(10) })
-            body.addView(trial, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            body.addView(trial, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         }
+
+        val adSite = if (isPrivateMode()) null else AdBlocker.siteKey(currentUrl())
+        if (adSite != null) {
+            addSectionTitle(body, "Trang hiện tại")
+            val currentCard = card()
+            currentCard.addView(text(adSite, 13f, foreground, true))
+            val siteRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val siteTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            siteTexts.addView(text("Chặn trên trang này", 14f, foreground, true))
+            siteRow.addView(siteTexts, LinearLayout.LayoutParams(0, -2, 1f))
+            val siteSwitch = GlassSystem.GlassSwitch(activity, density, isNight(), accent, !store.isAdBlockDisabledFor(adSite)) { checked ->
+                store.setAdBlockDisabledFor(adSite, !checked)
+                runCatching { webView().reload() }
+                toast(if (checked) "Đã bật chặn trên $adSite" else "Đã tắt chặn trên $adSite")
+            }.apply { contentDescription = "Chặn quảng cáo và tracker trên trang này" }
+            activeToneUpdates += { dark -> siteSwitch.setTone(dark) }
+            siteRow.addView(siteSwitch, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+            currentCard.addView(InlineHelp.wrap(siteRow, "Chặn trên trang này", InlineHelp.text(activity, "Tắt nếu trang bị lỗi. Chỉ áp dụng cho $adSite và các trang con; trang sẽ tải lại.")))
+            body.addView(currentCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        }
+
+        addSectionTitle(body, "Mặc định mọi trang")
 
         val filterCard = card()
         val filterRow = LinearLayout(activity).apply {
@@ -697,8 +747,7 @@ class BrowserToolsController(
             gravity = Gravity.CENTER_VERTICAL
         }
         val filterTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        filterTexts.addView(text("Chặn quảng cáo theo danh sách", 14f, foreground, true))
-
+        filterTexts.addView(text("Chặn quảng cáo", 14f, foreground, true))
         filterRow.addView(filterTexts, LinearLayout.LayoutParams(0, -2, 1f))
         // Công tắc kiểu iOS 26 (thon dài, viên gạt kính): xem GlassSystem.GlassSwitch.
         val enabled = GlassSystem.GlassSwitch(activity, density, isNight(), accent, store.adBlockEnabled) { checked ->
@@ -707,11 +756,34 @@ class BrowserToolsController(
                 else "document.getElementById('__adblock_hide')?.remove();"
             runCatching { webView().evaluateJavascript(js, null) }
             toast(if (checked) "Đã bật chặn quảng cáo" else "Đã tắt chặn quảng cáo")
-        }.apply { contentDescription = "Chặn quảng cáo theo danh sách" }
+        }.apply { contentDescription = "Chặn quảng cáo" }
         activeToneUpdates += { dark -> enabled.setTone(dark) }
         filterRow.addView(enabled, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-        filterCard.addView(InlineHelp.wrap(filterRow, "Chặn quảng cáo theo danh sách", InlineHelp.text(activity, "Chỉ đếm các request bị bộ lọc Summit chặn thực tế.")))
+        filterCard.addView(InlineHelp.wrap(filterRow, "Chặn quảng cáo", InlineHelp.text(activity, "Chặn miền quảng cáo theo danh sách EasyList rút gọn và ẩn khung quảng cáo trên trang.")))
         body.addView(filterCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        val trackerCard = card()
+        val trackerRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val trackerTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        trackerTexts.addView(text("Chặn theo dõi", 14f, foreground, true))
+        trackerTexts.addView(
+            text("EasyPrivacy · Gỡ mã theo dõi link", 11f, muted)
+                .apply { setPadding(0, dp(4), 0, 0) }
+        )
+        trackerRow.addView(trackerTexts, LinearLayout.LayoutParams(0, -2, 1f))
+        val trackerEnabled = GlassSystem.GlassSwitch(activity, density, isNight(), accent, store.linkProtectionEnabled) { checked ->
+            store.linkProtectionEnabled = checked
+            if (checked && !PrivacyTrial.AVAILABLE) TrackerBlocker.preload(activity)
+            if (!PrivacyTrial.AVAILABLE) trackerBlockedSummary?.text = formatTrackerSummary()
+            toast(if (checked) "Đã bật chặn theo dõi" else "Đã tắt chặn theo dõi")
+        }.apply { contentDescription = "Chặn theo dõi" }
+        activeToneUpdates += { dark -> trackerEnabled.setTone(dark) }
+        trackerRow.addView(trackerEnabled, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+        trackerCard.addView(InlineHelp.wrap(trackerRow, "Chặn theo dõi", InlineHelp.text(activity, "Chặn tài nguyên theo dõi bên thứ ba bằng bộ quy tắc EasyPrivacy (chạy cục bộ) và gỡ mã theo dõi click (fbclid, gclid...) khi mở link. Giữ nguyên tham số UTM.")))
+        body.addView(trackerCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
         val youtubeCard = card()
         val youtubeRow = LinearLayout(activity).apply {
@@ -738,48 +810,7 @@ class BrowserToolsController(
         activeToneUpdates += { dark -> youtubeEnabled.setTone(dark) }
         youtubeRow.addView(youtubeEnabled, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
         youtubeCard.addView(InlineHelp.wrap(youtubeRow, "YouTube AdBlock", InlineHelp.text(activity, "Ẩn thẻ quảng cáo, lọc dữ liệu quảng cáo của trình phát và tự nhấn Bỏ qua khi nút xuất hiện.")))
-        body.addView(youtubeCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-
-        val linkCard = card()
-        val linkRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val linkTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        linkTexts.addView(text("Bảo vệ theo dõi link", 14f, foreground, true))
-
-        linkRow.addView(linkTexts, LinearLayout.LayoutParams(0, -2, 1f))
-        val linkEnabled = GlassSystem.GlassSwitch(activity, density, isNight(), accent, store.linkProtectionEnabled) { checked ->
-            store.linkProtectionEnabled = checked
-            toast(if (checked) "Đã bật bảo vệ theo dõi link" else "Đã tắt bảo vệ theo dõi link")
-        }.apply { contentDescription = "Bảo vệ theo dõi link" }
-        activeToneUpdates += { dark -> linkEnabled.setTone(dark) }
-        linkRow.addView(linkEnabled, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-        linkCard.addView(InlineHelp.wrap(linkRow, "Bảo vệ theo dõi link", InlineHelp.text(activity, "Gỡ mã theo dõi click (fbclid, gclid...) khi bấm link sang trang khác. Giữ nguyên tham số UTM.")))
-        body.addView(linkCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
-
-        val adSite = if (isPrivateMode()) null else AdBlocker.siteKey(currentUrl())
-        if (adSite != null) {
-            val currentCard = card()
-            currentCard.addView(text(adSite, 13f, foreground, true))
-            val siteRow = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(4), 0, dp(8))
-            }
-            val siteTexts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            siteTexts.addView(text("Chặn quảng cáo và tracker trên trang này", 13f, foreground, true))
-            siteRow.addView(siteTexts, LinearLayout.LayoutParams(0, -2, 1f))
-            val siteSwitch = GlassSystem.GlassSwitch(activity, density, isNight(), accent, !store.isAdBlockDisabledFor(adSite)) { checked ->
-                store.setAdBlockDisabledFor(adSite, !checked)
-                runCatching { webView().reload() }
-                toast(if (checked) "Đã bật chặn trên $adSite" else "Đã tắt chặn trên $adSite")
-            }.apply { contentDescription = "Chặn quảng cáo và tracker trên trang này" }
-            activeToneUpdates += { dark -> siteSwitch.setTone(dark) }
-            siteRow.addView(siteSwitch, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-            currentCard.addView(InlineHelp.wrap(siteRow, "Chặn quảng cáo trên trang này", InlineHelp.text(activity, "Tắt nếu trang bị lỗi. Áp dụng cho $adSite và các trang con; trang sẽ tải lại.")))
-            body.addView(currentCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        }
+        body.addView(youtubeCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
         addSectionTitle(body, "Dữ liệu website")
         val dataCard = card()
@@ -963,6 +994,52 @@ class BrowserToolsController(
             }
         })
         if (!sheet.showForm(anchor, origin, form)) toast("Không đủ chỗ mở menu. Hãy kéo bảng lên.")
+    }
+
+    private fun renderAttribution(body: LinearLayout) {
+        activeToneUpdates.clear()
+        body.removeAllViews()
+        blockedSummary = null
+        trackerBlockedSummary = null
+        trialCounter = null
+        youtubeBlockedSummary = null
+
+        addSectionTitle(body, "Nguồn dữ liệu bảo vệ")
+
+        fun creditCard(title: String, author: String, summary: String, license: String) {
+            val item = card()
+            item.addView(text(title, 14f, foreground, true))
+            item.addView(text(author, 12f, accent).apply { setPadding(0, dp(3), 0, 0) })
+            item.addView(text(summary, 12f, muted).apply { setPadding(0, dp(6), 0, 0) })
+            item.addView(text("Giấy phép: $license", 11.5f, muted).apply { setPadding(0, dp(5), 0, 0) })
+            body.addView(item, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+
+        creditCard(
+            title = "EasyPrivacy",
+            author = "The EasyList authors · easylist.to",
+            summary = "Bộ quy tắc chặn tài nguyên theo dõi bên thứ ba (53.202 quy tắc đã chuẩn hóa, chạy hoàn toàn cục bộ trên thiết bị, không gửi lịch sử hay URL ra ngoài).",
+            license = "CC BY-SA 3.0 Unported"
+        )
+        creditCard(
+            title = "EasyList",
+            author = "The EasyList authors · easylist.to",
+            summary = "Cơ sở cho danh sách tên miền quảng cáo rút gọn (adblock_domains.txt) giúp chặn các mạng quảng cáo phổ biến.",
+            license = "GPL v3 / CC BY-SA 3.0"
+        )
+        creditCard(
+            title = "Public Suffix List (PSL)",
+            author = "Mozilla Foundation & cộng đồng · publicsuffix.org",
+            summary = "Xác định ranh giới tên miền cùng trang và bên thứ ba để áp dụng ngoại lệ chính xác, hạn chế chặn nhầm tính năng của website.",
+            license = "MPL 2.0"
+        )
+
+        addSectionTitle(body, "Thông báo bản quyền EasyPrivacy")
+        val noticeCard = card()
+        noticeCard.addView(text(TrackerBlocker.readNotice(activity), 11.5f, muted).apply {
+            setTextIsSelectable(true)
+        })
+        body.addView(noticeCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
     private fun permissionLabel(state: PermissionState): String = when (state) {

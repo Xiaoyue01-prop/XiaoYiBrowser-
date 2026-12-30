@@ -80,7 +80,7 @@ jobs:
           grep -F "package: name='com.example.webedge.privacytrial'" "$RUNNER_TEMP/manifest.txt"
           unzip -p "$apk" assets/easyprivacy.txt > "$RUNNER_TEMP/list"
           echo "a09f6a6d456451372d8aafabf3b1e51626709bfdec5408de5af1e77805efb962  $RUNNER_TEMP/list" | sha256sum -c -
-          unzip -p "$apk" assets/EASYPRIVACY-NOTICE.txt | cmp - app/src/privacyTrial/assets/EASYPRIVACY-NOTICE.txt
+          unzip -p "$apk" assets/EASYPRIVACY-NOTICE.txt | cmp - app/src/main/assets/EASYPRIVACY-NOTICE.txt
           cp "$apk" Summit-Privacy-Trial.apk
       - name: Exercise real WebView on Android 16 offline
         timeout-minutes: 12

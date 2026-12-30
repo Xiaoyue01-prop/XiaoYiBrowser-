@@ -7,7 +7,7 @@ import org.junit.Test
 class PrivacyTrialTest {
     private val rules by lazy {
         val file = sequenceOf(File("src"), File("app/src"))
-            .map { it.resolve("privacyTrial/assets/easyprivacy.txt") }.first { it.isFile }
+            .map { it.resolve("main/assets/easyprivacy.txt") }.first { it.isFile }
         PrivacyEngine(file.inputStream())
     }
 
