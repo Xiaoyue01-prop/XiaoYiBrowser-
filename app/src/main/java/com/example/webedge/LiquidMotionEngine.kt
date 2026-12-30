@@ -7,6 +7,8 @@ import android.graphics.RectF
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.OneShotPreDrawListener
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -609,11 +611,19 @@ internal object LiquidMotionEngine {
                     boundsOnScreen(view)?.let { target ->
                         val safe = Rect()
                         view.getWindowVisibleDisplayFrame(safe)
-                        val fromTop = target.centerY() < safe.centerY()
+                        val rootInsets = ViewCompat.getRootWindowInsets(view)
+                        val sys = rootInsets?.getInsets(
+                            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                        )
+                        val imeBottom = rootInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+                        val rootBounds = boundsOnScreen(view.rootView)
+                        val safeTop = (rootBounds?.top ?: safe.top.toFloat()) + (sys?.top ?: 0)
+                        val safeBottom = (rootBounds?.bottom ?: safe.bottom.toFloat()) - maxOf(sys?.bottom ?: 0, imeBottom)
+                        val fromTop = target.centerY() < (safeTop + safeBottom) * 0.5f
                         val halfW = minOf(14f * d, target.width() * 0.25f)
                         val halfH = minOf(9f * d, target.height() * 0.25f)
                         val cx = target.centerX()
-                        val cy = if (fromTop) safe.top.toFloat() else safe.bottom.toFloat()
+                        val cy = if (fromTop) safeTop + halfH else safeBottom - halfH
                         RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
                     }
                 } else null
