@@ -112,8 +112,9 @@ class BrowserBottomSheet(
         if (activity.isFinishing || activity.isDestroyed || !BrowserLockPolicy.allowBrowserWindow(activity)) return
         dismiss(immediate = true)
 
-        // Native sheet surfaces follow the active webpage palette, not Android's system theme.
-        val night = GlassSystem.isDarkPage()
+        // Native menu sheets follow the app's light/dark theme, not the underlying webpage tone.
+        val night = GlassSystem.appDarkTheme
+        GlassSystem.freezeSheetTone(this, night)
         val textColor = GlassSystem.pagePrimaryText(Color.WHITE)
         val grabberColor = GlassSystem.pageSheetGrabberColor()
 
@@ -463,6 +464,7 @@ class BrowserBottomSheet(
                 releaseSurfaceGlass()
                 GlassSystem.removePageToneObserver(windowRoot)
                 GlassSystem.unbindForegroundRoot(windowRoot)
+                GlassSystem.releaseSheetTone(this)
                 // Hủy hộp thoại CỦA SHEET NÀY, không đọc field chung (có thể đã là sheet mới).
                 gd.cancelAll()
                 navigation.dispose()

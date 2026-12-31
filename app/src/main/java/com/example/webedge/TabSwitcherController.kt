@@ -336,7 +336,7 @@ class TabSwitcherController(
             isNight = dark,
             labels = listOf("${tabManager.count()} tab", "Riêng tư"),
             initialIndex = if (tabManager.isPrivateMode) 1 else 0,
-            selectedColor = if (dark) Color.WHITE else Color.BLACK,
+            selectedColor = Theme.safariButtonBlue(dark),
             normalColor = if (dark) Color.argb(190, 236, 237, 242) else Color.argb(150, 60, 60, 67),
             trackFill = roundedDrawable(dp(24).toFloat(), if (dark) Color.argb(94, 36, 38, 44) else Color.argb(118, 255, 255, 255)),
             backdrop = backdrop,
@@ -363,10 +363,13 @@ class TabSwitcherController(
         // Otherwise its global layout listener can recolor card text under a fixed background.
         GlassSystem.freezeMenuTabsTone(this, menuDark)
         onOverlayOpened()
+        var modeToneSampler: PillBackdropSampler? = null
         var overlayRestored = false
         fun restoreOverlayState() {
             if (overlayRestored) return
             overlayRestored = true
+            modeToneSampler?.destroy()
+            modeToneSampler = null
             GlassSystem.releaseMenuTabsTone(this)
             onOverlayClosed()
         }
@@ -1931,6 +1934,7 @@ class TabSwitcherController(
                 updateGroupPill()
                 countLabel?.text = "${tabManager.count()} tab"
                 renderCards()
+                modeToneSampler?.reset()
             }
             changed
         }
@@ -1957,6 +1961,19 @@ class TabSwitcherController(
             setMargins(dp(8), 0, dp(4), 0)
         })
         root.addView(bottomBar)
+        modeToneSampler = PillBackdropSampler(
+            window = activity.window,
+            toolbar = bottomBar,
+            pill = countPill,
+            activePage = { cardsTarget },
+            pillIsAbsorbed = { false },
+            menuCard = { null },
+            needsInitialTone = { true },
+            drawHost = cardsTarget,
+            onToneChanged = { dark ->
+                if (!closing) modeControl?.applyPageTone(dark, selectedTextColor = Theme.safariButtonBlue(dark))
+            }
+        )
 
         val statusController = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
         previousLightStatusBars = statusController.isAppearanceLightStatusBars
@@ -1972,7 +1989,7 @@ class TabSwitcherController(
             val primary = GlassSystem.pagePrimaryText(if (dark) Color.BLACK else Color.WHITE)
             GlassSystem.setGlassTextPalette(groupText)
             searchPill.applyIconColor(primary)
-            modeControl?.applyPageTone(dark)
+            modeControl?.applyPageTone(dark, selectedTextColor = Theme.safariButtonBlue(dark))
             val addFill = GlassSystem.tabAddButtonFillColor(if (dark) Color.BLACK else Color.WHITE)
             val addStroke = GlassSystem.tabAddButtonStrokeColor(if (dark) Color.BLACK else Color.WHITE)
             (addButton.background as? GradientDrawable)?.apply {

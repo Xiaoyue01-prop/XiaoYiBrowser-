@@ -128,13 +128,15 @@ internal class MenuController(
 
     private val browserTools by lazy(LazyThreadSafetyMode.NONE, createBrowserTools)
 
+    private val sheetDark: () -> Boolean = { GlassSystem.appDarkTheme }
+
     /** Lịch sử / Dấu trang dạng bottom sheet nền đặc (vuốt dòng sang trái để xóa / xem tùy chọn). */
     private val entrySheet by lazy(LazyThreadSafetyMode.NONE) {
         EntryListSheet(
             activity = activity,
             store = store,
             density = d,
-            isNight = isNight,
+            isNight = sheetDark,
             fgColor = fg,
             accent = accent,
             toast = host::toast,
@@ -144,13 +146,13 @@ internal class MenuController(
     }
 
     private val notifyMeSheet by lazy(LazyThreadSafetyMode.NONE) {
-        NotifyMeSheetController(activity, d, isNight, fg, accent,
+        NotifyMeSheetController(activity, d, sheetDark, fg, accent,
             isPrivate = { host.isPrivateMode || host.activeWebViewPrivate == true },
             toast = host::toast, webView = { host.web }, openInNewTab = host::openInNewTab)
     }
 
     private val echoSheetDelegate = lazy(LazyThreadSafetyMode.NONE) {
-        EchoHistorySheet(activity, store, d, isNight, fg, accent, ::canOpenEcho, host::openInNewTab)
+        EchoHistorySheet(activity, store, d, sheetDark, fg, accent, ::canOpenEcho, host::openInNewTab)
     }
     private val echoSheet by echoSheetDelegate
 
@@ -168,7 +170,7 @@ internal class MenuController(
         FootballSheetController(
             activity = activity,
             density = d,
-            isNight = isNight,
+            isNight = sheetDark,
             foreground = fg,
             accent = accent,
             toast = host::toast
@@ -176,7 +178,7 @@ internal class MenuController(
     }
 
     private val linguaSheet by lazy(LazyThreadSafetyMode.NONE) {
-        LinguaSenseSheetController(activity, d, isNight, fg, accent,
+        LinguaSenseSheetController(activity, d, sheetDark, fg, accent,
             isPrivate = { host.isPrivateMode || host.activeWebViewPrivate != false })
     }
 
@@ -2038,6 +2040,7 @@ internal class MenuController(
 
         addSwitchRow("Chế độ tối", store.webDarkMode, detail = "Chỉ những web có giao diện tối mới đổi màu; web khác giữ nguyên để không bị đen chữ trên nền đen.") { enabled ->
             store.webDarkMode = enabled
+            GlassSystem.setAppDarkTheme(enabled)
             // Chờ công tắc nảy xong rồi mới dựng lại WebView (việc này nặng và tải lại trang).
             root.postDelayed({ host.setWebDarkMode(enabled) }, 320L)
             host.toast(if (enabled) "Đã bật chế độ tối, trang sẽ tải lại" else "Đã tắt chế độ tối, trang sẽ tải lại")

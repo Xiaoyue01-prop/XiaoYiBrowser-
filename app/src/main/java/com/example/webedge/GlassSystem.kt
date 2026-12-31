@@ -101,6 +101,34 @@ object GlassSystem {
     }
     private val foregroundObservers = java.util.WeakHashMap<View, ViewTreeObserver.OnGlobalLayoutListener>()
 
+    // App-level light/dark preference (Store.webDarkMode) used by MenuTabs and menu bottom sheets.
+    var appDarkTheme: Boolean = false
+        private set
+
+    private val sheetToneOwners = ArrayList<Any>()
+    private var sheetTone: Int? = null
+
+    internal fun setAppDarkTheme(dark: Boolean) {
+        appDarkTheme = dark
+        if (sheetToneOwners.isNotEmpty()) {
+            sheetTone = if (dark) Color.BLACK else Color.WHITE
+            updateResolvedTone(animate = true)
+        }
+    }
+
+    internal fun freezeSheetTone(owner: Any, dark: Boolean) {
+        sheetToneOwners.removeAll { it === owner }
+        sheetToneOwners.add(owner)
+        sheetTone = if (dark) Color.BLACK else Color.WHITE
+        updateResolvedTone(animate = false)
+    }
+
+    internal fun releaseSheetTone(owner: Any, animate: Boolean = true) {
+        if (!sheetToneOwners.removeAll { it === owner }) return
+        sheetTone = if (sheetToneOwners.isEmpty()) null else if (appDarkTheme) Color.BLACK else Color.WHITE
+        updateResolvedTone(animate)
+    }
+
     // MenuTabs owns the visible native palette until its overlay detaches. Keep receiving
     // the underlying document/pill reports so the latest page tone is restored on exit.
     private var menuTabsToneOwner: Any? = null
@@ -216,17 +244,18 @@ object GlassSystem {
     private fun updateResolvedTone(animate: Boolean) {
         val tone = menuTabsTone ?: toneOverride ?: pillBackdropDark?.let { if (it) Color.BLACK else Color.WHITE }
             ?: requestedPageBackground
-        val pageToneChanged = pageBackgroundColor != tone
-        pageBackgroundColor = tone
+        val resolved = sheetTone ?: tone
+        val pageToneChanged = pageBackgroundColor != resolved
+        pageBackgroundColor = resolved
         if (pageToneChanged) {
             pageToneObservers.values.toList().forEach { observer ->
-                runCatching { observer(tone) }
+                runCatching { observer(resolved) }
             }
         }
         // Page logic/opaque chrome still receive the target immediately. Glass foreground
         // is discovered here (and on layout), not by walking the decor tree every frame.
-        foregroundRoots.keys.toList().forEach { root -> applyForegroundContrast(root, tone) }
-        transitionMaterial(if (isDarkPage(tone)) 1f else 0f, animate)
+        foregroundRoots.keys.toList().forEach { root -> applyForegroundContrast(root, resolved) }
+        transitionMaterial(if (isDarkPage(resolved)) 1f else 0f, animate)
     }
 
     private fun transitionMaterial(target: Float, animate: Boolean) {

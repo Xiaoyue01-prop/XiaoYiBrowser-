@@ -1041,7 +1041,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         webStorage = { privateProfileManager.webStorageFor(web, tabManager.getForWebView(web)?.isPrivate == true) },
         isPrivateMode = { tabManager.isPrivateMode || tabManager.getForWebView(web)?.isPrivate != false },
         density = density,
-        isNight = { GlassSystem.isDarkPage() },
+        isNight = { store.webDarkMode },
         foreground = foreground,
         accent = accent,
         toast = ::toast
@@ -1479,6 +1479,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         WebMediaHub.bindRunner(mediaScriptRunner)
 
         store = browserStartupTrace("Summit open Store") { Store.get(this) }
+        GlassSystem.setAppDarkTheme(store.webDarkMode)
         // Nền khởi động theo "Chế độ tối" của app, tránh nháy trắng trước khi trang chủ vẽ xong.
         window.setBackgroundDrawable(ColorDrawable(if (store.webDarkMode) 0xFF141416.toInt() else Color.WHITE))
         firstRunPermissions = FirstRunPermissions(this, store)
@@ -1977,7 +1978,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             tabManager = tabManager,
             store = store,
             hostRoot = root,
-            isNight = { GlassSystem.isDarkPage() },
+            isNight = { store.webDarkMode },
             accentColor = accent,
             captureActiveTab = { captureActiveTabForGrid() },
             onActivateTab = ::activateTab,
@@ -2751,6 +2752,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
      * (mở lại sẽ tải từ URL cũ), tab đang xem được dựng lại ngay và tải lại trang hiện tại.
      */
     private fun rebuildWebViewsForDarkMode() {
+        GlassSystem.setAppDarkTheme(store.webDarkMode)
         if (!::web.isInitialized) return
         invalidateThumbnailReuseDisplay()
         val active = tabManager.getActive() ?: return
