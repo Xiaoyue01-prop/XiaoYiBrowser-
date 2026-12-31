@@ -2,7 +2,7 @@
 (() => {
   const clean = (s,n) => String(s || '').replace(/\s+/g,' ').trim().slice(0,n);
   const release = /^(?:chương|chapter|chap|tập|episode|ep\.?|第)\s*\d/i;
-  const bareNum = /^\d{1,5}(?:[.,]\d{1,3})?$/;
+  const bareNum = /^(\d{1,5}(?:[.,]\d{1,3})?)(?:\s+(?:full|end|mới|moi|new|hd|4k|vietsub|raw|final))?$/i;
   const epPath = /(?:^|[\/_-])(?:tap|episode|ep)[_-]?\d+(?:[.,-]\d+)?(?:$|[\/_.-])/i;
   const chapPath = /(?:^|[\/_-])(?:chuong|chapter|chap)[_-]?\d+(?:[.,-]\d+)?(?:$|[\/_.-])/i;
   const resolveLabel = (raw, titleAttr, href) => {
@@ -10,11 +10,12 @@
     if (release.test(norm)) return raw;
     const t = clean(titleAttr, 120);
     if (t && release.test(t.normalize('NFKC'))) return t;
-    if (bareNum.test(norm)) {
+    const bm = norm.match(bareNum);
+    if (bm) {
       let path = '';
       try { path = new URL(href).pathname; } catch {}
-      if (epPath.test(path)) return 'Tập ' + norm;
-      if (chapPath.test(path)) return 'Chương ' + norm;
+      if (epPath.test(path)) return 'Tập ' + bm[1];
+      if (chapPath.test(path)) return 'Chương ' + bm[1];
     }
     return '';
   };
@@ -23,8 +24,22 @@
     const u=new URL(raw,location.href); if(u.protocol!=='https:'||u.origin!==location.origin||u.username||u.password||u.search||u.href.length>1000)return null;
     u.hash=''; return u.href;
   }catch{return null}};
+  const isVisible = el => {
+    if (!el) return false;
+    if (el.hidden || el.getAttribute?.('aria-hidden') === 'true') return false;
+    if (typeof getComputedStyle === 'function' && typeof el.getBoundingClientRect === 'function') {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return false;
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const st = getComputedStyle(n);
+        if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+      }
+    }
+    return true;
+  };
   const url=safeURL(location.href);
-  if(!url || document.querySelector('input[type="password"]'))return {error:'private_or_unsupported_page'};
+  const pwNodes = Array.from(document.querySelectorAll('input[type="password"]'));
+  if(!url || pwNodes.some(isVisible))return {error:'private_or_unsupported_page'};
   const groups=new Map();
   for(const a of Array.from(document.querySelectorAll('a[href]')).slice(0,3000)){
     const link=safeURL(a.getAttribute('href'));

@@ -48,10 +48,11 @@ function linkNumber(label,kind,url='') {
   if(kind==='chapter'&&/集/.test(s)||kind==='episode'&&/章/.test(s))return null;
   const n=Number(m[1].replace(',','.'));return Number.isFinite(n)?n:null;
  }
- if(/^\d{1,5}(?:[.,]\d{1,3})?$/.test(s)&&url){
+ const bm=s.match(/^(\d{1,5}(?:[.,]\d{1,3})?)(?:\s+(?:full|end|mới|moi|new|hd|4k|vietsub|raw|final))?$/iu);
+ if(bm&&url){
   let path=''; try{path=new URL(url).pathname;}catch{}
   const pathRe=kind==='chapter'?/(?:^|[\/_-])(?:chuong|chapter|chap)[_-]?\d+(?:[.,-]\d+)?(?:$|[\/_.-])/i:/(?:^|[\/_-])(?:tap|episode|ep)[_-]?\d+(?:[.,-]\d+)?(?:$|[\/_.-])/i;
-  if(pathRe.test(path)){const n=Number(s.replace(',','.'));return Number.isFinite(n)?n:null;}
+  if(pathRe.test(path)){const n=Number(bm[1].replace(',','.'));return Number.isFinite(n)?n:null;}
  }
  return null;
 }

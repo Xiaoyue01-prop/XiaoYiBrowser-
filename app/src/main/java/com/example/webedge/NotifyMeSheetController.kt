@@ -307,7 +307,13 @@ internal class NotifyMeSheetController(
                 if (!sourceOK()) return@network
                 val payload = runCatching { JSONTokener(raw ?: "null").nextValue() as JSONObject }.getOrNull()
                 if (payload == null || payload.has("error") || payload.optString("url") != d.url || !payload.has("groups")) {
-                    toast("Không tìm thấy danh sách tập/chương công khai phù hợp"); return@network
+                    val reason = when {
+                        payload == null -> "Không đọc được cấu trúc trang này"
+                        payload.optString("error") == "private_or_unsupported_page" -> "Trang có biểu mẫu đăng nhập hoặc không hỗ trợ theo dõi công khai"
+                        payload.optString("url") != d.url -> "Trang vừa đổi địa chỉ, hãy mở lại Notify Me"
+                        else -> "Không tìm thấy danh sách tập/chương công khai phù hợp"
+                    }
+                    toast(reason); return@network
                 }
                 if (payload.toString().toByteArray(Charsets.UTF_8).size > 16000) {
                     toast("Dữ liệu nhận diện quá lớn, bản thử này chưa hỗ trợ trang đó"); return@network
