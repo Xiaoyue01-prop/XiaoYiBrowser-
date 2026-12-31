@@ -7,6 +7,9 @@ function(sel){
       ||!!document.querySelector('#challenge-form,#cf-challenge-running,.cf-turnstile,iframe[src*="challenges.cloudflare.com"]');
     if(challenge)return JSON.stringify({s:'challenge'});
     var release=/^(?:chương|chapter|chap|tập|episode|ep\.?|第)\s*\d/i;
+    var bareNum=/^\d{1,5}(?:[.,]\d{1,3})?$/;
+    var epPath=/(?:^|[\/_-])(?:tap|episode|ep)[_-]?\d+(?:[.,-]\d+)?(?:$|[\/_.-])/i;
+    var chapPath=/(?:^|[\/_-])(?:chuong|chapter|chap)[_-]?\d+(?:[.,-]\d+)?(?:$|[\/_.-])/i;
     var num=function(l){var m=l.normalize('NFKC').match(/\d+(?:[.,]\d+)?/);return m?Number(m[0].replace(',','.')):0;};
     var nodes=document.querySelectorAll(sel),seen={},out=[];
     for(var i=0;i<nodes.length&&i<3000;i++){
@@ -17,8 +20,19 @@ function(sel){
       u.hash='';
       var key=u.href;
       if(seen[key])continue;
-      var label=(a.textContent||'').replace(/\s+/g,' ').trim();
-      if(!release.test(label.normalize('NFKC')))continue;
+      var raw=(a.textContent||'').replace(/\s+/g,' ').trim();
+      var norm=raw.normalize('NFKC');
+      var label='';
+      if(release.test(norm)){label=raw;}
+      else{
+        var t=(a.getAttribute&&a.getAttribute('title')||'').replace(/\s+/g,' ').trim();
+        if(t&&release.test(t.normalize('NFKC'))){label=t;}
+        else if(bareNum.test(norm)){
+          if(epPath.test(u.pathname))label='Tập '+norm;
+          else if(chapPath.test(u.pathname))label='Chương '+norm;
+        }
+      }
+      if(!label)continue;
       seen[key]=1;
       out.push({label:label.slice(0,80),url:key});
     }

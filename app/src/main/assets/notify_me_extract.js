@@ -2,6 +2,22 @@
 (() => {
   const clean = (s,n) => String(s || '').replace(/\s+/g,' ').trim().slice(0,n);
   const release = /^(?:chương|chapter|chap|tập|episode|ep\.?|第)\s*\d/i;
+  const bareNum = /^\d{1,5}(?:[.,]\d{1,3})?$/;
+  const epPath = /(?:^|[\/_-])(?:tap|episode|ep)[_-]?\d+(?:[.,-]\d+)?(?:$|[\/_.-])/i;
+  const chapPath = /(?:^|[\/_-])(?:chuong|chapter|chap)[_-]?\d+(?:[.,-]\d+)?(?:$|[\/_.-])/i;
+  const resolveLabel = (raw, titleAttr, href) => {
+    const norm = raw.normalize('NFKC');
+    if (release.test(norm)) return raw;
+    const t = clean(titleAttr, 120);
+    if (t && release.test(t.normalize('NFKC'))) return t;
+    if (bareNum.test(norm)) {
+      let path = '';
+      try { path = new URL(href).pathname; } catch {}
+      if (epPath.test(path)) return 'Tập ' + norm;
+      if (chapPath.test(path)) return 'Chương ' + norm;
+    }
+    return '';
+  };
   const safeName = /^[a-zA-Z_][\w-]{0,59}$/;
   const safeURL = raw => {try {
     const u=new URL(raw,location.href); if(u.protocol!=='https:'||u.origin!==location.origin||u.username||u.password||u.search||u.href.length>1000)return null;
@@ -11,8 +27,10 @@
   if(!url || document.querySelector('input[type="password"]'))return {error:'private_or_unsupported_page'};
   const groups=new Map();
   for(const a of Array.from(document.querySelectorAll('a[href]')).slice(0,3000)){
-    const label=clean(a.textContent,120), link=safeURL(a.getAttribute('href'));
-    if(!release.test(label.normalize('NFKC'))||!link||link===url)continue;
+    const link=safeURL(a.getAttribute('href'));
+    if(!link||link===url)continue;
+    const label=resolveLabel(clean(a.textContent,120), a.getAttribute('title'), link);
+    if(!label)continue;
     const selectors=new Set();
     for(const c of Array.from(a.classList).filter(x=>safeName.test(x)).slice(0,3))selectors.add('a.'+c);
     let parent=a.parentElement;

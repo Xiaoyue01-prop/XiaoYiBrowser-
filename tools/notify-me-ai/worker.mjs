@@ -39,17 +39,25 @@ function allowedURL(raw,env,base) {
     INTERNAL_SUFFIXES.some(s=>host===s||host.endsWith('.'+s))||u.href.length>1000)fail(400,'url_not_allowed');
  u.hash='';return u.href;
 }
-function linkNumber(label,kind) {
+function linkNumber(label,kind,url='') {
  // V1 only single-series monotonically numbered releases, not seasons or volumes.
  const s=text(label,120).normalize('NFKC');
  const re=kind==='chapter'?/^(?:chương|chapter|chap|第)\s*(\d{1,7}(?:[.,]\d{1,3})?)\s*(?:章|話|话)?(?:\s|$|[:：–—-])/iu:/^(?:tập|episode|ep\.?|第)\s*(\d{1,7}(?:[.,]\d{1,3})?)\s*(?:集|話|话)?(?:\s|$|[:：–—-])/iu;
- const m=s.match(re); if(!m)return null;
- if(kind==='chapter'&&/集/.test(s)||kind==='episode'&&/章/.test(s))return null;
- const n=Number(m[1].replace(',','.'));return Number.isFinite(n)?n:null;
+ const m=s.match(re);
+ if(m){
+  if(kind==='chapter'&&/集/.test(s)||kind==='episode'&&/章/.test(s))return null;
+  const n=Number(m[1].replace(',','.'));return Number.isFinite(n)?n:null;
+ }
+ if(/^\d{1,5}(?:[.,]\d{1,3})?$/.test(s)&&url){
+  let path=''; try{path=new URL(url).pathname;}catch{}
+  const pathRe=kind==='chapter'?/(?:^|[\/_-])(?:chuong|chapter|chap)[_-]?\d+(?:[.,-]\d+)?(?:$|[\/_.-])/i:/(?:^|[\/_-])(?:tap|episode|ep)[_-]?\d+(?:[.,-]\d+)?(?:$|[\/_.-])/i;
+  if(pathRe.test(path)){const n=Number(s.replace(',','.'));return Number.isFinite(n)?n:null;}
+ }
+ return null;
 }
 function latest(links,kind,base,env) {
  let best=null; const origin=new URL(base).origin;
- for(const l of links) {if(!l||typeof l!=='object')continue;const n=linkNumber(l.label,kind); if(n===null)continue; let u;try{u=allowedURL(l.url,env,base)}catch{continue} if(new URL(u).origin!==origin||u===base)continue; if(!best||n>best.number)best={number:n,url:u};}
+ for(const l of links) {if(!l||typeof l!=='object')continue;let u;try{u=allowedURL(l.url,env,base)}catch{continue} if(new URL(u).origin!==origin||u===base)continue; const n=linkNumber(l.label,kind,u); if(n===null)continue; if(!best||n>best.number)best={number:n,url:u};}
  return best;
 }
 // Opaque refresh authority and signed access tokens share a revocable D1 session.
