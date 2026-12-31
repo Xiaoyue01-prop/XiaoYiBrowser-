@@ -830,8 +830,19 @@ class OrbMenuController internal constructor(
         if (isExpanded) collapse() else expand()
     }
 
+    private val collapseCatch = Runnable {
+        if (isExpanded || !isAvailable() || isAbsorbed || isCompacted || liveCard != null) return@Runnable
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return@Runnable
+        // Nếu người dùng bấm trực tiếp vào nút chính thì chính cú nhả tay (PRESS_RELEASE) đã đang nảy rồi.
+        if (mainBtn.scaleX > 1.06f) return@Runnable
+        val spec = AnimationSystem.SpringSpec(0.40f, 0.48f)
+        AnimationSystem.spring(mainBtn, DynamicAnimation.SCALE_X, 1f, spec, velocity = 3.8f)
+        AnimationSystem.spring(mainBtn, DynamicAnimation.SCALE_Y, 1f, spec, velocity = 3.8f)
+    }
+
     private fun expand() {
         if (!isAvailable()) return
+        mainBtn.removeCallbacks(collapseCatch)
         isExpanded = true
         showScrim()
         AnimationSystem.spring(mainBtn, DynamicAnimation.ROTATION, 45f, AnimationSystem.SETTLE)
@@ -869,21 +880,26 @@ class OrbMenuController internal constructor(
         if (!isExpanded) return
         isExpanded = false
         hideScrim()
-        AnimationSystem.spring(mainBtn, DynamicAnimation.ROTATION, 0f, AnimationSystem.DISMISS)
-        subBtns.forEach { btn ->
+        mainBtn.removeCallbacks(collapseCatch)
+        AnimationSystem.spring(mainBtn, DynamicAnimation.ROTATION, 0f, AnimationSystem.SpringSpec(0.42f, 0.54f))
+        for (i in subBtns.indices) {
+            val btn = subBtns[i]
             btn.isClickable = false
             btn.isEnabled = false
             AnimationSystem.cancel(btn)
-            AnimationSystem.spring(btn, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.DISMISS)
-            AnimationSystem.spring(btn, DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.DISMISS)
-            AnimationSystem.scaleTo(btn, 0f, 0f, AnimationSystem.DISMISS)
+            val spec = AnimationSystem.SpringSpec(0.34f + (subBtns.lastIndex - i) * 0.03f, 0.86f)
+            AnimationSystem.spring(btn, DynamicAnimation.TRANSLATION_X, 0f, spec)
+            AnimationSystem.spring(btn, DynamicAnimation.TRANSLATION_Y, 0f, spec)
+            AnimationSystem.scaleTo(btn, 0f, 0f, spec)
             AnimationSystem.fade(btn, 0f, AnimationSystem.DISMISS) {
                 if (!isExpanded) btn.visibility = View.GONE
             }
         }
+        mainBtn.postDelayed(collapseCatch, 55L)
     }
 
     private fun collapseImmediately() {
+        mainBtn.removeCallbacks(collapseCatch)
         dismissLiveCard(immediate = true)
         isExpanded = false
         hideScrim()
@@ -915,6 +931,7 @@ class OrbMenuController internal constructor(
     }
 
     fun destroy() {
+        mainBtn.removeCallbacks(collapseCatch)
         backdropSampler?.destroy()
         backdropSampler = null
         backdropOwner = null
