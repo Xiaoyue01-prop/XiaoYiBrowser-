@@ -181,6 +181,7 @@ internal object LiquidGeometry {
         capsule: Boolean,
         originRadius: Float = minOf(sourceWidth, sourceHeight) / 2,
         softDeformation: Boolean = true,
+        delayedExpand: Boolean = false,
     ): Frame {
         val p = progress.coerceIn(0f, 1f)
         if (p == 1f) {
@@ -189,14 +190,18 @@ internal object LiquidGeometry {
         }
         val q = pop.coerceIn(0f, 1.12f)
         return withProfile(p) { travel, profileWidth, profileHeight, profileRounding ->
+            val expand = if (delayedExpand) smooth((p - .30f) / .70f) else 1f
+            val wT = if (delayedExpand) expand else profileWidth
+            val hT = if (delayedExpand) expand else profileHeight
+            val rT = if (delayedExpand) expand else profileRounding
             val size = 1f + (growth - 1f) * q
-            val w = mix(sourceWidth * size, width, profileWidth).coerceIn(1f, width)
-            val h = mix(sourceHeight * size, height, profileHeight).coerceIn(1f, height)
+            val w = mix(sourceWidth * size, width, wT).coerceIn(1f, width)
+            val h = mix(sourceHeight * size, height, hT).coerceIn(1f, height)
             val half = minOf(w, h) * .5f
             val fraction = if (minOf(sourceWidth, sourceHeight) > 0f)
                 (2f * originRadius / minOf(sourceWidth, sourceHeight)).coerceIn(0f, 1f) else 1f
             val round = half * mix(fraction, 1f, smooth(p / .32f))
-            val r = if (capsule) round else mix(round, radius.coerceIn(0f, half), profileRounding)
+            val r = if (capsule) round else mix(round, radius.coerceIn(0f, half), rT)
             val left = (width - w) * .5f
             val top = (height - h) * .5f
             val d = if (softDeformation) deformation(offset, sourceWidth, sourceHeight, p) else Offset(0f, 0f)

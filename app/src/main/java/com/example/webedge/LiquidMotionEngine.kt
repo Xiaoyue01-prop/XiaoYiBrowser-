@@ -344,6 +344,7 @@ internal object LiquidMotionEngine {
         originRadius: Float,
         allowSoftDeformation: Boolean,
         globalSoftMorph: Boolean = OpticalRenderConfig.SOFT_MORPH,
+        delayedExpand: Boolean = false,
     ): LiquidGeometry.Frame =
         LiquidGeometry.frame(
             width,
@@ -360,11 +361,13 @@ internal object LiquidMotionEngine {
             capsule,
             originRadius,
             resolveSoftDeformation(allowSoftDeformation, globalSoftMorph),
+            delayedExpand,
         )
 
     private fun draw(s: Session) {
         val a = s.anchor
         val v = s.view
+        val edgeCapsule = s.preset.isTransient && s.source == null && s.upperEdgeAnchor == null
         val f =
             frameFor(
                 v.width.coerceAtLeast(1).toFloat(),
@@ -381,6 +384,7 @@ internal object LiquidMotionEngine {
                 s.capsule,
                 s.originRadius,
                 s.allowSoftDeformation,
+                delayedExpand = edgeCapsule,
             )
         val content = ((s.p - s.start) / s.span.coerceAtLeast(.001f)).coerceIn(0f, 1f)
         s.renderer.draw(f, content * content * (3f - 2f * content), s.p,
@@ -425,6 +429,7 @@ internal object LiquidMotionEngine {
         v.alpha = when {
             earlyClose -> 1f - iconAlpha
             atSource -> 0f
+            edgeCapsule -> ((s.p - .04f) / .14f).coerceIn(0f, 1f)
             virtualTransient -> LiquidGeometry.virtualTransientAlpha(s.p)
             else -> 1f
         }
@@ -613,8 +618,8 @@ internal object LiquidMotionEngine {
                         val topEdge = rootBounds?.top ?: 0f
                         val bottomEdge = rootBounds?.bottom ?: view.resources.displayMetrics.heightPixels.toFloat()
                         val fromTop = target.centerY() < (topEdge + bottomEdge) * 0.5f
-                        val halfW = (target.width() * 0.28f).coerceAtLeast(minOf(42f * d, target.width() * 0.40f))
-                        val halfH = minOf(5f * d, target.height() * 0.14f)
+                        val halfW = minOf(80f * d, target.width() * 0.46f)
+                        val halfH = minOf(Constants.BOTTOM_BAR_HEIGHT_DP * 0.5f * d, target.height() * 0.46f)
                         val cx = target.centerX()
                         val cy = if (fromTop) topEdge - halfH else bottomEdge + halfH
                         RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
