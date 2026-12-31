@@ -111,6 +111,8 @@ internal class GlassMorphRenderer(
     var sourceTint: Int? = null
     val baseX = view.translationX
     val baseY = view.translationY
+    private val baseScaleX = view.scaleX
+    private val baseScaleY = view.scaleY
     private var contour: LiquidGeometry.Contour? = null
     private var localGlassContour: LiquidGeometry.Contour? = null
 
@@ -169,6 +171,10 @@ internal class GlassMorphRenderer(
             f.radius.coerceIn(0f, minOf(r - l, b - t) * .5f), f.warpX, f.warpY)
         view.translationX = baseX + frame.x
         view.translationY = baseY + frame.y
+        val overshoot = (progress - 1f).coerceIn(0f, 0.25f)
+        val swell = 1f + overshoot * 0.72f
+        view.scaleX = baseScaleX * swell
+        view.scaleY = baseScaleY * swell
         contour = c
         if (view.outlineProvider !== outline) view.outlineProvider = outline
         view.clipToOutline = true
@@ -221,6 +227,8 @@ internal class GlassMorphRenderer(
         active = false
         view.translationX = baseX
         view.translationY = baseY
+        view.scaleX = baseScaleX
+        view.scaleY = baseScaleY
         view.outlineProvider = originalOutline
         view.clipToOutline = originalClip
         view.invalidateOutline()
