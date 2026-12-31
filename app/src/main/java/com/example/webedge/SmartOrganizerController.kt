@@ -427,22 +427,27 @@ internal class SmartOrganizerController(
         val expandedGroups = IdentityHashMap<Suggested, Boolean>()
         var expandedFor: Preview? = null
         var renderEpoch = 0
-        val page = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; isFocusableInTouchMode = true }
+        val page = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            isFocusableInTouchMode = true
+            clipChildren = false
+            clipToPadding = false
+        }
         val scroll = ScrollView(activity).apply {
             isFillViewport = false
             isVerticalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
         }
-        val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(24)) }
+        val body = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(24))
+            clipChildren = false
+            clipToPadding = false
+        }
         // Measure the entire list at wrap-content height inside a bounded viewport.
         scroll.addView(body, android.widget.FrameLayout.LayoutParams(-1, -2))
-        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val footer = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(4), dp(18), dp(14))
-            // The action row is a normal sibling, not an overlay on the list.
-            isClickable = true
-        }
-        page.addView(footer, LinearLayout.LayoutParams(-1, -2))
+        page.addView(scroll, LinearLayout.LayoutParams(-1, -1))
         fun text(s: String, size: Float = 15f, secondary: Boolean = false) = TextView(activity).apply {
             text = s; textSize = size; setTextColor(if (secondary) GlassSystem.pageSecondaryText() else GlassSystem.pagePrimaryText())
             setPadding(dp(4), dp(6), dp(4), dp(6))
@@ -508,7 +513,7 @@ internal class SmartOrganizerController(
                 expandedFor = if (previewMode) p else null
             }
             tones.clear()
-            body.removeAllViews(); footer.removeAllViews()
+            body.removeAllViews()
             if (!previewMode || p == null) {
                 scroll.scrollTo(0, 0)
                 previewMode = false
@@ -551,7 +556,7 @@ internal class SmartOrganizerController(
                 if (!busy && p != null) action(body, "Xem đề xuất · ${p.groups.size} nhóm") { previewMode = true; consumeOffer(p); render() }
                 else if (!busy && hasUndo()) action(body, "Hoàn tác lần sắp xếp trước") { undoLast(onChanged); render() }
                 error?.let { body.addView(text(it, secondary = true)) }
-                action(footer, if (busy) "Đang phân tích…" else "Phân loại ngay", true) {
+                action(body, if (busy) "Đang phân tích…" else "Phân loại ngay", true) {
                     if (!busy) requestConsent()
                 }.apply {
                     isEnabled = !busy
@@ -564,18 +569,7 @@ internal class SmartOrganizerController(
             }
             body.addView(count)
             if (p.localFallback) body.addView(text("Đề xuất trên máy", 13f, true))
-            // Only the two preview actions remain, side by side in the pinned row.
-            val actions = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            footer.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-            action(actions, "Bỏ đề xuất") {
-                sheet.confirm("Bỏ đề xuất?", "Các tab hiện tại không bị thay đổi.", "Bỏ đề xuất") {
-                    pending = null; previewMode = false; save(); error = null; render()
-                }
-            }
-            val applyButton = action(actions, "Sắp xếp", true) { apply(p) }
+            lateinit var applyButton: TextView
             fun updateCount() {
                 val chosen = p.groups.filter { it.selected }
                 val selectedGroups = chosen.count { it.ids.any { id -> id !in p.excluded } }
@@ -787,6 +781,20 @@ internal class SmartOrganizerController(
                 AnimationSystem.press(chevron, Constants.PRESS_SCALE_ROW)
                 body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
+            // Đặt 2 nút hành động ở dưới cùng danh sách cuộn giống Notify Me để đồng bộ top fade và hành vi cuộn.
+            val actions = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                clipChildren = false
+                clipToPadding = false
+            }
+            body.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+            action(actions, "Bỏ đề xuất") {
+                sheet.confirm("Bỏ đề xuất?", "Các tab hiện tại không bị thay đổi.", "Bỏ đề xuất") {
+                    pending = null; previewMode = false; save(); error = null; render()
+                }
+            }
+            applyButton = action(actions, "Sắp xếp", true) { apply(p) }
             // A move rebuilds the same proposal: keep the user's expanded cards and
             // list position rather than jumping back to the top.
             scroll.doOnLayout {
@@ -802,7 +810,6 @@ internal class SmartOrganizerController(
         page.requestFocus()
         sheet.show("Smart Organizer", page, onDismiss = { if (pending != null) save(); redraw = null; changed = null; previewMode = false },
             onPageToneChanged = { color -> tones.toList().forEach { it(color) } },
-            pinnedFooter = footer,
             onCloseRequest = { if (!automatic && previewMode) { save(); previewMode = false; render(); true } else false })
         if (sheet.isShowing && previewMode) pending?.let(::consumeOffer)
     }
