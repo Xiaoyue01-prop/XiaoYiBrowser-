@@ -434,6 +434,9 @@ class TabSwitcherController(
             afterDismiss = after
             beforeDismiss()
             beforeClose?.invoke()
+            // Restore the underlying webpage toolbar palette before the overlay shrinks away,
+            // preventing a white-on-white flash when dark app theme closes over a light page.
+            GlassSystem.releaseMenuTabsTone(this, animate = false)
 
             if (animate) {
                 LiquidMotionEngine.close(container) {
@@ -489,6 +492,7 @@ class TabSwitcherController(
             clipChildren = false
             clipToPadding = false
         }
+        GlassSystem.preserveForegroundPalette(cardsTarget)
         target.addView(cardsTarget, FrameLayout.LayoutParams(-1, -1))
 
         // One Edge-style gradient above the scrolling cards; no bottom fade.
@@ -504,6 +508,7 @@ class TabSwitcherController(
                 insets
             }
         }
+        GlassSystem.preserveForegroundPalette(root)
 
         // Header gọn hơn để dành nhiều diện tích cho lưới tab kiểu Safari.
         val header = LinearLayout(activity).apply {

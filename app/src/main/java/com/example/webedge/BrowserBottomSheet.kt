@@ -501,6 +501,7 @@ class BrowserBottomSheet(
         updateSurfaceGlass()
         GlassSystem.bindForegroundRoot(windowRoot)
         GlassSystem.observePageTone(windowRoot) { color ->
+            if (closing) return@observePageTone
             val dark = GlassSystem.isDarkPage(color)
             refreshSheetSurface(color)
             updateSurfaceGlass()
@@ -529,6 +530,10 @@ class BrowserBottomSheet(
         val dlg = dialog ?: return
         if (closing) return
         closing = true
+        // Keep the sliding sheet at its current palette while immediately restoring the
+        // underlying webpage toolbar so it never flashes mismatched text colors.
+        (dlg.window?.decorView as? ViewGroup)?.let { GlassSystem.preserveForegroundPalette(it) }
+        GlassSystem.releaseSheetTone(this, animate = false)
         BrowserSheetMotion.close(dlg, sheetView, scrimView, ::dp, velocity)
     }
 
