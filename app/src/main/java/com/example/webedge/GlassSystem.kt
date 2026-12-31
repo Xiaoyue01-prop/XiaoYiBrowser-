@@ -129,6 +129,16 @@ object GlassSystem {
         updateResolvedTone(animate)
     }
 
+    /** Smoothly updates a standalone glass pill's blur tint for live per-control backdrop sampling. */
+    internal fun applyGlassPillTone(pill: FrameLayout, darkProgress: Float) {
+        val p = darkProgress.coerceIn(0f, 1f)
+        val overlay = GlassTonePalette.blend(LIGHT_GLASS_TINT, DARK_GLASS_TINT, p)
+        (pill.getChildAt(0) as? LiquidGlassBlurView)?.apply {
+            setMaterialTint(overlay, Color.TRANSPARENT)
+            invalidate()
+        }
+    }
+
     // MenuTabs owns the visible native palette until its overlay detaches. Keep receiving
     // the underlying document/pill reports so the latest page tone is restored on exit.
     private var menuTabsToneOwner: Any? = null
@@ -1317,12 +1327,22 @@ half4 main(float2 coord) {
             SegmentedBackdropLens(context, density, target)
         }
         private val track = SegmentedGlassThumb(context, density, isNight, count, selectedIndex, liveThumb)
+        private var toneProgress: Float = if (isNight) 1f else 0f
+        private var currentTrackColor: Int = if (isNight) Color.argb(94, 36, 38, 44) else Color.argb(30, 118, 118, 128)
+        private var toneAnimator: ValueAnimator? = null
 
         init {
             val pad = (4 * density).toInt()
             view.background = trackFill
             view.clipChildren = false
             view.clipToPadding = false
+            view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+                override fun onViewDetachedFromWindow(v: View) {
+                    AnimationSystem.discardTimeline(toneAnimator)
+                    toneAnimator = null
+                }
+            })
             backdrop?.let { view.addView(it, FrameLayout.LayoutParams(-1, -1)) }
             view.addView(
                 View(context).apply { foreground = registerRimSurface(GlassRimDrawable(radiusDp * density, density)) },
@@ -1389,19 +1409,54 @@ half4 main(float2 coord) {
             track.settle(selectedIndex, animate)
         }
 
-        /** Updates the control when the webpage beneath an open native overlay changes tone. */
+        /** Updates the control smoothly (matching addressPill's 600ms glassToneAnimator) when backdrop tone changes. */
         fun applyPageTone(
             dark: Boolean,
             selectedTextColor: Int? = null,
-            normalTextColor: Int? = null
+            normalTextColor: Int? = null,
+            animate: Boolean = true
         ) {
-            selectedColor = selectedTextColor ?: if (dark) Color.WHITE else Color.BLACK
-            normalColor = normalTextColor ?: if (dark) Color.argb(190, 236, 237, 242) else Color.argb(150, 60, 60, 67)
-            (view.background as? GradientDrawable)?.setColor(
-                if (dark) Color.argb(94, 36, 38, 44) else Color.argb(30, 118, 118, 128)
-            )
-            track.dark = dark
-            track.setPalette(selectedColor, normalColor)
+            val targetSel = selectedTextColor ?: if (dark) Color.WHITE else Color.BLACK
+            val targetNorm = normalTextColor ?: if (dark) Color.argb(190, 236, 237, 242) else Color.argb(150, 60, 60, 67)
+            val targetTrack = if (dark) Color.argb(94, 36, 38, 44) else Color.argb(30, 118, 118, 128)
+            val targetDark = if (dark) 1f else 0f
+
+            fun applyFrame(sel: Int, norm: Int, trackBg: Int, darkFrac: Float) {
+                selectedColor = sel
+                normalColor = norm
+                currentTrackColor = trackBg
+                toneProgress = darkFrac
+                (view.background as? GradientDrawable)?.setColor(trackBg)
+                track.darkProgress = darkFrac
+                track.setPalette(sel, norm)
+            }
+
+            AnimationSystem.discardTimeline(toneAnimator)
+            toneAnimator = null
+            if (!animate || !view.isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) {
+                applyFrame(targetSel, targetNorm, targetTrack, targetDark)
+                return
+            }
+            val startSel = selectedColor
+            val startNorm = normalColor
+            val startTrack = currentTrackColor
+            val startDark = toneProgress
+            if (startSel == targetSel && startNorm == targetNorm && startTrack == targetTrack && startDark == targetDark) {
+                return
+            }
+            val animator = AnimationSystem.glassToneAnimator(0f, 1f).apply {
+                addUpdateListener { a ->
+                    val f = a.animatedValue as Float
+                    applyFrame(
+                        GlassTonePalette.blend(startSel, targetSel, f),
+                        GlassTonePalette.blend(startNorm, targetNorm, f),
+                        GlassTonePalette.blend(startTrack, targetTrack, f),
+                        startDark + (targetDark - startDark) * f
+                    )
+                }
+            }
+            toneAnimator = animator
+            animator.start()
         }
     }
 
@@ -1716,11 +1771,11 @@ half4 main(float2 coord) {
             setupWith(target, 1f, false)
             configureLocalBackdropBlur(LiquidGlassBlurView.OPTICAL_BLUR_RADIUS_DP)
         }
-        fun updateContour(shape: LiquidGeometry.Contour, dark: Boolean, lift: Float) {
+        fun updateContour(shape: LiquidGeometry.Contour, darkProgress: Float, lift: Float) {
             hasContour = true
             LiquidContourPath.build(clip, shape)
             setMovingContour(shape)
-            val selected = if (dark) 0x40FFFFFF else 0xB0FFFFFF.toInt()
+            val selected = GlassTonePalette.blend(0xB0FFFFFF.toInt(), 0x40FFFFFF, darkProgress.coerceIn(0f, 1f))
             setMaterialTint(GlassTonePalette.blend(selected, 0x28FFFFFF, lift.coerceIn(0f, 1f)), 0x00FFFFFF)
             invalidate()
         }
@@ -1739,8 +1794,14 @@ half4 main(float2 coord) {
         private val count: Int, private var committed: Int,
         private val liveLens: SegmentedBackdropLens?
     ) : FrameLayout(context), ViewTreeObserver.OnPreDrawListener {
-        var dark = dark
-            set(value) { if (field != value) { field = value; reshape() } }
+        var darkProgress: Float = if (dark) 1f else 0f
+            set(value) {
+                val clamped = value.coerceIn(0f, 1f)
+                if (field != clamped) {
+                    field = clamped
+                    reshape()
+                }
+            }
         private val localLens = LocalGlassLens(density)
         private var currentShape: LiquidGeometry.Contour? = null
         private var localSource: Shader? = null
@@ -1814,7 +1875,7 @@ half4 main(float2 coord) {
                 minOf(halfW, halfH), warpX = deformation * .40f)
             currentShape = shape
             LiquidContourPath.build(contour, shape)
-            liveLens?.updateContour(shape, dark, lift)
+            liveLens?.updateContour(shape, darkProgress, lift)
             edge.strokeWidth = RIM_STROKE_DP * density
             LiquidContourPath.build(stroke, shape, edge.strokeWidth * .5f)
             invalidate()
@@ -1827,9 +1888,10 @@ half4 main(float2 coord) {
 
         private fun material(canvas: Canvas, overflowOnly: Boolean = false) {
             val t = lift.coerceIn(0f, 1f)
-            val selected = if (dark) 0x20FFFFFF else 0x98FFFFFF.toInt()
+            val selected = GlassTonePalette.blend(0x98FFFFFF.toInt(), 0x20FFFFFF, darkProgress)
             val color = GlassTonePalette.blend(selected, 0x18FFFFFF, t)
-            edge.color = GlassTonePalette.blend(if (dark) 0x16FFFFFF else 0x20000000, glassRimColor(), t)
+            val restEdge = GlassTonePalette.blend(0x20000000, 0x16FFFFFF, darkProgress)
+            edge.color = GlassTonePalette.blend(restEdge, glassRimColor(), t)
             val shape = currentShape
             // MenuTabs has a safe, separate live target; sheet selectors use their local
             // material. The root overflow is also local (never a recursive root capture).

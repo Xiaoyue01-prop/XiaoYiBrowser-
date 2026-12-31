@@ -363,12 +363,21 @@ class TabSwitcherController(
         GlassSystem.freezeMenuTabsTone(this, menuDark)
         onOverlayOpened()
         var modeToneSampler: PillBackdropSampler? = null
+        var groupToneSampler: PillBackdropSampler? = null
+        var searchToneSampler: PillBackdropSampler? = null
+        var groupToneAnimator: android.animation.ValueAnimator? = null
         var overlayRestored = false
         fun restoreOverlayState() {
             if (overlayRestored) return
             overlayRestored = true
             modeToneSampler?.destroy()
             modeToneSampler = null
+            groupToneSampler?.destroy()
+            groupToneSampler = null
+            searchToneSampler?.destroy()
+            searchToneSampler = null
+            AnimationSystem.discardTimeline(groupToneAnimator)
+            groupToneAnimator = null
             GlassSystem.releaseMenuTabsTone(this)
             onOverlayClosed()
         }
@@ -1934,6 +1943,8 @@ class TabSwitcherController(
                 countLabel?.text = "${tabManager.count()} tab"
                 renderCards()
                 modeToneSampler?.reset()
+                groupToneSampler?.reset()
+                searchToneSampler?.reset()
             }
             changed
         }
@@ -1960,6 +1971,32 @@ class TabSwitcherController(
             setMargins(dp(8), 0, dp(4), 0)
         })
         root.addView(bottomBar)
+        GlassSystem.preserveForegroundPalette(groupPill)
+        GlassSystem.preserveForegroundPalette(searchPill.view)
+        var groupToneProgress = if (menuDark) 1f else 0f
+        fun applyGroupTone(dark: Boolean, animate: Boolean = true) {
+            val targetDark = if (dark) 1f else 0f
+            val lightInk = GlassSystem.pagePrimaryText(Color.WHITE)
+            val darkInk = GlassSystem.pagePrimaryText(Color.BLACK)
+            fun applyProgress(p: Float) {
+                groupToneProgress = p
+                groupText.setTextColor(GlassTonePalette.blend(lightInk, darkInk, p))
+                GlassSystem.applyGlassPillTone(groupPill, p)
+            }
+            AnimationSystem.discardTimeline(groupToneAnimator)
+            groupToneAnimator = null
+            if (!animate || !groupPill.isAttachedToWindow || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                applyProgress(targetDark)
+                return
+            }
+            val startDark = groupToneProgress
+            if (startDark == targetDark) return
+            val anim = AnimationSystem.glassToneAnimator(startDark, targetDark).apply {
+                addUpdateListener { a -> applyProgress(a.animatedValue as Float) }
+            }
+            groupToneAnimator = anim
+            anim.start()
+        }
         modeToneSampler = PillBackdropSampler(
             window = activity.window,
             toolbar = bottomBar,
@@ -1971,6 +2008,32 @@ class TabSwitcherController(
             drawHost = cardsTarget,
             onToneChanged = { dark ->
                 if (!closing) modeControl?.applyPageTone(dark, selectedTextColor = Theme.safariButtonBlue(dark))
+            }
+        )
+        groupToneSampler = PillBackdropSampler(
+            window = activity.window,
+            toolbar = header,
+            pill = groupPill,
+            activePage = { cardsTarget },
+            pillIsAbsorbed = { false },
+            menuCard = { null },
+            needsInitialTone = { true },
+            drawHost = cardsTarget,
+            onToneChanged = { dark ->
+                if (!closing) applyGroupTone(dark)
+            }
+        )
+        searchToneSampler = PillBackdropSampler(
+            window = activity.window,
+            toolbar = header,
+            pill = searchPill.view,
+            activePage = { cardsTarget },
+            pillIsAbsorbed = { false },
+            menuCard = { null },
+            needsInitialTone = { true },
+            drawHost = cardsTarget,
+            onToneChanged = { dark ->
+                if (!closing) searchPill.applyBackdropTone(dark)
             }
         )
 
@@ -1985,10 +2048,9 @@ class TabSwitcherController(
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 .isAppearanceLightStatusBars = !dark
             statusFade.background = GlassSystem.topFadeGradient(dark, surface)
-            val primary = GlassSystem.pagePrimaryText(if (dark) Color.BLACK else Color.WHITE)
-            GlassSystem.setGlassTextPalette(groupText)
-            searchPill.applyIconColor(primary)
-            modeControl?.applyPageTone(dark, selectedTextColor = Theme.safariButtonBlue(dark))
+            applyGroupTone(dark, animate = false)
+            searchPill.applyBackdropTone(dark, animate = false)
+            modeControl?.applyPageTone(dark, selectedTextColor = Theme.safariButtonBlue(dark), animate = false)
             val addFill = GlassSystem.tabAddButtonFillColor(if (dark) Color.BLACK else Color.WHITE)
             val addStroke = GlassSystem.tabAddButtonStrokeColor(if (dark) Color.BLACK else Color.WHITE)
             (addButton.background as? GradientDrawable)?.apply {

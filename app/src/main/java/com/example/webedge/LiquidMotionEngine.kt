@@ -543,10 +543,13 @@ internal object LiquidMotionEngine {
             paced -> AnimationSystem.SpringSpec(.64f, .90f)
             else -> spec
         }
+        val closingToSource = s.preset == Preset.MENU && to == 0f && s.source?.get() != null
         val basePopSpec = if (to == 1f) s.preset.pop else AnimationSystem.MENU_POP_BACK
-        val popSpec = if (paced) AnimationSystem.SpringSpec(
-            .32f, .67f,
-        ) else basePopSpec
+        val popSpec = when {
+            closingToSource -> AnimationSystem.SpringSpec(.40f, .48f)
+            paced -> AnimationSystem.SpringSpec(.32f, .67f)
+            else -> basePopSpec
+        }
         var popStarted = false
         fun startPop() {
             if (popStarted) return

@@ -115,6 +115,8 @@ class GlassSearchPill(
     private var searchWidth = (wPill + dp(80)).toFloat() // tạm; bên ngoài báo lại bằng setMaxWidth
     private var curWidth = if (mode == modeSearch) searchWidth else wCircle.toFloat()
     private var widthAnim: AnimationSystem.FloatSpringHandle? = null
+    private var toneProgress: Float = if (isNight) 1f else 0f
+    private var toneAnimator: android.animation.ValueAnimator? = null
 
     init {
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -122,6 +124,8 @@ class GlassSearchPill(
             override fun onViewDetachedFromWindow(v: View) {
                 widthAnim?.cancel()
                 widthAnim = null
+                AnimationSystem.discardTimeline(toneAnimator)
+                toneAnimator = null
             }
         })
         input.setOnEditorActionListener { v, actionId, _ ->
@@ -228,6 +232,46 @@ class GlassSearchPill(
             input.setTextColor(base)
         }
         GlassSystem.applyForegroundContrast(view, GlassSystem.currentPageBackground())
+    }
+
+    /** Hòa sắc mượt 600ms (như addressPill) cho nút đôi/ba chấm theo độ sáng nền thẻ phía sau. */
+    fun applyBackdropTone(dark: Boolean, animate: Boolean = true) {
+        val targetDark = if (dark) 1f else 0f
+        val lightInk = GlassSystem.pagePrimaryText(Color.WHITE)
+        val darkInk = GlassSystem.pagePrimaryText(Color.BLACK)
+        val lightHint = GlassSystem.pageSecondaryText(Color.WHITE)
+        val darkHint = GlassSystem.pageSecondaryText(Color.BLACK)
+
+        fun applyProgress(p: Float) {
+            toneProgress = p
+            val ink = GlassTonePalette.blend(lightInk, darkInk, p)
+            val hint = GlassTonePalette.blend(lightHint, darkHint, p)
+            if (baseIconColor != ink) {
+                baseIconColor = ink
+                dots.setImageDrawable(PathIcon(Icons.MORE_HORIZ, ink))
+                searchGlyph.setImageDrawable(PathIcon(Icons.SEARCH, ink))
+                selectIcon = SelectGridIcon(ink, selectIcon.isFilled)
+                selectGlyph.setImageDrawable(selectIcon)
+                closeGlyph.setImageDrawable(PathIcon(Icons.CLOSE, ink))
+                input.setTextColor(ink)
+            }
+            input.setHintTextColor(hint)
+            GlassSystem.applyGlassPillTone(view, p)
+        }
+
+        AnimationSystem.discardTimeline(toneAnimator)
+        toneAnimator = null
+        if (!animate || !view.isAttachedToWindow || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            applyProgress(targetDark)
+            return
+        }
+        val startDark = toneProgress
+        if (startDark == targetDark) return
+        val animator = AnimationSystem.glassToneAnimator(startDark, targetDark).apply {
+            addUpdateListener { a -> applyProgress(a.animatedValue as Float) }
+        }
+        toneAnimator = animator
+        animator.start()
     }
 
     // Vẽ viên kính ở chiều rộng [w]; độ mờ của từng icon suy ra từ chiều rộng nên luôn khớp hình.
