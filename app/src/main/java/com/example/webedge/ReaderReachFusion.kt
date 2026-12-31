@@ -4,7 +4,6 @@ import android.animation.ValueAnimator
 import android.view.View
 import android.widget.FrameLayout
 import eightbitlab.com.blurview.BlurView
-import kotlin.math.abs
 
 /** Reader's horizontal adapter for the same two-shape optical sampler used by rail fusion.
  * Real controls stay in a fixed-size overlay; the article and its viewport are never resized.
@@ -136,25 +135,38 @@ internal class ReaderReachFusion(
     private fun render(pillLeft: Float, backLeft: Float, fold: Float) {
         val f = fold.coerceIn(0f, 1f)
         setPositions(backLeft, pillLeft)
-        backIcon.alpha = 1f - ((f - .25f) / .55f).coerceIn(0f, 1f)
+        backIcon.alpha = LiquidFusionGeometry.iconAlpha(f)
+        val backScale = LiquidFusionGeometry.orbScale(f)
+        val backRadius = back.width * .5f * backScale
+        val backCenterX = backLeft + back.width * .5f - sampler.left
+        val backCenterY = back.top + back.height * .5f - sampler.top
+        val pillCenterX = pillLeft + pill.width * .5f - sampler.left
+        val pillHalfW = pill.width * .5f
+        val dir = if (backCenterX < pillCenterX) 1f else -1f
+        val edgeGap = if (dir > 0f) {
+            ((pillCenterX - pillHalfW) - (backCenterX + backRadius)) / backRadius.coerceAtLeast(1f)
+        } else {
+            ((backCenterX - backRadius) - (pillCenterX + pillHalfW)) / backRadius.coerceAtLeast(1f)
+        }
+        LiquidFusionGeometry.evaluate(edgeGap, backRadius, bridge)
+
         // One shared optical layer renders the smooth union; no internal rim.
-        frame.searchX = backLeft + back.width * .5f - sampler.left
-        frame.searchY = back.top + back.height * .5f - sampler.top
-        frame.searchRadiusX = back.width * .5f
-        frame.searchRadiusY = back.height * .5f
+        frame.searchX = backCenterX + dir * bridge.stretchPx * .5f
+        frame.searchY = backCenterY
+        frame.searchRadiusX = backRadius + bridge.stretchPx * .5f
+        frame.searchRadiusY = backRadius * bridge.pinchScale
         frame.search2RadiusX = 0f
         frame.search2RadiusY = 0f
-        frame.railX = pillLeft + pill.width * .5f - sampler.left
+        frame.railX = pillCenterX
         frame.railY = pill.top + pill.height * .5f - sampler.top
-        frame.railHalfWidth = pill.width * .5f
+        frame.railHalfWidth = pillHalfW
         frame.railHalfHeight = pill.height * .5f
         frame.railScaleX = 1f
         frame.railScaleY = 1f
         frame.railWarpX = 0f
         frame.railWarpY = 0f
         frame.railCorner = pill.height * .5f
-        // Bridge grows only as the shapes approach. When absorbed, the circle is inside the capsule.
-        frame.smoothing = (density * (1f + 13f * (1f - abs(2f * f - 1f)))).coerceAtLeast(1f)
+        frame.smoothing = bridge.smoothingPx
         frame.opticalGain = LiquidGeometry.opticalGain(1f - f)
         val ok = sampler.setFusionFrame(frame, GlassSystem.glassRimColor())
         setOptical(ok)
@@ -215,7 +227,7 @@ internal class ReaderReachFusion(
         }
         fun unfold() {
             if (!transfer.land() || !transfer.commit(true) || !transfer.layoutReady(true)) return
-            animate(AnimationSystem.MENU_MORPH, { t ->
+            animate(LiquidFusionGeometry.EXPAND_SPEC, { t ->
                 render(targetPill, lerp(absorbed(targetPill), targetBack, t), 1f - t)
             }) {
                 if (transfer.opened()) {
@@ -232,7 +244,7 @@ internal class ReaderReachFusion(
                 render(p, absorbed(p), 1f)
             }, ::unfold)
         }
-        animate(AnimationSystem.MENU_MORPH_CLOSE, { t ->
+        animate(LiquidFusionGeometry.COMPACT_SPEC, { t ->
             render(sourcePill, lerp(sourceBack, absorbed(sourcePill), t), t)
         }, ::slide)
     }
