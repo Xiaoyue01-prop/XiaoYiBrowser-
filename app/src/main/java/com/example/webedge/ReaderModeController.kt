@@ -782,7 +782,7 @@ internal class ReaderModeController(
         if (pill.width == 0) return
         barCompact = compact
         barCompactMotion?.cancel()
-        val spec = if (compact) AnimationSystem.SpringSpec(0.56f, 0.88f) else AnimationSystem.SpringSpec(0.60f, 0.82f)
+        val spec = if (compact) LiquidFusionGeometry.COMPACT_SPEC else LiquidFusionGeometry.EXPAND_SPEC
         fun applyProgress(value: Float) {
             val p = value.coerceIn(0f, 1f)
             barCompactProgress = p

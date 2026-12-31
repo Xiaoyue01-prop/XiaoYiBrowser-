@@ -112,16 +112,12 @@ internal class BottomPillFusion(
         }
     }
 
-    private fun smooth(value: Float): Float {
-        val t = value.coerceIn(0f, 1f)
-        return t * t * (3f - 2f * t)
-    }
+    private val bridge = LiquidFusionGeometry.Bridge()
 
     private fun render(value: Float) {
         val p = value.coerceIn(0f, 1f)
         progress = p
-        // Giữ mép pill gần nguyên trong đoạn đầu để 2 orb chạm vào và kéo cầu kính lỏng rõ rệt.
-        val pillShrink = smooth((p - 0.14f) / 0.86f)
+        val pillShrink = LiquidFusionGeometry.pillShrink(p)
         val pillScaleX = 1f - 0.42f * pillShrink
         val pillScaleY = 1f - 0.38f * pillShrink
         urlPillFrame.pivotX = urlPillFrame.width * .5f
@@ -133,9 +129,8 @@ internal class BottomPillFusion(
         urlBar.scaleY = barScale
 
         val orb = activeOrb?.takeIf { it.isAttachedToWindow && it.visibility == View.VISIBLE }
-        val iconAlpha = 1f - ((p - 0.18f) / 0.42f).coerceIn(0f, 1f)
-        // Giữ gần nguyên bán kính khi băng qua khe hở để tạo cầu kính lỏng dày, rồi thu gọn khi chìm vào pill.
-        val orbScale = 1f - 0.46f * ((p - 0.48f) / 0.52f).coerceIn(0f, 1f)
+        val iconAlpha = LiquidFusionGeometry.iconAlpha(p)
+        val orbScale = LiquidFusionGeometry.orbScale(p)
 
         menuBtn.translationX = rightDx * p
         menuBtn.translationY = rightDy * p
@@ -210,13 +205,9 @@ internal class BottomPillFusion(
             activeGap = minOf(leftGap, rightGap)
         }
 
-        // Độ căng bề mặt theo khoảng hở mép-tới-mép giống RailFusionGeometry:
-        // tạo cổ đồng hồ cát dày và kéo giọt nước hướng về mép pill.
-        val approach = smooth(1f - (activeGap + 0.05f) / 0.72f)
-        val inside = smooth((activeGap + 0.75f) / 0.55f)
-        val bridge = approach * inside
-        val stretch = orbRadius * 0.24f * bridge
-        val pinch = 1f - 0.04f * bridge
+        LiquidFusionGeometry.evaluate(activeGap, orbRadius, bridge)
+        val stretch = bridge.stretchPx
+        val pinch = bridge.pinchScale
 
         if (orb != null) {
             frame.searchX = orbCenterX + stretch * .5f
@@ -245,7 +236,7 @@ internal class BottomPillFusion(
         frame.railWarpX = 0f
         frame.railWarpY = 0f
         frame.railCorner = urlPillFrame.height * .5f
-        frame.smoothing = (orbRadius * (0.10f + 0.88f * bridge)).coerceAtLeast(1f)
+        frame.smoothing = bridge.smoothingPx
         frame.opticalGain = LiquidGeometry.opticalGain(1f - p)
 
         val ok = sampler.setFusionFrame(frame, GlassSystem.glassRimColor())
@@ -283,8 +274,7 @@ internal class BottomPillFusion(
             onSettled()
             return true
         }
-        // Nhịp êm kiểu thanh dọc xoay ngang để mắt nhìn rõ cầu kính lỏng kéo giãn và tách giọt.
-        val spec = if (compact) AnimationSystem.SpringSpec(0.56f, 0.88f) else AnimationSystem.SpringSpec(0.60f, 0.82f)
+        val spec = if (compact) LiquidFusionGeometry.COMPACT_SPEC else LiquidFusionGeometry.EXPAND_SPEC
         AnimationSystem.boostFrameRate(bar, frameRateOwner)
         spring = AnimationSystem.springFloat(
             from = progress,
