@@ -59,6 +59,11 @@ internal class ReaderReachFusion(
         if (!active) sampler.clearFusionFrame()
     }
 
+    private fun smooth(value: Float): Float {
+        val t = value.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
     /** Hút nút Back vào viên thuốc Reader (và nhả ngược ra) bằng cầu kính lỏng chung. */
     fun applyCompact(progress: Float) {
         if (moving) return
@@ -66,7 +71,8 @@ internal class ReaderReachFusion(
         compactProgress = p
         if (bar.width == 0 || back.width == 0 || pill.width == 0) return
         val pos = position(settled)
-        val scale = 1f - .14f * p
+        val pillShrink = smooth((p - 0.14f) / 0.86f)
+        val scale = 1f - .14f * pillShrink
         pill.pivotX = if (settled == GripSide.LEFT) 0f else pill.width.toFloat()
         pill.pivotY = pill.height * .5f
         pill.scaleX = scale
@@ -80,7 +86,7 @@ internal class ReaderReachFusion(
         val backLeft = lerp(pos.back, absorbedBackLeft, p)
 
         setPositions(backLeft, pos.pill)
-        backIcon.alpha = 1f - ((p - .22f) / .52f).coerceIn(0f, 1f)
+        backIcon.alpha = 1f - ((p - .18f) / .42f).coerceIn(0f, 1f)
         val clickable = p < .5f
         back.isClickable = clickable
         back.isEnabled = clickable
@@ -94,15 +100,33 @@ internal class ReaderReachFusion(
             return
         }
 
-        // Giữ gần nguyên bán kính khi băng qua khe hở để tạo cổ kính lỏng dày, rồi thu gọn khi chìm vào pill.
-        val backScale = 1f - .38f * ((p - .45f) / .55f).coerceIn(0f, 1f)
-        frame.searchX = backLeft + back.width * .5f - sampler.left
-        frame.searchY = back.top + back.height * .5f - sampler.top
-        frame.searchRadiusX = back.width * .5f * backScale
-        frame.searchRadiusY = back.height * .5f * backScale
+        // Giữ gần nguyên bán kính khi băng qua khe hở để tạo cầu kính lỏng dày, rồi thu gọn khi chìm vào pill.
+        val backScale = 1f - .46f * ((p - .48f) / .52f).coerceIn(0f, 1f)
+        val backRadius = back.width * .5f * backScale
+        val backCenterX = backLeft + back.width * .5f - sampler.left
+        val backCenterY = back.top + back.height * .5f - sampler.top
+        val pillCenterInSampler = pillCenterX - sampler.left
+        val pillHalfVisualW = pillVisualWidth * .5f
+        // Khoảng hở mép-tới-mép giữa nút Back và mép pill (theo đơn vị bán kính).
+        val dir = if (backCenterX < pillCenterInSampler) 1f else -1f
+        val edgeGap = if (dir > 0f) {
+            ((pillCenterInSampler - pillHalfVisualW) - (backCenterX + backRadius)) / backRadius.coerceAtLeast(1f)
+        } else {
+            ((backCenterX - backRadius) - (pillCenterInSampler + pillHalfVisualW)) / backRadius.coerceAtLeast(1f)
+        }
+        val approach = smooth(1f - (edgeGap + 0.05f) / 0.72f)
+        val inside = smooth((edgeGap + 0.75f) / 0.55f)
+        val bridge = approach * inside
+        val stretch = backRadius * 0.24f * bridge
+        val pinch = 1f - 0.04f * bridge
+
+        frame.searchX = backCenterX + dir * stretch * .5f
+        frame.searchY = backCenterY
+        frame.searchRadiusX = backRadius + stretch * .5f
+        frame.searchRadiusY = backRadius * pinch
         frame.search2RadiusX = 0f
         frame.search2RadiusY = 0f
-        frame.railX = pillCenterX - sampler.left
+        frame.railX = pillCenterInSampler
         frame.railY = pillCenterY - sampler.top
         frame.railHalfWidth = pill.width * .5f
         frame.railHalfHeight = pill.height * .5f
@@ -111,7 +135,7 @@ internal class ReaderReachFusion(
         frame.railWarpX = 0f
         frame.railWarpY = 0f
         frame.railCorner = pill.height * .5f
-        frame.smoothing = (density * (1f + 14f * (1f - abs(2f * p - 1f)))).coerceAtLeast(1f)
+        frame.smoothing = (backRadius * (0.10f + 0.88f * bridge)).coerceAtLeast(1f)
         frame.opticalGain = LiquidGeometry.opticalGain(1f - p)
         val ok = sampler.setFusionFrame(frame, GlassSystem.glassRimColor())
         setOptical(ok)

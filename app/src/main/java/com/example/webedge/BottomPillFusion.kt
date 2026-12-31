@@ -5,7 +5,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import eightbitlab.com.blurview.BlurView
-import kotlin.math.abs
 
 /**
  * Liquid fusion cho thanh dưới dọc: khi cuộn thu gọn (compact) hoặc mở rộng lại,
@@ -113,23 +112,30 @@ internal class BottomPillFusion(
         }
     }
 
+    private fun smooth(value: Float): Float {
+        val t = value.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
     private fun render(value: Float) {
         val p = value.coerceIn(0f, 1f)
         progress = p
-        val pillScaleX = 1f - 0.42f * p
-        val pillScaleY = 1f - 0.38f * p
+        // Giữ mép pill gần nguyên trong đoạn đầu để 2 orb chạm vào và kéo cầu kính lỏng rõ rệt.
+        val pillShrink = smooth((p - 0.14f) / 0.86f)
+        val pillScaleX = 1f - 0.42f * pillShrink
+        val pillScaleY = 1f - 0.38f * pillShrink
         urlPillFrame.pivotX = urlPillFrame.width * .5f
         urlPillFrame.pivotY = urlPillFrame.height * .5f
         urlPillFrame.scaleX = pillScaleX
         urlPillFrame.scaleY = pillScaleY
-        val barScale = 1f + 0.20f * p
+        val barScale = 1f + 0.20f * pillShrink
         urlBar.scaleX = barScale
         urlBar.scaleY = barScale
 
         val orb = activeOrb?.takeIf { it.isAttachedToWindow && it.visibility == View.VISIBLE }
-        val iconAlpha = 1f - ((p - 0.20f) / 0.48f).coerceIn(0f, 1f)
-        // Giữ gần nguyên bán kính khi băng qua khe hở để tạo cầu kính lỏng dày, rồi thu gọn vào trong pill.
-        val orbScale = 1f - 0.42f * ((p - 0.45f) / 0.55f).coerceIn(0f, 1f)
+        val iconAlpha = 1f - ((p - 0.18f) / 0.42f).coerceIn(0f, 1f)
+        // Giữ gần nguyên bán kính khi băng qua khe hở để tạo cầu kính lỏng dày, rồi thu gọn khi chìm vào pill.
+        val orbScale = 1f - 0.46f * ((p - 0.48f) / 0.52f).coerceIn(0f, 1f)
 
         menuBtn.translationX = rightDx * p
         menuBtn.translationY = rightDy * p
@@ -178,32 +184,54 @@ internal class BottomPillFusion(
             return
         }
 
+        sampler.translationY = bar.translationY
         sampler.getLocationInWindow(samplerLoc)
         urlPillFrame.getLocationInWindow(pillLoc)
         menuBtn.getLocationInWindow(menuLoc)
 
-        val pillCenterX = pillLoc[0] + urlPillFrame.width * pillScaleX * .5f - samplerLoc[0]
+        val pillHalfVisualW = urlPillFrame.width * pillScaleX * .5f
+        val pillCenterX = pillLoc[0] + pillHalfVisualW - samplerLoc[0]
         val pillCenterY = pillLoc[1] + urlPillFrame.height * pillScaleY * .5f - samplerLoc[1]
-        val menuCenterX = menuLoc[0] + menuBtn.width * orbScale * .5f - samplerLoc[0]
-        val menuCenterY = menuLoc[1] + menuBtn.height * orbScale * .5f - samplerLoc[1]
-        val menuRadiusX = menuBtn.width * .5f * orbScale
-        val menuRadiusY = menuBtn.height * .5f * orbScale
+        val menuRadius = menuBtn.width * .5f * orbScale
+        val menuCenterX = menuLoc[0] + menuRadius - samplerLoc[0]
+        val menuCenterY = menuLoc[1] + menuBtn.height * .5f * orbScale - samplerLoc[1]
+        val rightGap = ((menuCenterX - menuRadius) - (pillCenterX + pillHalfVisualW)) / menuRadius.coerceAtLeast(1f)
 
+        var activeGap = rightGap
+        var orbCenterX = 0f
+        var orbCenterY = 0f
+        var orbRadius = menuRadius
         if (orb != null) {
             orb.getLocationInWindow(orbLoc)
-            frame.searchX = orbLoc[0] + orb.width * orbScale * .5f - samplerLoc[0]
-            frame.searchY = orbLoc[1] + orb.height * orbScale * .5f - samplerLoc[1]
-            frame.searchRadiusX = orb.width * .5f * orbScale
-            frame.searchRadiusY = orb.height * .5f * orbScale
-            frame.search2X = menuCenterX
+            orbRadius = orb.width * .5f * orbScale
+            orbCenterX = orbLoc[0] + orbRadius - samplerLoc[0]
+            orbCenterY = orbLoc[1] + orb.height * .5f * orbScale - samplerLoc[1]
+            val leftGap = ((pillCenterX - pillHalfVisualW) - (orbCenterX + orbRadius)) / orbRadius.coerceAtLeast(1f)
+            activeGap = minOf(leftGap, rightGap)
+        }
+
+        // Độ căng bề mặt theo khoảng hở mép-tới-mép giống RailFusionGeometry:
+        // tạo cổ đồng hồ cát dày và kéo giọt nước hướng về mép pill.
+        val approach = smooth(1f - (activeGap + 0.05f) / 0.72f)
+        val inside = smooth((activeGap + 0.75f) / 0.55f)
+        val bridge = approach * inside
+        val stretch = orbRadius * 0.24f * bridge
+        val pinch = 1f - 0.04f * bridge
+
+        if (orb != null) {
+            frame.searchX = orbCenterX + stretch * .5f
+            frame.searchY = orbCenterY
+            frame.searchRadiusX = orbRadius + stretch * .5f
+            frame.searchRadiusY = orbRadius * pinch
+            frame.search2X = menuCenterX - stretch * .5f
             frame.search2Y = menuCenterY
-            frame.search2RadiusX = menuRadiusX
-            frame.search2RadiusY = menuRadiusY
+            frame.search2RadiusX = menuRadius + stretch * .5f
+            frame.search2RadiusY = menuRadius * pinch
         } else {
-            frame.searchX = menuCenterX
+            frame.searchX = menuCenterX - stretch * .5f
             frame.searchY = menuCenterY
-            frame.searchRadiusX = menuRadiusX
-            frame.searchRadiusY = menuRadiusY
+            frame.searchRadiusX = menuRadius + stretch * .5f
+            frame.searchRadiusY = menuRadius * pinch
             frame.search2RadiusX = 0f
             frame.search2RadiusY = 0f
         }
@@ -217,8 +245,7 @@ internal class BottomPillFusion(
         frame.railWarpX = 0f
         frame.railWarpY = 0f
         frame.railCorner = urlPillFrame.height * .5f
-        // Cầu kính lỏng phồng tối đa ở giữa quãng đường khi 2 orb chạm vào mép pill.
-        frame.smoothing = (density * (1f + 15f * (1f - abs(2f * p - 1f)))).coerceAtLeast(1f)
+        frame.smoothing = (orbRadius * (0.10f + 0.88f * bridge)).coerceAtLeast(1f)
         frame.opticalGain = LiquidGeometry.opticalGain(1f - p)
 
         val ok = sampler.setFusionFrame(frame, GlassSystem.glassRimColor())
@@ -256,7 +283,8 @@ internal class BottomPillFusion(
             onSettled()
             return true
         }
-        val spec = if (compact) AnimationSystem.MENU_MORPH_CLOSE else AnimationSystem.MENU_MORPH
+        // Nhịp êm kiểu thanh dọc xoay ngang để mắt nhìn rõ cầu kính lỏng kéo giãn và tách giọt.
+        val spec = if (compact) AnimationSystem.SpringSpec(0.56f, 0.88f) else AnimationSystem.SpringSpec(0.60f, 0.82f)
         AnimationSystem.boostFrameRate(bar, frameRateOwner)
         spring = AnimationSystem.springFloat(
             from = progress,
