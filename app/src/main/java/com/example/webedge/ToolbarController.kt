@@ -560,6 +560,7 @@ internal class ToolbarController(
             val pillParams = urlPillFrame.layoutParams as LinearLayout.LayoutParams
             val touch = dp(DockLayout.TOUCH_DP)
             if (edge.isSide) {
+                tabGlassCovers.forEach { it.clear() }
                 if (!searchMode) backVisibilityBeforeSearch = backBtn.visibility
                 sideRailButtons.forEach { move(it, railColumn, LinearLayout.LayoutParams(-1, touch)) }
                 move(cancelSearchBtn, urlPill, LinearLayout.LayoutParams(touch, -1))
@@ -1040,7 +1041,9 @@ internal class ToolbarController(
     private var tabGlassCovers: List<TabGlassCover> = emptyList()
 
     fun setTabGlassFallback(dark: Boolean?) {
-        if (dark == null) {
+        // Trong thanh dọc xoay ngang (side dock), thanh rail chung sở hữu lớp kính sau menuBtn;
+        // đặt TabGlassCover lên menuBtn sẽ vẽ đè một vòng tròn đặc không bao giờ được reveal vì bar dưới đang ẩn.
+        if (dark == null || dockEdge.isSide) {
             tabGlassCovers.forEach { it.clear() }
             return
         }
@@ -1055,6 +1058,10 @@ internal class ToolbarController(
     }
 
     fun revealTabGlass(dark: Boolean) {
+        if (dockEdge.isSide) {
+            tabGlassCovers.forEach { it.clear() }
+            return
+        }
         tabGlassCovers.forEach { it.reveal(dark) }
     }
 
