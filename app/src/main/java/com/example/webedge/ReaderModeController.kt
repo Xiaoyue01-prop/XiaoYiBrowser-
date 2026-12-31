@@ -1773,83 +1773,215 @@ internal class ReaderModeController(
             (function() {
               const history = $history;
               const clean = value => (value || '').replace(/\s+/g, ' ').trim();
-              const articleSel = 'article, [itemprop="articleBody"], .article-content, .post-content, .entry-content, .story-body';
-              const selectors = ['article', 'main', '[role="main"]', '.article-content', '.post-content', '.entry-content', '.story-body'];
-              const junkSel = 'aside, nav, footer, form, [class*="related"], [id*="related"], [class*="recommend"], [class*="trending"], [class*="most-read"], [class*="newsletter"], [class*="share"], [class*="comment"]';
-              const historyJunkSel = junkSel + ', header, [hidden], [aria-hidden="true"], [role="navigation"], [data-ad], [data-ad-slot], .ad, .ads, .ad-container, .advertisement, [class*="sponsor" i], [id*="sponsor" i], [class*="advert" i], [id*="advert" i], [class*="promo" i], [class*="paywall" i]';
+              const articleSel = '[itemprop="articleBody"], article, .article__body, .article-body, .article-content, .cms-body, .detail-content, .content-detail, .fck_detail, .singular-content, .detail-cmain, .post-content, .post-body, .entry-content, .entry-body, .story-body, .news-content';
+              const semanticSel = articleSel + ', main, [role="main"], .main-content';
+              const junkSel = 'aside, nav, footer, form, script, style, noscript, template, iframe, svg, figcaption, [hidden], [aria-hidden="true"], [role="navigation"], [role="complementary"], [role="banner"], [role="contentinfo"], [class*="related" i], [id*="related" i], [class*="recommend" i], [id*="recommend" i], [class*="trending" i], [class*="most-read" i], [class*="newsletter" i], [class*="share" i], [class*="social" i], [class*="comment" i], [id*="comment" i], [class*="sidebar" i], [id*="sidebar" i], [class*="breadcrumb" i], [class*="article__source" i], [class*="author-box" i], [data-ad], [data-ad-slot], .ad, .ads, .ad-container, .advertisement, .rennab, .sda_middle, [class*="sponsor" i], [id*="sponsor" i], [class*="advert" i], [id*="advert" i], [class*="promo" i], [class*="paywall" i]';
+              const historyJunkSel = junkSel + ', header';
+              const positiveRe = /article.?body|cms-body|fck_detail|detail-content|content-detail|singular-content|detail-cmain|entry-content|post-content|story-body|article-content|main-content|prose/i;
+              const negativeRe = /related|recommend|story-list|box-news|sidebar|comment|footer|nav|menu|widget|trending|most-read|promo|sponsor|advert|banner|share|social|tags/i;
+              const boilerplateRe = /^(tin liên quan|xem thêm|đọc thêm|chia sẻ|bình luận|từ khóa|theo dõi|quảng cáo|advertisement|related|read more|share|comments?)\s*:?$/i;
+
               if (history && (location.protocol !== 'https:' ||
                   document.querySelector('input[type="password" i], [autocomplete="one-time-code" i]'))) return null;
-              let candidates = [];
-              if (history) {
-                const visible = node => node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible';
-                const eligible = node => visible(node) && !node.closest(historyJunkSel);
-                const articles = Array.from(document.querySelectorAll(articleSel)).slice(0, 24).filter(eligible);
-                candidates = articles.length ? articles :
-                  Array.from(document.querySelectorAll('main, [role="main"]')).slice(0, 8).filter(eligible);
-                if (!candidates.length) return null;
-              } else {
-                selectors.forEach(selector => {
-                  try { candidates = candidates.concat(Array.from(document.querySelectorAll(selector))); } catch (_) {}
-                });
-              }
-              if (!candidates.length) candidates = [document.body];
-              const score = node => {
-                if (!node) return 0;
-                const text = clean(node.innerText);
-                const paragraphs = node.querySelectorAll ? node.querySelectorAll('p').length : 0;
-                return text.length + paragraphs * 180;
+
+              const isVisible = node => {
+                try {
+                  if (!node || !node.getClientRects) return false;
+                  if (node.getClientRects().length === 0) return false;
+                  const style = getComputedStyle(node);
+                  return style.visibility !== 'hidden' && style.display !== 'none';
+                } catch (_) { return true; }
               };
-              candidates.sort((a, b) => score(b) - score(a));
-              const root = candidates[0] || document.body;
-              // Loại các đoạn không thuộc thân bài: khối bài liên quan/đề xuất/chia sẻ/bình luận nằm TRONG vùng chính,
-              // đoạn nằm trong thẻ <a>, và đoạn gần như toàn là link (dòng giới thiệu bài khác).
-              const isJunk = node => {
+
+              const linkDensity = node => {
+                const total = clean(node && node.innerText).length;
+                if (!total) return 1;
+                let linked = 0;
+                try {
+                  node.querySelectorAll('a').forEach(a => { linked += clean(a.innerText).length; });
+                } catch (_) {}
+                return Math.min(1, linked / total);
+              };
+
+              const activeJunkSel = history ? historyJunkSel : junkSel;
+              const inJunk = (node, stopAt) => {
+                try {
+                  const box = node.closest(activeJunkSel);
+                  if (!box) return false;
+                  if (stopAt && (box === stopAt || !stopAt.contains(box))) return false;
+                  return true;
+                } catch (_) { return false; }
+              };
+
+              // 1) Readability-style scoring: gom ứng viên từ cả semantic selectors lẫn cha/ông của các đoạn văn thật.
+              const scoreMap = new Map();
+              const addCandidate = (el, delta) => {
+                if (!el || el === document.body || el === document.documentElement) return;
+                if (el.matches && el.matches(activeJunkSel)) return;
+                if (inJunk(el, null)) return;
+                if (history && !isVisible(el)) return;
+                scoreMap.set(el, (scoreMap.get(el) || 0) + delta);
+              };
+
+              try {
+                Array.from(document.querySelectorAll(semanticSel)).slice(0, 60).forEach(el => addCandidate(el, 25));
+              } catch (_) {}
+
+              const allDocParagraphs = Array.from(document.querySelectorAll('p')).slice(0, 400);
+              for (const p of allDocParagraphs) {
+                if (!isVisible(p) || p.closest('a') || inJunk(p, null)) continue;
+                const text = clean(p.innerText);
+                if (text.length < 30) continue;
+                if (linkDensity(p) > 0.45) continue;
+                const commas = (text.match(/[,.;:!?，。；]/g) || []).length;
+                const weight = 1 + Math.min(commas, 6) * 1.5 + Math.min(text.length / 70, 5);
+                const parent = p.parentElement;
+                if (parent) {
+                  addCandidate(parent, weight * 100);
+                  if (parent.parentElement) {
+                    addCandidate(parent.parentElement, weight * 45);
+                    if (parent.parentElement.parentElement) {
+                      addCandidate(parent.parentElement.parentElement, weight * 18);
+                    }
+                  }
+                }
+              }
+
+              const evaluateCandidate = node => {
+                const base = scoreMap.get(node) || 0;
+                const ps = node.querySelectorAll ? Array.from(node.querySelectorAll('p')).slice(0, 200) : [];
+                let proseChars = 0;
+                let proseCount = 0;
+                for (const p of ps) {
+                  if (!isVisible(p) || p.closest('a') || inJunk(p, node)) continue;
+                  const t = clean(p.innerText);
+                  if (t.length < 25) continue;
+                  if (linkDensity(p) > 0.5) continue;
+                  proseChars += t.length;
+                  proseCount++;
+                }
+                if (proseCount === 0 && base < 50) return 0;
+                const hint = ((node.className && typeof node.className === 'string' ? node.className : '') + ' ' + (node.id || ''));
+                let mult = 1.0;
+                if (node.getAttribute && node.getAttribute('itemprop') === 'articleBody') mult *= 1.45;
+                if (positiveRe.test(hint)) mult *= 1.25;
+                if (negativeRe.test(hint)) mult *= 0.15;
+                const ld = linkDensity(node);
+                const densityFactor = Math.max(0.08, 1 - Math.min(ld, 0.92));
+                return (base + proseChars + proseCount * 140) * mult * densityFactor;
+              };
+
+              let candidates = Array.from(scoreMap.keys());
+              if (history) {
+                const eligible = candidates.filter(el => el.matches && el.matches(semanticSel));
+                if (!eligible.length) return null;
+                candidates = eligible;
+              }
+              candidates.sort((a, b) => evaluateCandidate(b) - evaluateCandidate(a));
+              const root = (candidates.length && evaluateCandidate(candidates[0]) > 0) ? candidates[0] : (history ? null : document.body);
+              if (!root) return null;
+
+              const isJunkNode = node => {
                 try {
                   if (node.closest('a')) return true;
-                  const box = node.closest(history ? historyJunkSel : junkSel);
-                  if (box && box !== root && root.contains(box)) return true;
-                  if (history && (!node.getClientRects().length || getComputedStyle(node).visibility !== 'visible' ||
-                      node.querySelector(historyJunkSel))) return true;
+                  if (inJunk(node, root)) return true;
+                  if (!isVisible(node)) return true;
+                  if (history && node.querySelector(historyJunkSel)) return true;
                 } catch (_) {}
                 const total = clean(node.innerText).length;
                 if (!total) return true;
-                let linked = 0;
-                node.querySelectorAll('a').forEach(a => { linked += clean(a.innerText).length; });
-                return linked / total > 0.6;
+                if (boilerplateRe.test(clean(node.innerText))) return true;
+                return linkDensity(node) > 0.55;
               };
-              const allParagraphs = Array.from(root.querySelectorAll ? root.querySelectorAll('p') : []);
+
               if (history) {
+                const allParagraphs = Array.from(root.querySelectorAll ? root.querySelectorAll('p') : []);
                 const paragraphs = [];
                 let remaining = 12000;
                 for (const node of allParagraphs.slice(0, 240)) {
                   if (remaining <= 0 || paragraphs.length >= 120) break;
-                  if (isJunk(node)) continue;
+                  if (isJunkNode(node)) continue;
                   const text = clean(node.innerText);
                   if (text.length < 12) continue;
                   const piece = text.slice(0, remaining);
                   paragraphs.push(piece);
                   remaining -= piece.length + 1;
                 }
-                const isArticle = root.matches(articleSel) ||
+                const isArticle = (root.matches && root.matches(articleSel)) ||
                   document.querySelector('meta[property="og:type"][content="article" i]');
                 if (!paragraphs.length || (!isArticle && (paragraphs.length < 2 || remaining > 11840))) return null;
                 return JSON.stringify({ url: location.href, paragraphs: paragraphs });
               }
-              const keptNodes = allParagraphs.filter(node => !isJunk(node));
-              // Nếu lọc quá tay (trang đặt tên class lạ) thì quay về danh sách đầy đủ.
-              const useNodes = keptNodes.length >= 2 ? keptNodes : allParagraphs;
-              let paragraphs = useNodes
-                .map(node => clean(node.innerText))
-                .filter(text => text.length >= 35);
-              if (paragraphs.length < 2) {
-                paragraphs = (root.innerText || '').split(/\n{1,}/).map(clean).filter(text => text.length >= 55);
+
+              const titleNode = document.querySelector('article h1, main h1, .article__title, .detail-title, .title-detail, h1');
+              const ogTitle = document.querySelector('meta[property="og:title"]');
+              const title = clean(titleNode && titleNode.innerText) || clean(ogTitle && ogTitle.getAttribute('content')) || clean(document.title) || 'Bài viết';
+              const authorNode = document.querySelector('[rel="author"], [itemprop="author"], .article__source .author, .author-name, .author, .byline');
+              const metaAuthor = document.querySelector('meta[name="author"]');
+              const author = clean(authorNode && authorNode.innerText) || clean(metaAuthor && metaAuthor.getAttribute('content'));
+
+              const blockNodes = Array.from(root.querySelectorAll ? root.querySelectorAll('p, h2, h3, h4, blockquote, li') : [])
+                .filter(node => {
+                  // Tránh lặp khi blockquote hoặc li chứa thẻ p con bên trong.
+                  if ((node.tagName === 'BLOCKQUOTE' || node.tagName === 'LI') && node.querySelector('p')) return false;
+                  return true;
+                });
+              const keptNodes = blockNodes.filter(node => !isJunkNode(node));
+              const useNodes = keptNodes.length >= 2 ? keptNodes : blockNodes;
+
+              const seen = new Set();
+              if (title) seen.add(title.toLowerCase());
+              if (author) seen.add(author.toLowerCase());
+
+              const paragraphs = [];
+              // Lấy thêm đoạn sapo/lead nằm ngay phía trên thân bài (phổ biến trên báo Việt & báo quốc tế).
+              const sapoSel = '.article__sapo, .sapo, [class*="sapo" i], .cms-desc, .detail-sapo, .singular-sapo, .lead, .standfirst, .article-summary, [itemprop="description"]';
+              let scope = root.parentElement;
+              for (let depth = 0; depth < 2 && scope && scope !== document.body; depth++, scope = scope.parentElement) {
+                const sapo = scope.querySelector(sapoSel);
+                if (sapo && !root.contains(sapo) && isVisible(sapo) && !inJunk(sapo, scope) && linkDensity(sapo) < 0.3) {
+                  const sapoText = clean(sapo.innerText);
+                  if (sapoText.length >= 30 && sapoText.length <= 1000 && !seen.has(sapoText.toLowerCase())) {
+                    seen.add(sapoText.toLowerCase());
+                    paragraphs.push(sapoText);
+                    break;
+                  }
+                }
               }
-              paragraphs = paragraphs.slice(0, 120);
-              const titleNode = document.querySelector('article h1, main h1, h1');
-              const title = clean(titleNode && titleNode.innerText) || clean(document.title) || 'Bài viết';
-              const authorNode = document.querySelector('[rel="author"], [itemprop="author"], .author, .byline');
-              const author = clean(authorNode && authorNode.innerText);
-              return JSON.stringify({ title: title, author: author, source: location.hostname || '', language: (root.closest('[lang]') || document.documentElement).getAttribute('lang') || '', paragraphs: paragraphs });
+
+              for (const node of useNodes) {
+                const text = clean(node.innerText);
+                if (!text) continue;
+                const tag = node.tagName;
+                const isHeading = tag === 'H2' || tag === 'H3' || tag === 'H4' ||
+                  (tag === 'P' && node.children.length === 1 && (node.children[0].tagName === 'B' || node.children[0].tagName === 'STRONG'));
+                const minLen = isHeading ? 8 : 20;
+                if (text.length < minLen) continue;
+                const key = text.toLowerCase();
+                if (seen.has(key)) continue;
+                seen.add(key);
+                paragraphs.push(text);
+                if (paragraphs.length >= 120) break;
+              }
+
+              if (paragraphs.length < 2) {
+                const lines = (root.innerText || '').split(/\n{1,}/).map(clean).filter(text => text.length >= 40 && !boilerplateRe.test(text));
+                for (const line of lines) {
+                  const key = line.toLowerCase();
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  paragraphs.push(line);
+                  if (paragraphs.length >= 120) break;
+                }
+              }
+
+              return JSON.stringify({
+                title: title,
+                author: author,
+                source: location.hostname || '',
+                language: (root.closest('[lang]') || document.documentElement).getAttribute('lang') || '',
+                paragraphs: paragraphs.slice(0, 120)
+              });
             })();
         """.trimIndent()
 
@@ -1873,7 +2005,7 @@ internal class ReaderModeController(
             val content = buildList {
                 for (index in 0 until paragraphs.length()) {
                     val value = paragraphs.optString(index).trim()
-                    if (value.length >= 25) add(value)
+                    if (value.length >= 8) add(value)
                 }
             }
             if (content.isEmpty()) return null
