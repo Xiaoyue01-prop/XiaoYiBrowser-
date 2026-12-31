@@ -78,45 +78,51 @@ internal class SmartOrganizerController(
             handler.postDelayed(this, 60_000L)
         }
     }
-    // A persisted one-shot offer: only automated proposals arm this timer.
-    private val offerTick = object : Runnable {
-        override fun run() {
-            val p = pending ?: return
-            if (!foreground || destroyed || !auto || !p.autoOfferPending) return
-            if (p.owner != AuthManager.account(activity)) return
-            if (!busy && !sheet.isShowing && allowed() && canAutoShow()) {
-                val current = tabs.getAll().filterNot { it.isPrivate }.associateBy { it.id }
-                if (p.fingerprints.any { (id, hash) -> current[id]?.let(::fingerprint) != hash }) {
-                    // Leave a stale proposal available for manual reanalysis; don't interrupt browsing.
-                    consumeOffer(p)
-                    return
-                }
-                try {
-                    show(onAutoApplied, automatic = true)
-                } catch (_: android.view.WindowManager.BadTokenException) {
-                    sheet.dismiss(immediate = true)
-                }
-            }
-            scheduleOffer()
+    private val liveEventKey = "organizer:proposal"
+
+    private fun syncLiveOffer() {
+        val p = pending
+        if (destroyed || !auto || p == null || !p.autoOfferPending || !allowed() ||
+            p.owner != AuthManager.account(activity)) {
+            clearLiveOffer()
+            return
         }
+        val tabCount = p.groups.sumOf { g -> g.ids.count { id -> id !in p.excluded } }
+        if (tabCount <= 0) {
+            clearLiveOffer()
+            return
+        }
+        LiveEventHub.post(
+            LiveEvent(
+                key = liveEventKey,
+                kind = LiveKind.ORGANIZER,
+                title = "Đề xuất phân loại tab",
+                subtitle = "${p.groups.size} nhóm · $tabCount tab"
+            )
+        )
     }
+
+    private fun clearLiveOffer() {
+        LiveEventHub.remove(liveEventKey)
+    }
+
     private fun scheduleOffer() {
-        handler.removeCallbacks(offerTick)
-        if (foreground && !destroyed && auto && pending?.autoOfferPending == true)
-            handler.postDelayed(offerTick, 2_000L)
+        syncLiveOffer()
     }
+
     private fun consumeOffer(p: Preview) {
-        if (!p.autoOfferPending) return
-        p.autoOfferPending = false
-        save()
-        handler.removeCallbacks(offerTick)
+        if (p.autoOfferPending) {
+            p.autoOfferPending = false
+            save()
+        }
+        clearLiveOffer()
     }
     private var observedOwner = AuthManager.account(activity)
     private val stopObserve = AuthManager.observeAccount(activity) {
         val owner = AuthManager.account(activity)
         if (owner == observedOwner) return@observeAccount
         observedOwner = owner
-        handler.removeCallbacks(offerTick)
+        clearLiveOffer()
         analysisJob?.cancel()
         policyLoaded = false; auto = false; learning = false; first = 0L; success = 0L; attempt = 0L
         seen = emptySet(); rules = emptyList(); undoRules = null
@@ -257,20 +263,31 @@ internal class SmartOrganizerController(
         foreground = true
         handler.postDelayed(tick, 1_500L)
     }
-    fun pause() { foreground = false; handler.removeCallbacks(tick); handler.removeCallbacks(offerTick) }
+    fun pause() { foreground = false; handler.removeCallbacks(tick) }
     private fun checkAutomatic() {
         if (!foreground || !allowed() || busy || sheet.isShowing) return
         val owner = AuthManager.account(activity) ?: return
         loadPolicy(); load()
-        if (pending != null) { scheduleOffer(); return }
-        if (!auto) return
+        if (!auto) { clearLiveOffer(); return }
         val items = tabs.getAll().mapNotNull { item(it) }
-        if (items.size !in 2..100) return
+        if (items.size !in 2..100) {
+            syncLiveOffer()
+            return
+        }
         val now = System.currentTimeMillis()
         val changed = items.any { "${it.id}:${it.fingerprint}" !in seen }
-        if (!OrganizerPolicy.due(now, first, success, attempt, changed)) return
-        attempt = now
-        if (savePolicy()) analyze(items, payload(items), owner, automatic = true)
+        // Đủ 8 tiếng theo thời gian thực (kể cả khi đóng app mở lại): hủy phiên đề xuất cũ để chạy phiên mới.
+        if (OrganizerPolicy.due(now, first, success, attempt, changed)) {
+            if (pending != null) {
+                pending = null
+                save()
+                clearLiveOffer()
+            }
+            attempt = now
+            if (savePolicy()) analyze(items, payload(items), owner, automatic = true)
+            return
+        }
+        syncLiveOffer()
     }
     fun menuStatus(): String? {
         if (!allowed()) return null
@@ -291,7 +308,7 @@ internal class SmartOrganizerController(
         }
         else { undoRules = null; undo = null; undoOwner = null; toast("Các nhóm đã thay đổi; không thể hoàn tác an toàn") }
     }
-    fun destroy() { destroyed = true; pause(); tabs.onManualGroupMove = null; sheet.dismiss(immediate = true); stopObserve(); scope.cancel(); redraw = null; changed = null }
+    fun destroy() { destroyed = true; pause(); clearLiveOffer(); tabs.onManualGroupMove = null; sheet.dismiss(immediate = true); stopObserve(); scope.cancel(); redraw = null; changed = null }
 
     private fun parse(result: JSONObject, items: List<Item>, owner: String): Preview {
         val groups = result.getJSONArray("groups")
@@ -545,7 +562,7 @@ internal class SmartOrganizerController(
                         auto = false
                         if (automaticRequest) analysisJob?.cancel()
                         pending?.let(::consumeOffer)
-                        handler.removeCallbacks(offerTick)
+                        clearLiveOffer()
                         if (!savePolicy()) redraw?.invoke()
                     }
                 }

@@ -3557,6 +3557,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                     LiveKind.READER -> openReader(null)
                     LiveKind.READER_AUDIO -> openReaderAudio(event)
                     LiveKind.VIDEO, LiveKind.MUSIC -> currentWebMedia(event)?.let { runWebMediaAction(it, "reveal") }
+                    LiveKind.ORGANIZER -> menu.showOrganizer()
                 }
             }
         )

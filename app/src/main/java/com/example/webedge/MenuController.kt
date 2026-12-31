@@ -583,6 +583,7 @@ internal class MenuController(
 
     fun resumeOrganizer() { organizer.resume() }
     fun pauseOrganizer() { if (organizerDelegate.isInitialized()) organizer.pause() }
+    fun showOrganizer() { organizer.show(onOrganizerApplied) }
 
     fun destroy() {
         if (organizerDelegate.isInitialized()) organizer.destroy()
