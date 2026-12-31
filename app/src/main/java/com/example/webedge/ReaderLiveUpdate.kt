@@ -8,7 +8,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.os.Bundle
 
 /**
@@ -22,8 +21,6 @@ object ReaderLiveUpdate {
     // Phòng khi tiến trình bị hệ thống dọn lúc đang ở nền: thông báo tự gỡ sau thời gian này.
     private const val TIMEOUT_MS = 3L * 60L * 60L * 1000L
 
-    private val accentColor = Color.rgb(10, 132, 255)
-
     fun post(context: Context, title: String, host: String, percent: Int) {
         val appContext = context.applicationContext
         if (appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
@@ -36,12 +33,7 @@ object ReaderLiveUpdate {
         )
 
         val value = percent.coerceIn(0, 100)
-        val progressStyle = Notification.ProgressStyle()
-            .setStyledByProgress(true)
-            .setProgress(value)
-            .setProgressSegments(
-                listOf(Notification.ProgressStyle.Segment(100).setColor(accentColor))
-            )
+        val progressStyle = LiveUpdateSakuraStyle.build(appContext, value)
 
         val openApp = PendingIntent.getActivity(
             appContext,
@@ -54,7 +46,7 @@ object ReaderLiveUpdate {
 
         val notification = Notification.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_reader)
-            .setColor(accentColor)
+            .setColor(LiveUpdateSakuraStyle.SAKURA_PINK)
             .setContentTitle(title.ifBlank { "Đang đọc" })
             .setContentText("Đã đọc $value%")
             .setSubText(host.ifBlank { null })

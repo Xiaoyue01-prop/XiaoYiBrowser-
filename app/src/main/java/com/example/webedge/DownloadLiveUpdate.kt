@@ -406,17 +406,13 @@ object DownloadLiveUpdate {
             )
         )
 
-        val accent = if (paused) Color.rgb(255, 159, 10) else progressColor
-        val progressStyle = Notification.ProgressStyle()
-            .setStyledByProgress(true)
-            .setProgress(if (total > 0L) percent else 0)
-            .setProgressSegments(
-                listOf(
-                    Notification.ProgressStyle.Segment(100)
-                        .setColor(accent)
-                )
-            )
-            .setProgressIndeterminate(total <= 0L)
+        val accent = if (paused) Color.rgb(255, 159, 10) else LiveUpdateSakuraStyle.SAKURA_PINK
+        val progressStyle = LiveUpdateSakuraStyle.build(
+            context = context,
+            percent = percent,
+            indeterminate = total <= 0L,
+            paused = paused
+        )
 
         // Dòng chữ: "45% · 12.3 MB / 45.0 MB · còn 15 giây"; tốc độ nằm ở dòng phụ phía trên.
         val eta = if (!paused && total > 0L && speedBps > 0L) etaText((total - downloaded) / speedBps) else null
@@ -427,7 +423,7 @@ object DownloadLiveUpdate {
         }
         val sub = when {
             paused -> "Tạm dừng"
-            speedBps > 0L -> "Đang tải · ${formatBytes(speedBps)}/s"
+            speedBps > 0L -> "${formatBytes(speedBps)}/s"
             else -> "Đang tải"
         }
 
@@ -507,12 +503,16 @@ object DownloadLiveUpdate {
             b.setShowWhen(false)
             b.setExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
             b.setStyle(
-                Notification.ProgressStyle()
-                    .setStyledByProgress(true)
-                    .setProgress(if (kind == Kind.DONE) 100 else 0)
-                    .setProgressSegments(
-                        listOf(Notification.ProgressStyle.Segment(100).setColor(color))
-                    )
+                if (kind == Kind.DONE) {
+                    LiveUpdateSakuraStyle.build(context, 100)
+                } else {
+                    Notification.ProgressStyle()
+                        .setStyledByProgress(true)
+                        .setProgress(0)
+                        .setProgressSegments(
+                            listOf(Notification.ProgressStyle.Segment(100).setColor(color))
+                        )
+                }
             )
         }
 
