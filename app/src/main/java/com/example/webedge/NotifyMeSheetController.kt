@@ -21,11 +21,13 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.dynamicanimation.animation.DynamicAnimation
 
 /** Manage Notify Me subscriptions and delivery settings. */
 internal class NotifyMeSheetController(
@@ -170,7 +172,124 @@ internal class NotifyMeSheetController(
         r.addView(switch, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         add(parent, InlineHelp.wrap(r, title, label(detail, 12f, true)))
     }
-    private fun pageCard(draft: NotifyMeDraft, status: String, onTap: (() -> Unit)? = null): LinearLayout = card().apply {
+    private class ExpandableCard(
+        val view: LinearLayout,
+        private val chevron: TextView,
+        private val detailWrap: FrameLayout,
+        private val detailContent: LinearLayout,
+        private val slidePx: Float,
+    ) {
+        var isExpanded: Boolean = false
+            private set
+        private var heightAnim: AnimationSystem.FloatSpringHandle? = null
+
+        fun setExpanded(on: Boolean, animate: Boolean) {
+            if (isExpanded == on && animate) return
+            isExpanded = on
+            heightAnim?.cancel()
+            heightAnim = null
+            if (animate) {
+                AnimationSystem.spring(chevron, DynamicAnimation.ROTATION, if (on) 180f else 0f, AnimationSystem.SETTLE)
+            } else {
+                AnimationSystem.cancel(chevron, DynamicAnimation.ROTATION)
+                chevron.rotation = if (on) 180f else 0f
+            }
+            val lp = detailWrap.layoutParams
+            val width = (view.width - view.paddingLeft - view.paddingRight).takeIf { it > 0 } ?: 0
+            if (!animate || width <= 0 || lp == null) {
+                AnimationSystem.cancel(detailContent)
+                detailContent.alpha = if (on) 1f else 0f
+                detailContent.translationY = 0f
+                detailWrap.visibility = if (on) View.VISIBLE else View.GONE
+                lp?.let { it.height = ViewGroup.LayoutParams.WRAP_CONTENT; detailWrap.layoutParams = it }
+                return
+            }
+            val fromH = if (detailWrap.visibility == View.VISIBLE) detailWrap.height else 0
+            if (on) {
+                detailWrap.visibility = View.VISIBLE
+                detailContent.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                val targetH = detailContent.measuredHeight
+                lp.height = fromH
+                detailWrap.layoutParams = lp
+                if (fromH == 0) {
+                    detailContent.alpha = 0f
+                    detailContent.translationY = -slidePx
+                }
+                AnimationSystem.fade(detailContent, 1f, AnimationSystem.QUICK)
+                AnimationSystem.spring(detailContent, DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.SETTLE)
+                heightAnim = AnimationSystem.springFloat(
+                    from = fromH.toFloat(),
+                    to = targetH.toFloat(),
+                    spec = AnimationSystem.SETTLE,
+                    onUpdate = { h ->
+                        val nh = h.toInt().coerceAtLeast(0)
+                        if (lp.height != nh) {
+                            lp.height = nh
+                            detailWrap.layoutParams = lp
+                        }
+                    },
+                    onEnd = { canceled, _, _ ->
+                        if (!canceled && isExpanded) {
+                            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                            detailWrap.layoutParams = lp
+                        }
+                    }
+                )
+            } else {
+                if (fromH <= 0) {
+                    detailWrap.visibility = View.GONE
+                    detailContent.alpha = 0f
+                    detailContent.translationY = 0f
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    detailWrap.layoutParams = lp
+                    return
+                }
+                lp.height = fromH
+                detailWrap.layoutParams = lp
+                AnimationSystem.fade(detailContent, 0f, AnimationSystem.QUICK)
+                AnimationSystem.spring(detailContent, DynamicAnimation.TRANSLATION_Y, -slidePx, AnimationSystem.DISMISS)
+                heightAnim = AnimationSystem.springFloat(
+                    from = fromH.toFloat(),
+                    to = 0f,
+                    spec = AnimationSystem.DISMISS,
+                    onUpdate = { h ->
+                        val nh = h.toInt().coerceAtLeast(0)
+                        if (lp.height != nh) {
+                            lp.height = nh
+                            detailWrap.layoutParams = lp
+                        }
+                    },
+                    onEnd = { canceled, _, _ ->
+                        if (!canceled && !isExpanded) {
+                            detailWrap.visibility = View.GONE
+                            detailContent.translationY = 0f
+                            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                            detailWrap.layoutParams = lp
+                        }
+                    }
+                )
+            }
+        }
+
+        fun cancel() {
+            heightAnim?.cancel()
+            heightAnim = null
+            AnimationSystem.cancel(chevron)
+            AnimationSystem.cancel(detailContent)
+        }
+    }
+
+    private fun expandablePageCard(
+        draft: NotifyMeDraft,
+        status: String,
+        initiallyExpanded: Boolean,
+        onToggle: (ExpandableCard) -> Unit,
+        buildDetail: (LinearLayout) -> Unit,
+    ): ExpandableCard {
+        val container = card()
         val r = row()
         r.addView(icon(Icons.BELL), LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(12) })
         val info = column()
@@ -181,12 +300,28 @@ internal class NotifyMeSheetController(
         add(info, label(draft.domain, 12f, true), 3)
         add(info, label(status, 12f, true), 5)
         r.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-        if (onTap != null) {
-            r.addView(label("⌄", 20f), LinearLayout.LayoutParams(dp(24), -2))
-            r.setOnClickListener { if (allowed()) onTap() }
-            AnimationSystem.press(r, Constants.PRESS_SCALE_BTN)
+        val chevron = label("⌄", 20f).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
         }
-        add(this, r)
+        r.addView(chevron, LinearLayout.LayoutParams(dp(28), dp(28)))
+        add(container, r)
+        val detailContent = column().apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        buildDetail(detailContent)
+        val detailWrap = FrameLayout(activity).apply {
+            clipChildren = true
+            clipToPadding = true
+            addView(detailContent, FrameLayout.LayoutParams(-1, -2))
+        }
+        add(container, detailWrap)
+        val expandable = ExpandableCard(container, chevron, detailWrap, detailContent, dp(8).toFloat())
+        expandable.setExpanded(initiallyExpanded, animate = false)
+        r.setOnClickListener { if (allowed()) onToggle(expandable) }
+        AnimationSystem.press(r, Constants.PRESS_SCALE_BTN)
+        return expandable
     }
 
     private fun settings(initial: NotifyMeDraft, onChange: (NotifyMeDraft) -> Unit): LinearLayout {
@@ -354,7 +489,10 @@ internal class NotifyMeSheetController(
             addView(scrollContent, FrameLayout.LayoutParams(-1, -2))
         }
         lateinit var control: GlassSystem.SegmentedControl
-        fun render(resetScroll: Boolean = false) {
+        val cards = mutableListOf<ExpandableCard>()
+        fun render(resetScroll: Boolean = false, slideDir: Int = 0) {
+            cards.forEach { it.cancel() }
+            cards.clear()
             tones.clear()
             lastRunLabel = null
             body.removeAllViews()
@@ -370,20 +508,27 @@ internal class NotifyMeSheetController(
                         val rule = preview?.optJSONObject("rule")
                         val unit = if (rule?.optString("kind") == "episode") "Tập" else "Chương"
                         val shown = if (rule != null) d.copy(title = rule.optString("title", d.title)) else d
-                        val item = pageCard(shown, if (rule != null) "$unit ${rule.optString("latest")} · Đã xác minh trên server" else "Chưa phân tích AI") {
-                            expanded = !expanded; render()
-                        }
-                        if (expanded) {
-                            divider(item)
+                        val item = expandablePageCard(
+                            draft = shown,
+                            status = if (rule != null) "$unit ${rule.optString("latest")} · Đã xác minh trên server" else "Chưa phân tích AI",
+                            initiallyExpanded = expanded,
+                            onToggle = { card ->
+                                val next = !card.isExpanded
+                                expanded = next
+                                card.setExpanded(next, animate = true)
+                            },
+                        ) { detail ->
+                            divider(detail)
                             if (rule != null) {
-                                add(item, label("Tên nội dung: ${rule.optString("title")}", 15f, bold = true))
-                                add(item, label("$unit ${rule.optString("latest")} · ${rule.optString("latest_url")}", 13f, true), 5)
-                                add(item, button("Phân tích lại") { if (!busy) { preview = null; previewPage(); redraw() } }.apply { isEnabled = !busy }, 8)
+                                add(detail, label("Tên nội dung: ${rule.optString("title")}", 15f, bold = true))
+                                add(detail, label("$unit ${rule.optString("latest")} · ${rule.optString("latest_url")}", 13f, true), 5)
+                                add(detail, button("Phân tích lại") { if (!busy) { preview = null; previewPage(); redraw() } }.apply { isEnabled = !busy }, 8)
                             } else {
-                                add(item, InlineHelp.wrap(button(if (busy) "Đang xử lý…" else "AI phân tích", primary = true, inRow = true) { previewPage() }.apply { isEnabled = !busy }, "AI phân tích", label("AI chọn danh sách tập/chương; server kiểm tra lại trang công khai.", 13f, true)), 8)
+                                add(detail, InlineHelp.wrap(button(if (busy) "Đang xử lý…" else "AI phân tích", primary = true, inRow = true) { previewPage() }.apply { isEnabled = !busy }, "AI phân tích", label("AI chọn danh sách tập/chương; server kiểm tra lại trang công khai.", 13f, true)), 8)
                             }
                         }
-                        add(body, item)
+                        cards += item
+                        add(body, item.view)
                         add(body, settings(d) { draft = it }, 14)
                         val save = button("Đăng ký theo dõi trên server", primary = true) {
                             val ticket = preview?.optJSONObject("ticket") ?: return@button
@@ -431,6 +576,7 @@ internal class NotifyMeSheetController(
                         add(this, label(if (listLoaded) "Chưa có nội dung đăng ký" else "Chưa tải danh sách", 16f, bold = true))
                         if (!listLoaded) add(this, label("Đồng bộ danh sách một lần để bắt đầu đọc trên máy.", 13f, true), 6)
                     }, 10)
+                    var activeWatchCard: ExpandableCard? = null
                     registered.forEach { saved ->
                         val url = saved.url
                         val rowDraft = NotifyMeDraft.fromPage(url, saved.title) ?: return@forEach
@@ -443,22 +589,32 @@ internal class NotifyMeSheetController(
                             "loading", "" -> "chưa đọc được danh sách"
                             else -> "lỗi đọc trên máy"
                         }
-                        val item = pageCard(rowDraft, "$unit ${NotifyReleaseNumber.display(saved.latest)} · $status") {
-                            expandedWatch = if (expandedWatch == url) null else url
-                            render()
-                        }
-                        if (expandedWatch == url) {
-                            divider(item)
+                        val initiallyOpen = expandedWatch == url
+                        val item = expandablePageCard(
+                            draft = rowDraft,
+                            status = "$unit ${NotifyReleaseNumber.display(saved.latest)} · $status",
+                            initiallyExpanded = initiallyOpen,
+                            onToggle = { card ->
+                                val next = !card.isExpanded
+                                if (next && activeWatchCard != null && activeWatchCard !== card) {
+                                    activeWatchCard?.setExpanded(false, animate = true)
+                                }
+                                card.setExpanded(next, animate = true)
+                                activeWatchCard = if (next) card else null
+                                expandedWatch = if (next) url else null
+                            },
+                        ) { detail ->
+                            divider(detail)
                             val watchId = saved.id
                             sheetAccount?.let { account ->
                                 var options = NotifyReleaseOptions.get(activity, account, watchId)
-                                toggle(item, "Instant Open", "Tải trước trang khi có chương hoặc tập mới. Lịch đọc mỗi giờ; Live Update tự động khi có tập mới.", options.instantOpen) {
+                                toggle(detail, "Instant Open", "Tải trước trang khi có chương hoặc tập mới. Lịch đọc mỗi giờ; Live Update tự động khi có tập mới.", options.instantOpen) {
                                     if (!active()) return@toggle
                                     options = options.copy(instantOpen = it)
                                     options.save(activity, account, watchId)
                                 }
                             }
-                            add(item, button("Bỏ theo dõi") {
+                            add(detail, button("Bỏ theo dõi") {
                                 sheet.styledDialog("Bỏ theo dõi?", rowDraft.title, "Xóa", destructive = true, secure = true) {
                                     network {
                                         NotifyCatalog.delete(activity, sheetAccount, watchId) {
@@ -471,7 +627,9 @@ internal class NotifyMeSheetController(
                                 }
                             }.apply { isEnabled = !busy }, 8)
                         }
-                        add(body, item, 10)
+                        if (initiallyOpen) activeWatchCard = item
+                        cards += item
+                        add(body, item.view, 10)
                     }
                     if (DeveloperTools.ENABLED) {
                         add(body, button("Test Live Update (DEMO)") { toast(NotifyMeLiveUpdateProbe.post(activity)) }, 14)
@@ -520,6 +678,13 @@ internal class NotifyMeSheetController(
                 }
             }
             if (resetScroll) scroll.scrollTo(0, 0)
+            if (slideDir != 0) {
+                AnimationSystem.cancel(body)
+                body.alpha = 0f
+                body.translationX = slideDir * dp(16).toFloat()
+                AnimationSystem.fade(body, 1f, AnimationSystem.QUICK)
+                AnimationSystem.spring(body, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)
+            }
         }
         val dark = GlassSystem.isDarkPage()
         control = GlassSystem.SegmentedControl(
@@ -527,7 +692,13 @@ internal class NotifyMeSheetController(
             labels = listOf("Tổng quan", "Following", "Xem sau"), initialIndex = tab,
             selectedColor = accent, normalColor = GlassSystem.pageSecondaryText(GlassSystem.currentPageBackground()),
             trackFill = GlassSystem.createSegmentedTrack(28, density, dark)
-        ) { index -> if (allowed()) { tab = index; render(true) } }
+        ) { index ->
+            if (allowed()) {
+                val dir = if (index >= tab) 1 else -1
+                tab = index
+                render(resetScroll = true, slideDir = dir)
+            }
+        }
         // Keep the selector attached while switching sections so its glass thumb can animate.
         scrollContent.addView(control.view, LinearLayout.LayoutParams(-2, dp(48)).apply {
             gravity = android.view.Gravity.CENTER_HORIZONTAL
@@ -551,7 +722,12 @@ internal class NotifyMeSheetController(
             }
         }
         scope.launch { loadLocalList() }
-        sheet.show("Notify Me", page, onDismiss = { stopObservingWorker(); stopObserving(); scope.cancel(); tones.clear() }, onPageToneChanged = { color ->
+        sheet.show("Notify Me", page, onDismiss = {
+            cards.forEach { it.cancel() }
+            cards.clear()
+            AnimationSystem.cancel(body)
+            stopObservingWorker(); stopObserving(); scope.cancel(); tones.clear()
+        }, onPageToneChanged = { color ->
             control.applyPageTone(GlassSystem.isDarkPage(color), accent, GlassSystem.pageSecondaryText(color))
             tones.toList().forEach { it(color) }
         })
