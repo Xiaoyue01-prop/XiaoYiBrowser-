@@ -7,7 +7,6 @@ import android.graphics.Typeface
 import android.text.TextUtils
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
