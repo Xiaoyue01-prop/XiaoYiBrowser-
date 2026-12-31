@@ -706,10 +706,12 @@ class OrbMenuController internal constructor(
         }
     }
 
+    internal val orbButton: FrameLayout get() = mainBtn
+
     /**
      * Đóng các nút con rồi thu Orb vào tâm URL Pill khi toolbar compact.
      */
-    fun setToolbarCompact(compact: Boolean, pillAnchor: View) {
+    fun setToolbarCompact(compact: Boolean, pillAnchor: View, handledByFusion: Boolean = false) {
         if (compact == isCompacted) return
         if (temporarilyHidden || !toolbarAvailable) return
         if (compact) {
@@ -719,7 +721,7 @@ class OrbMenuController internal constructor(
             restoringFromCompact = false
             hideSubButtons()
             compactedMain = mainBtn.visibility == View.VISIBLE
-            if (compactedMain) {
+            if (compactedMain && !handledByFusion) {
                 val (x, y) = translationAtPill(pillAnchor)
                 AnimationSystem.spring(mainBtn, DynamicAnimation.TRANSLATION_X, x, AnimationSystem.MENU_MORPH_CLOSE)
                 AnimationSystem.spring(mainBtn, DynamicAnimation.TRANSLATION_Y, y, AnimationSystem.MENU_MORPH_CLOSE)
@@ -728,12 +730,19 @@ class OrbMenuController internal constructor(
             }
         } else {
             isCompacted = false
-            restoringFromCompact = true
             if (!compactedMain) {
                 restoringFromCompact = false
                 applyAvailability()
                 return
             }
+            if (handledByFusion) {
+                restoringFromCompact = false
+                compactedMain = false
+                if (mainBtn.parent != null) mainBtn.visibility = View.VISIBLE
+                applyAvailability()
+                return
+            }
+            restoringFromCompact = true
             if (mainBtn.parent != null) {
                 mainBtn.visibility = View.VISIBLE
                 AnimationSystem.spring(mainBtn, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)

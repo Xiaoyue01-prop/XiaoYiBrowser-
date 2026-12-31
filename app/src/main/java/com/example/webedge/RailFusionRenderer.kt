@@ -18,6 +18,10 @@ internal class RailFusionRenderer(
         var searchY = 0f
         var searchRadiusX = 0f
         var searchRadiusY = 0f
+        var search2X = 0f
+        var search2Y = 0f
+        var search2RadiusX = 0f
+        var search2RadiusY = 0f
         var railX = 0f
         var railY = 0f
         var railHalfWidth = 0f

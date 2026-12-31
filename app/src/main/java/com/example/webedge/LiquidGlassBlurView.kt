@@ -122,6 +122,8 @@ internal open class LiquidGlassBlurView(
             }
             shader.setFloatUniform("searchShape", frame.searchX, frame.searchY, frame.searchRadiusX,
                 frame.searchRadiusY)
+            shader.setFloatUniform("search2Shape", frame.search2X, frame.search2Y, frame.search2RadiusX,
+                frame.search2RadiusY)
             shader.setFloatUniform("railShape", frame.railX, frame.railY, frame.railHalfWidth,
                 frame.railHalfHeight)
             shader.setFloatUniform("railScale", frame.railScaleX, frame.railScaleY)

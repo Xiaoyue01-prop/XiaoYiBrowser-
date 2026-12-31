@@ -1783,6 +1783,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             addView(bar, FrameLayout.LayoutParams(-1, dp(BOTTOM_BAR_HEIGHT_DP), Gravity.BOTTOM))
         }
         root.addView(toolbarHost, FrameLayout.LayoutParams(-1, -1))
+        toolbar.attachBottomFusion(toolbarHost) { orbController?.orbButton }
         toolbar.attachSideDock(root)
         fullscreenContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -2406,7 +2407,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         orbController?.setToolbarAvailable(toolbarAvailable)
         orbController?.setTemporarilyHidden(temporarilyHidden)
         if (toolbar.isCreated) {
-            orbController?.setToolbarCompact(compact, urlPillFrame)
+            orbController?.setToolbarCompact(compact, urlPillFrame, handledByFusion = toolbar.bottomFusionOwnedCompact)
             if (::menu.isInitialized) menu.setToolbarCompact(compact, urlPillFrame)
         }
     }

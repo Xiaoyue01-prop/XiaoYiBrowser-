@@ -26,13 +26,14 @@ internal class ReaderReachFusion(
     private var generation = 0
     private var spring: AnimationSystem.FloatSpringHandle? = null
     private var optical = false
+    private var compactProgress = 0f
     var moving = false
         private set
 
     init {
         bar.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (l != ol || t != ot || r != or || b != ob) cancel()
-            else if (!moving) place(settled)
+            else if (!moving) applyCompact(compactProgress)
         }
     }
 
@@ -58,6 +59,66 @@ internal class ReaderReachFusion(
         if (!active) sampler.clearFusionFrame()
     }
 
+    /** Hút nút Back vào viên thuốc Reader (và nhả ngược ra) bằng cầu kính lỏng chung. */
+    fun applyCompact(progress: Float) {
+        if (moving) return
+        val p = progress.coerceIn(0f, 1f)
+        compactProgress = p
+        if (bar.width == 0 || back.width == 0 || pill.width == 0) return
+        val pos = position(settled)
+        val scale = 1f - .14f * p
+        pill.pivotX = if (settled == GripSide.LEFT) 0f else pill.width.toFloat()
+        pill.pivotY = pill.height * .5f
+        pill.scaleX = scale
+        pill.scaleY = scale
+
+        val pillVisualWidth = pill.width * scale
+        val pillVisualLeft = if (settled == GripSide.LEFT) pos.pill else pos.pill + pill.width * (1f - scale)
+        val pillCenterX = pillVisualLeft + pillVisualWidth * .5f
+        val pillCenterY = pill.top + pill.height * .5f
+        val absorbedBackLeft = pillCenterX - back.width * .5f
+        val backLeft = lerp(pos.back, absorbedBackLeft, p)
+
+        setPositions(backLeft, pos.pill)
+        backIcon.alpha = 1f - ((p - .22f) / .52f).coerceIn(0f, 1f)
+        val clickable = p < .5f
+        back.isClickable = clickable
+        back.isEnabled = clickable
+
+        if (p <= .001f || p >= .999f) {
+            setOptical(false)
+            val absorbed = p >= .999f
+            backGlass.visibility = if (absorbed) View.INVISIBLE else View.VISIBLE
+            backGlass.setBlurAutoUpdate(!absorbed)
+            backGlass.alpha = if (absorbed) 0f else 1f
+            return
+        }
+
+        // Giữ gần nguyên bán kính khi băng qua khe hở để tạo cổ kính lỏng dày, rồi thu gọn khi chìm vào pill.
+        val backScale = 1f - .38f * ((p - .45f) / .55f).coerceIn(0f, 1f)
+        frame.searchX = backLeft + back.width * .5f - sampler.left
+        frame.searchY = back.top + back.height * .5f - sampler.top
+        frame.searchRadiusX = back.width * .5f * backScale
+        frame.searchRadiusY = back.height * .5f * backScale
+        frame.search2RadiusX = 0f
+        frame.search2RadiusY = 0f
+        frame.railX = pillCenterX - sampler.left
+        frame.railY = pillCenterY - sampler.top
+        frame.railHalfWidth = pill.width * .5f
+        frame.railHalfHeight = pill.height * .5f
+        frame.railScaleX = scale
+        frame.railScaleY = scale
+        frame.railWarpX = 0f
+        frame.railWarpY = 0f
+        frame.railCorner = pill.height * .5f
+        frame.smoothing = (density * (1f + 14f * (1f - abs(2f * p - 1f)))).coerceAtLeast(1f)
+        frame.opticalGain = LiquidGeometry.opticalGain(1f - p)
+        val ok = sampler.setFusionFrame(frame, GlassSystem.glassRimColor())
+        setOptical(ok)
+        backGlass.alpha = if (ok) 1f else 1f - ((p - .15f) / .70f).coerceIn(0f, 1f)
+        sampler.invalidate()
+    }
+
     private fun render(pillLeft: Float, backLeft: Float, fold: Float) {
         val f = fold.coerceIn(0f, 1f)
         setPositions(backLeft, pillLeft)
@@ -67,10 +128,16 @@ internal class ReaderReachFusion(
         frame.searchY = back.top + back.height * .5f - sampler.top
         frame.searchRadiusX = back.width * .5f
         frame.searchRadiusY = back.height * .5f
+        frame.search2RadiusX = 0f
+        frame.search2RadiusY = 0f
         frame.railX = pillLeft + pill.width * .5f - sampler.left
         frame.railY = pill.top + pill.height * .5f - sampler.top
         frame.railHalfWidth = pill.width * .5f
         frame.railHalfHeight = pill.height * .5f
+        frame.railScaleX = 1f
+        frame.railScaleY = 1f
+        frame.railWarpX = 0f
+        frame.railWarpY = 0f
         frame.railCorner = pill.height * .5f
         // Bridge grows only as the shapes approach. When absorbed, the circle is inside the capsule.
         frame.smoothing = (density * (1f + 13f * (1f - abs(2f * f - 1f)))).coerceAtLeast(1f)
@@ -92,14 +159,20 @@ internal class ReaderReachFusion(
         if (moving) AnimationSystem.releaseFrameRate(bar, frameRateOwner)
         moving = false
         setOptical(false)
-        backGlass.alpha = 1f
-        backIcon.alpha = 1f
-        place(settled)
+        applyCompact(compactProgress)
     }
 
     fun move(side: GripSide, allowed: () -> Boolean, committed: () -> Unit) {
         if (moving || side == settled || side == GripSide.UNKNOWN || !allowed() ||
             bar.width < back.width + gap + pill.width || back.width == 0 || pill.width == 0) return
+        compactProgress = 0f
+        pill.scaleX = 1f
+        pill.scaleY = 1f
+        back.isClickable = true
+        back.isEnabled = true
+        backGlass.visibility = View.VISIBLE
+        backGlass.setBlurAutoUpdate(true)
+        backGlass.alpha = 1f
         if (!ValueAnimator.areAnimatorsEnabled()) {
             settled = side; place(side); committed(); return
         }

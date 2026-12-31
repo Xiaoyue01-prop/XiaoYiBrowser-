@@ -771,7 +771,7 @@ internal class ReaderModeController(
         }
     }
 
-    /** Compact the pill in place; Back and the two actions stay available. */
+    /** Thu gọn thanh Reader bằng liquid fusion: hút nút Back vào viên thuốc và nhả ngược ra khi cuộn lên. */
     private fun setBarCompact(compact: Boolean) {
         if (exiting || surface != null || gripMoving) return
         if (compact && !autoHide()) return
@@ -786,12 +786,16 @@ internal class ReaderModeController(
         fun applyProgress(value: Float) {
             val p = value.coerceIn(0f, 1f)
             barCompactProgress = p
-            // Anchor the outer edges; no control is absorbed into a now-removed address pill.
-            val scale = 1f - .12f * p
-            pill.pivotX = if (gripSide == GripSide.LEFT) 0f else pill.width.toFloat()
-            pill.pivotY = pill.height / 2f
-            pill.scaleX = scale
-            pill.scaleY = scale
+            val reach = readerReach
+            if (reach != null) {
+                reach.applyCompact(p)
+            } else {
+                val scale = 1f - .14f * p
+                pill.pivotX = if (gripSide == GripSide.LEFT) 0f else pill.width.toFloat()
+                pill.pivotY = pill.height / 2f
+                pill.scaleX = scale
+                pill.scaleY = scale
+            }
         }
         applyProgress(barCompactProgress)
         val frameRateOwner = Any()

@@ -475,6 +475,21 @@ internal class ToolbarController(
 
     val liveRailCover = LiveRailCover { rail.invalidate() }
 
+    private var bottomPillFusion: BottomPillFusion? = null
+    internal var bottomFusionOwnedCompact = false
+        private set
+
+    fun attachBottomFusion(toolbarHost: FrameLayout, orbProvider: () -> FrameLayout?) {
+        val sampler = GlassSystem.createRailFusionBlurView(activity, host.blurTarget, host.density).apply {
+            visibility = View.INVISIBLE
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        toolbarHost.addView(sampler, 0, FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM))
+        bottomPillFusion = BottomPillFusion(bar, urlPillFrame, urlBar, menuBtn, sampler, host.density, orbProvider)
+    }
+
     fun attachSideDock(root: FrameLayout) {
         val fusionGlass = GlassSystem.createRailFusionBlurView(activity, host.blurTarget, host.density).apply {
             visibility = View.INVISIBLE
@@ -539,6 +554,7 @@ internal class ToolbarController(
         dockEdge = edge
         barHidden = wasSide && edge.isSide && rememberedRail == false
         if (wasSide != edge.isSide) {
+            bottomPillFusion?.cancel(resetProgress = true)
             searchAnim?.cancel()
             searchAnim = null
             AnimationSystem.cancel(bar)
@@ -960,6 +976,7 @@ internal class ToolbarController(
             pageMenuVisibilityBeforeSearch = pageMenuBtn.visibility
         }
         host.syncBlur(900)
+        bottomPillFusion?.cancel(resetProgress = true)
         searchAnim?.cancel()
         searchAnim = null
         listOf(backBtn, menuBtn, cancelSearchBtn, tabBtn, pageMenuBtn, searchIcon).forEach { AnimationSystem.cancel(it) }

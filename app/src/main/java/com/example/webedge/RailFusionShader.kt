@@ -7,6 +7,7 @@ uniform shader backdrop;
 uniform float density;
 uniform float opticalGain;
 uniform float4 searchShape;
+uniform float4 search2Shape;
 uniform float4 railShape;
 uniform float2 railScale;
 uniform float2 railWarp;
@@ -19,11 +20,11 @@ uniform float2 searchShapeFit;
 layout(color) uniform half4 rimTint;
 """ + LiquidGlassBlurView.UNWARP_AGSL + LiquidGlassBlurView.WATER_LENS_AGSL + """
 
-float3 searchField(float2 p) {
-    float2 uv = (p - searchShape.xy) / searchShape.zw;
+float3 circleField(float2 p, float4 shape) {
+    float2 uv = (p - shape.xy) / shape.zw;
     float r = length(uv);
-    return float3((r - 1.0) * searchShape.z,
-        (uv / max(r, 0.001)) * searchShape.z / searchShape.zw);
+    return float3((r - 1.0) * shape.z,
+        (uv / max(r, 0.001)) * shape.z / shape.zw);
 }
 
 float3 railField(float2 p, out float2 local, out float2 jacobian) {
@@ -43,7 +44,15 @@ float3 railField(float2 p, out float2 local, out float2 jacobian) {
 }
 
 half4 main(float2 p) {
-    float3 a = searchField(p);
+    float4 activeSearch = searchShape;
+    float3 a = circleField(p, searchShape);
+    if (search2Shape.z > 0.5 && search2Shape.w > 0.5) {
+        float3 c = circleField(p, search2Shape);
+        if (c.x < a.x) {
+            a = c;
+            activeSearch = search2Shape;
+        }
+    }
     float2 local, jacobian;
     float3 b = railField(p, local, jacobian);
     float weight = clamp(0.5 + (b.x - a.x) / (2.0 * max(smoothing, 0.001)), 0.0, 1.0);
@@ -54,7 +63,7 @@ half4 main(float2 p) {
     if (slope < 0.65) {
         // The opposing gradients cancel in the neck. A second-order distance there
         // keeps the flat interior from looking like an edge across the join.
-        float radius = min(searchShape.z, railShape.z);
+        float radius = min(activeSearch.z, railShape.z);
         float quadratic = -2.0 * shell.x /
             max(slope + sqrt(slope * slope + 2.0 * abs(shell.x) / radius), 0.001);
         depth = mix(quadratic, depth, smoothstep(0.25, 0.65, slope));
@@ -82,8 +91,8 @@ half4 main(float2 p) {
             ray = rail;
         }
         if (weight > 0.0) {
-            float2 scale = searchShape.zw / searchShape.z;
-            float3 search = waterRay((p - searchShape.xy) / scale, float2(searchShape.z),
+            float2 scale = activeSearch.zw / activeSearch.z;
+            float3 search = waterRay((p - activeSearch.xy) / scale, float2(activeSearch.z),
                                      u * searchProfile.y, searchProfile, searchGuide, searchShapeFit.x);
             search.xy *= scale;
             ray = mix(ray, search, weight);
@@ -93,7 +102,7 @@ half4 main(float2 p) {
         float coherence = smoothstep(0.0, 0.75, slope / metric);
         // Start damping before the gradients cancel. Restrict it to points
         // close to both shapes and restore the standalone ray on separation.
-        float radius = max(0.001, min(searchShape.z, railShape.z));
+        float radius = max(0.001, min(activeSearch.z, railShape.z));
         float nearJoin = 1.0 - smoothstep(0.02, 0.60, max(a.x, b.x) / radius);
         float approaching = smoothstep(0.0, 0.23, smoothing / radius);
         coherence *= 1.0 - 0.84 * nearJoin * approaching;
