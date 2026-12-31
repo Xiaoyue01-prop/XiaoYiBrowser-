@@ -1313,28 +1313,23 @@ half4 main(float2 coord) {
             private set
 
         private val count = labels.size
-        private val trackTarget = BlurTarget(context).apply {
-            background = trackFill
-            clipChildren = false
-            clipToPadding = false
+        private val liveThumb = opticalTarget?.let { target ->
+            SegmentedBackdropLens(context, density, target)
         }
-        private val liveThumb = if (opticalTarget != null || backdrop != null) {
-            SegmentedBackdropLens(context, density, trackTarget)
-        } else null
         private val track = SegmentedGlassThumb(context, density, isNight, count, selectedIndex, liveThumb)
 
         init {
             val pad = (4 * density).toInt()
+            view.background = trackFill
             view.clipChildren = false
             view.clipToPadding = false
-            backdrop?.let { trackTarget.addView(it, FrameLayout.LayoutParams(-1, -1)) }
-            trackTarget.addView(
+            backdrop?.let { view.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+            view.addView(
                 View(context).apply { foreground = registerRimSurface(GlassRimDrawable(radiusDp * density, density)) },
                 FrameLayout.LayoutParams(-1, -1)
             )
-            view.addView(trackTarget, FrameLayout.LayoutParams(-1, -1))
 
-            // Track có padding để viên kính luôn cách mép, spring không bị cắt; nền và viền nằm trong trackTarget để thấu kính khúc xạ cả vỏ thanh dài.
+            // Track có padding để viên kính luôn cách mép, spring không bị cắt; nền và viền nằm ngoài padding.
             liveThumb?.let { view.addView(it, FrameLayout.LayoutParams(-1, -1)) }
             track.setPadding(pad, pad, pad, pad)
             track.clipChildren = false
@@ -1402,7 +1397,7 @@ half4 main(float2 coord) {
         ) {
             selectedColor = selectedTextColor ?: if (dark) Color.WHITE else Color.BLACK
             normalColor = normalTextColor ?: if (dark) Color.argb(190, 236, 237, 242) else Color.argb(150, 60, 60, 67)
-            (trackTarget.background as? GradientDrawable)?.setColor(
+            (view.background as? GradientDrawable)?.setColor(
                 if (dark) Color.argb(94, 36, 38, 44) else Color.argb(30, 118, 118, 128)
             )
             track.dark = dark
