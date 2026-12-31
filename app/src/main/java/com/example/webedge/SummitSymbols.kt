@@ -54,6 +54,7 @@ object Icons {
     const val ORGANIZER_GLOBE = "M12 3A9 9 0 1 1 11.99 3Z M3 12H21 M12 3Q4 12 12 21Q20 12 12 3Z"
     const val ARROW_UP = "M5.5 15L12 8.5L18.5 15"
     const val ARROW_DOWN = "M5.5 9L12 15.5L18.5 9"
+    const val CHEVRON_UP_DOWN = "M7.5 9.5L12 5L16.5 9.5 M7.5 14.5L12 19L16.5 14.5"
     const val CLOSE = "M5.5 5.5L18.5 18.5 M18.5 5.5L5.5 18.5"
     const val TUNE = "M3.5 5.5H9 M13 5.5H20.5 M11 3.5V7.5 M3.5 12H14 M18 12H20.5 M16 10V14 M3.5 18.5H5 M9 18.5H20.5 M7 16.5V20.5"
     const val SPEED = "M5 15A7 7 0 1 1 19 15 M12 15L16 10.5 M8 17.6H9.8 M14.2 17.6H16"
@@ -84,12 +85,23 @@ object Icons {
     const val MORPH_VIDEO = "M10 5H14C15 5 16 6 16 7V10L21 7V17L16 14V17C16 18 15 19 14 19H5C4 19 3 18 3 17V7C3 6 4 5 5 5Z"
     const val MORPH_ORGANIZER = "M11 7H18.5Q20.5 7 20.5 9V17Q20.5 19 18.5 19H5.5Q3.5 19 3.5 17V7Q3.5 5 5.5 5H9Z"
 
-    private val strokes = setOf(PRINT, SHARE, OPEN_IN_NEW, PASTE, COPY, BOOKMARK_OUTLINE, PAGE_MENU, REFRESH, HISTORY, DOWNLOAD, SEARCH, SCAN_TEXT, QR, TRANSLATE, CHECK, ARROW_BACK, ARROW_FORWARD, HOME, TABS, ORGANIZER, ARROW_UP, ORGANIZER_FOLDER, ORGANIZER_CODE, ORGANIZER_GAME, ORGANIZER_COOKING, ORGANIZER_COMPUTER, ORGANIZER_PHONE, ORGANIZER_TRAVEL, ORGANIZER_CLOUD, ORGANIZER_FINANCE, ORGANIZER_GLOBE, ARROW_DOWN, CLOSE, TUNE, SPEED, TIMER, AUTO_SCROLL, SHIELD, FOOTBALL, BELL, BOOK_OPEN, TRASH, PLUS, MINUS, WARNING, VIDEO, HEADPHONES, PLAY_OUTLINE, PAUSE_OUTLINE, STOP_OUTLINE, MUSIC_OUTLINE)
+    private val strokes = setOf(PRINT, SHARE, OPEN_IN_NEW, PASTE, COPY, BOOKMARK_OUTLINE, PAGE_MENU, REFRESH, HISTORY, DOWNLOAD, SEARCH, SCAN_TEXT, QR, TRANSLATE, CHECK, ARROW_BACK, ARROW_FORWARD, HOME, TABS, ORGANIZER, ARROW_UP, ORGANIZER_FOLDER, ORGANIZER_CODE, ORGANIZER_GAME, ORGANIZER_COOKING, ORGANIZER_COMPUTER, ORGANIZER_PHONE, ORGANIZER_TRAVEL, ORGANIZER_CLOUD, ORGANIZER_FINANCE, ORGANIZER_GLOBE, ARROW_DOWN, CHEVRON_UP_DOWN, CLOSE, TUNE, SPEED, TIMER, AUTO_SCROLL, SHIELD, FOOTBALL, BELL, BOOK_OPEN, TRASH, PLUS, MINUS, WARNING, VIDEO, HEADPHONES, PLAY_OUTLINE, PAUSE_OUTLINE, STOP_OUTLINE, MUSIC_OUTLINE)
 
     internal fun strokeWidth(path: String): Float = when (path) {
         FOOTBALL, TRANSLATE -> 1.65f // More detail, less visual weight.
-        TRASH, PRINT, PASTE, TUNE, SPEED, COPY -> 1.9f
+        TRASH, PRINT, PASTE, TUNE, SPEED, COPY, CHEVRON_UP_DOWN -> 1.9f
         else -> if (path in strokes) STROKE_WIDTH else 0f // Existing custom filled paths stay compatible.
+    }
+
+    internal fun applyPickerChevron(view: android.widget.TextView, density: Float, color: Int, sizeDp: Int = 16, gapDp: Int = 5) {
+        val px = (sizeDp * density + .5f).toInt()
+        val drawable = PathIcon(CHEVRON_UP_DOWN, color).apply { setBounds(0, 0, px, px) }
+        view.setCompoundDrawablesRelative(null, null, drawable, null)
+        view.compoundDrawablePadding = (gapDp * density + .5f).toInt()
+    }
+
+    internal fun clearPickerChevron(view: android.widget.TextView) {
+        view.setCompoundDrawablesRelative(null, null, null, null)
     }
 
     internal fun live(kind: LiveKind): String = when (kind) {

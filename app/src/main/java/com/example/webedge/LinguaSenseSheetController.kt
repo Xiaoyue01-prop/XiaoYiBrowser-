@@ -151,7 +151,8 @@ internal class LinguaSenseSheetController(
         private fun picker() = label("").apply {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER; minHeight = dp(48)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(12), dp(8), dp(10), dp(8))
+            Icons.applyPickerChevron(this, density, GlassSystem.pageSecondaryText())
             background = GlassSystem.sheetControlBackground(density); AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
         }
         private fun addTo(parent: LinearLayout, view: View, margin: Int = 10) {
@@ -330,7 +331,7 @@ internal class LinguaSenseSheetController(
             var translated: String? = null
             var sourceText = selected
             fun updatePickerButtons() {
-                from.text = "${name(source)} ▾"; to.text = "${name(target)} ▾"
+                from.text = name(source); to.text = name(target)
             }
             fun updateControls() {
                 listOf(from, to, swap, retry).forEach { it.isEnabled = !busy && !swapping; it.alpha = if (busy) .55f else 1f }
@@ -536,7 +537,7 @@ internal class LinguaSenseSheetController(
                 val exact = SmartUnits.convert(quantity, target)
                 val rounded = exact?.let { SmartUnits.rounded(it) }
                 copyValue = rounded?.let { "${format(it)} ${target.symbol}" }
-                targetPicker.text = "Sang: ${target.symbol} ▾"
+                targetPicker.text = "Sang: ${target.symbol}"
                 converted.text = copyValue?.let { if (exact != null && rounded != null && exact.compareTo(rounded) != 0) "≈ $it" else it } ?: "Không thể quy đổi"
                 copy.isEnabled = !privateTab && copyValue != null
             }

@@ -561,7 +561,7 @@ internal class FootballSheetController(
             subheading(selected.label)
             val view = requireNotNull(competitionView)
             val choices = selected.format.views
-            val chooser = picker("${view.label} ▾")
+            val chooser = picker(view.label)
             click(chooser) {
                 sheet.chooseMenu(chooser, selected.label, choices.map { it.label }, choices.indexOf(view)) { index ->
                     if (section == Section.COMPETITIONS && competition == selected && competitionView == view) {
@@ -827,7 +827,8 @@ internal class FootballSheetController(
     private fun picker(value: String) = label(value, 14f, bold = true).apply {
         gravity = Gravity.CENTER
         minimumHeight = dp(44)
-        setPadding(dp(12), dp(6), dp(12), dp(6))
+        setPadding(dp(12), dp(6), dp(10), dp(6))
+        Icons.applyPickerChevron(this, density, GlassSystem.pageSecondaryText())
         background = GlassSystem.sheetControlBackground(density)
     }
 

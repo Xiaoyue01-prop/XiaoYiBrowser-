@@ -174,7 +174,7 @@ internal class NotifyMeSheetController(
     }
     private class ExpandableCard(
         val view: LinearLayout,
-        private val chevron: TextView,
+        private val chevron: View,
         private val detailWrap: FrameLayout,
         private val detailContent: LinearLayout,
         private val slidePx: Float,
@@ -300,11 +300,14 @@ internal class NotifyMeSheetController(
         add(info, label(draft.domain, 12f, true), 3)
         add(info, label(status, 12f, true), 5)
         r.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-        val chevron = label("⌄", 20f).apply {
-            gravity = Gravity.CENTER
-            includeFontPadding = false
+        val chevron = ImageView(activity).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            val update: (Int?) -> Unit = { color -> setImageDrawable(PathIcon(Icons.CHEVRON_UP_DOWN, GlassSystem.pageSecondaryText(color))) }
+            update(GlassSystem.currentPageBackground())
+            tones += update
         }
-        r.addView(chevron, LinearLayout.LayoutParams(dp(28), dp(28)))
+        r.addView(chevron, LinearLayout.LayoutParams(dp(26), dp(26)))
         add(container, r)
         val detailContent = column().apply {
             clipChildren = false
@@ -330,8 +333,11 @@ internal class NotifyMeSheetController(
         val settings = card()
         val r = row()
         r.addView(label("Chu kỳ kiểm tra", 15f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
-        val interval = label(intervalLabel(draft.intervalMinutes) + "  ▾", 14f).apply {
-            minHeight = dp(44); gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(8), 0)
+        val interval = label(intervalLabel(draft.intervalMinutes), 14f).apply {
+            minHeight = dp(44); gravity = Gravity.CENTER; setPadding(dp(10), 0, dp(8), 0)
+            val updateChevron: (Int?) -> Unit = { color -> Icons.applyPickerChevron(this, density, GlassSystem.pageSecondaryText(color)) }
+            updateChevron(GlassSystem.currentPageBackground())
+            tones += updateChevron
             background = GlassSystem.sheetControlBackground(density)
             AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
             setOnClickListener {
@@ -342,7 +348,7 @@ internal class NotifyMeSheetController(
                     if (allowed() && sheet.isShowing && AuthManager.account(activity) == owner) {
                         val minutes = intervals[index]
                         change(draft.copy(intervalMinutes = minutes))
-                        text = intervalLabel(minutes) + "  ▾"
+                        text = intervalLabel(minutes)
                     }
                 }
             }

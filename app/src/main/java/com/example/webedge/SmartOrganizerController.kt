@@ -651,12 +651,12 @@ internal class SmartOrganizerController(
                 val check = OrganizerSelectionMark(activity, g.selected)
                 observeTone { color -> check.setTone(color) }
                 header.addView(check, LinearLayout.LayoutParams(dp(48), dp(48)))
-                val chevron = glyph(Icons.ARROW_DOWN, GlassSystem.pageSecondaryText()).apply {
+                val chevron = glyph(Icons.CHEVRON_UP_DOWN, GlassSystem.pageSecondaryText()).apply {
                     setPadding(dp(14), dp(14), dp(14), dp(14))
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
                     isFocusable = true
                 }
-                observeTone { color -> chevron.setImageDrawable(PathIcon(Icons.ARROW_DOWN, GlassSystem.pageSecondaryText(color))) }
+                observeTone { color -> chevron.setImageDrawable(PathIcon(Icons.CHEVRON_UP_DOWN, GlassSystem.pageSecondaryText(color))) }
                 header.addView(chevron, LinearLayout.LayoutParams(dp(48), dp(48)))
                 card.addView(header, LinearLayout.LayoutParams(-1, -2))
 

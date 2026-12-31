@@ -540,7 +540,7 @@ class TabSwitcherController(
         // Cố định chiều rộng viên theo chuỗi dài nhất, để đổi sang "Đã chọn N" không bị giật kích thước.
         val groupPillWidth = run {
             val p = groupText.paint
-            val w = listOf("Nhóm thẻ ▾", "Đã chọn 999", "Riêng tư").maxOf { p.measureText(it) }
+            val w = maxOf(p.measureText("Nhóm thẻ") + dp(20), p.measureText("Đã chọn 999"), p.measureText("Riêng tư"))
             (w + dp(32)).toInt() // 32dp = padding trái/phải 16dp của groupText
         }
         val groupPill = GlassSystem.createGlassPill(
@@ -560,11 +560,14 @@ class TabSwitcherController(
             if (selection.active) {
                 val n = selection.count
                 groupText.text = "Đã chọn $n"
+                Icons.clearPickerChevron(groupText)
                 groupPill.isClickable = false
                 groupPill.contentDescription = "Đã chọn $n tab"
             } else {
                 // Mặc định chỉ hiện "Nhóm thẻ"; muốn biết đang ở nhóm nào thì chạm mở menu (nhóm đang xem có dấu ✓).
-                groupText.text = if (priv) "Riêng tư" else "Nhóm thẻ ▾"
+                groupText.text = if (priv) "Riêng tư" else "Nhóm thẻ"
+                if (priv) Icons.clearPickerChevron(groupText)
+                else Icons.applyPickerChevron(groupText, activity.resources.displayMetrics.density, GlassSystem.pageSecondaryText(menuTone), sizeDp = 15, gapDp = 4)
                 groupPill.isClickable = !priv
                 groupPill.contentDescription = if (priv) "Riêng tư" else "Nhóm thẻ: $name"
             }

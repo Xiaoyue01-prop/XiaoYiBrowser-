@@ -248,13 +248,14 @@ internal class VisualIntelligenceController(
         }
         val scriptNames = listOf("Tự nhận diện hệ chữ", "Latin (Việt, Anh…)", "中文 (Trung)", "日本語 (Nhật)", "한국어 (Hàn)")
         var selectedScript = 0
-        val script = button(scriptNames[selectedScript] + "  ▾").apply {
+        val script = button(scriptNames[selectedScript]).apply {
+            Icons.applyPickerChevron(this, density, GlassSystem.pageSecondaryText())
             setOnClickListener {
                 if (sheet !== owner || !owner.isShowing || !valid(target)) return@setOnClickListener
                 owner.chooseMenu(this, "Chọn hệ chữ", scriptNames, selectedScript) { index ->
                     if (sheet === owner && owner.isShowing && valid(target) && isEnabled) {
                         selectedScript = index
-                        text = scriptNames[index] + "  ▾"
+                        text = scriptNames[index]
                     }
                 }
             }
