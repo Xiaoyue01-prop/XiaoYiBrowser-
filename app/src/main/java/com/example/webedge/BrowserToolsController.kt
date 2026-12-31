@@ -401,16 +401,20 @@ class BrowserToolsController(
         val scroll = ElasticScrollView(activity).apply { clipToPadding = false }
         val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        var activeTab = 0
         val tabs = GlassSystem.SegmentedControl(
             activity, density, isNight(), listOf("Bảo mật", "Quyền website", "Ghi công"), 0,
             accent, muted, GlassSystem.createSegmentedTrack(PILL_RADIUS_DP, density, isNight())
         ) { index ->
+            val dir = if (index == activeTab) 0 else if (index > activeTab) 1 else -1
+            activeTab = index
             when (index) {
                 0 -> renderPrivacy(body)
                 1 -> renderPermissions(body)
                 else -> renderAttribution(body)
             }
             scroll.scrollTo(0, 0)
+            AnimationSystem.springSectionReveal(body, dir, dp(16).toFloat())
         }
         list.addView(tabs.view, LinearLayout.LayoutParams(-2, dp(48)).apply {
             gravity = Gravity.CENTER_HORIZONTAL

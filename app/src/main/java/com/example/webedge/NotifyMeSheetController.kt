@@ -678,13 +678,7 @@ internal class NotifyMeSheetController(
                 }
             }
             if (resetScroll) scroll.scrollTo(0, 0)
-            if (slideDir != 0) {
-                AnimationSystem.cancel(body)
-                body.alpha = 0f
-                body.translationX = slideDir * dp(16).toFloat()
-                AnimationSystem.fade(body, 1f, AnimationSystem.QUICK)
-                AnimationSystem.spring(body, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)
-            }
+            AnimationSystem.springSectionReveal(body, slideDir, dp(16).toFloat())
         }
         val dark = GlassSystem.isDarkPage()
         control = GlassSystem.SegmentedControl(

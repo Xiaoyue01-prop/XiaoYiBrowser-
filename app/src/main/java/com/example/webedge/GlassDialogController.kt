@@ -273,7 +273,18 @@ class GlassDialogController(
                     setTextIsSelectable(true)
                     GlassSystem.setGlassTextPalette(this)
                     visibility = View.GONE
+                    alpha = 0f
                 }
+                var expanded = false
+                var detailAnim: AnimationSystem.FloatSpringHandle? = null
+                details.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = Unit
+                    override fun onViewDetachedFromWindow(v: View) {
+                        detailAnim?.cancel()
+                        detailAnim = null
+                        AnimationSystem.cancel(v)
+                    }
+                })
                 val toggle = TextView(activity).apply {
                     text = "Xem dữ liệu gửi đi"
                     textSize = 14f
@@ -283,9 +294,9 @@ class GlassDialogController(
                     setTextColor(accent)
                     background = ripple()
                     setOnClickListener {
-                        val expand = details.visibility != View.VISIBLE
-                        details.visibility = if (expand) View.VISIBLE else View.GONE
-                        text = if (expand) "Ẩn dữ liệu gửi đi" else "Xem dữ liệu gửi đi"
+                        expanded = !expanded
+                        text = if (expanded) "Ẩn dữ liệu gửi đi" else "Xem dữ liệu gửi đi"
+                        detailAnim = AnimationSystem.springDisclosure(details, expanded, detailAnim) { expanded }
                     }
                     AnimationSystem.press(this, Constants.PRESS_SCALE_ROW)
                 }

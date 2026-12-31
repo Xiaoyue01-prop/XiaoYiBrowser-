@@ -68,9 +68,12 @@ internal class ListeningSpaceSheet(
             trackFill = GlassSystem.createSegmentedTrack(28, density, dark)
         ) { index ->
             if (allowed()) {
-                later = index == 1
+                val nextLater = index == 1
+                val dir = if (nextLater == later) 0 else if (nextLater) 1 else -1
+                later = nextLater
                 render()
                 scroll.scrollTo(0, 0)
+                AnimationSystem.springSectionReveal(body, dir, dp(16).toFloat())
             } else control.select(if (later) 1 else 0, animate = false)
         }
         // Keep the shared glass thumb attached: only replace the section body.

@@ -170,6 +170,7 @@ internal class FootballSheetController(
 
         private fun changeSection(next: Section, focusTeamSearch: Boolean = false, match: SenseFixture? = null) {
             hideInput()
+            val dir = if (next == section) 0 else if (next.ordinal > section.ordinal) 1 else -1
             if (next != Section.COMPETITIONS) closeCompetitionDetail()
             section = next
             syncTitle()
@@ -178,6 +179,7 @@ internal class FootballSheetController(
             returnToSearch = false
             if (control.selectedIndex != next.ordinal) control.select(next.ordinal, animate = true)
             render(focusTeamSearch)
+            AnimationSystem.springSectionReveal(body, dir, dp(16).toFloat())
         }
 
         fun openFixture(match: SenseFixture) = changeSection(Section.SCHEDULE, match = match)

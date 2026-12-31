@@ -533,4 +533,92 @@ object AnimationSystem {
             }
         })
     }
+
+    /** Directional spring reveal for section bodies controlled by a SegmentedControl. */
+    fun springSectionReveal(view: View, direction: Int, distancePx: Float) {
+        if (direction == 0) return
+        cancel(view)
+        view.alpha = 0f
+        view.translationX = direction * distancePx
+        fade(view, 1f, QUICK)
+        spring(view, DynamicAnimation.TRANSLATION_X, 0f, MENU_MORPH)
+    }
+
+    /** Smooth Summit spring height + alpha reveal/collapse for expandable disclosure blocks. */
+    fun springDisclosure(
+        view: View,
+        expanded: Boolean,
+        currentAnim: FloatSpringHandle?,
+        isStillExpanded: () -> Boolean,
+    ): FloatSpringHandle? {
+        currentAnim?.cancel()
+        val lp = view.layoutParams
+        val parentW = (view.parent as? View)?.let { it.width - it.paddingLeft - it.paddingRight }?.takeIf { it > 0 } ?: 0
+        if (lp == null || parentW <= 0) {
+            cancel(view)
+            view.visibility = if (expanded) View.VISIBLE else View.GONE
+            view.alpha = if (expanded) 1f else 0f
+            return null
+        }
+        val fromH = if (view.visibility == View.VISIBLE) view.height else 0
+        if (expanded) {
+            view.visibility = View.VISIBLE
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(parentW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val targetH = view.measuredHeight
+            lp.height = fromH
+            view.layoutParams = lp
+            if (fromH == 0) view.alpha = 0f
+            fade(view, 1f, QUICK)
+            return springFloat(
+                from = fromH.toFloat(),
+                to = targetH.toFloat(),
+                spec = SETTLE,
+                onUpdate = { h ->
+                    val nh = h.toInt().coerceAtLeast(0)
+                    if (lp.height != nh) {
+                        lp.height = nh
+                        view.layoutParams = lp
+                    }
+                },
+                onEnd = { canceled, _, _ ->
+                    if (!canceled && isStillExpanded()) {
+                        lp.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                        view.layoutParams = lp
+                    }
+                }
+            )
+        }
+        if (fromH <= 0) {
+            view.visibility = View.GONE
+            view.alpha = 0f
+            lp.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            view.layoutParams = lp
+            return null
+        }
+        lp.height = fromH
+        view.layoutParams = lp
+        fade(view, 0f, QUICK)
+        return springFloat(
+            from = fromH.toFloat(),
+            to = 0f,
+            spec = DISMISS,
+            onUpdate = { h ->
+                val nh = h.toInt().coerceAtLeast(0)
+                if (lp.height != nh) {
+                    lp.height = nh
+                    view.layoutParams = lp
+                }
+            },
+            onEnd = { canceled, _, _ ->
+                if (!canceled && !isStillExpanded()) {
+                    view.visibility = View.GONE
+                    lp.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    view.layoutParams = lp
+                }
+            }
+        )
+    }
 }
