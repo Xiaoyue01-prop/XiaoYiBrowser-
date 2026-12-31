@@ -919,7 +919,7 @@ internal class ReaderModeController(
             alpha = 0.01f
         }
         val glass = GlassSystem.createBlurView(
-            activity, glassTarget, preset, density, GlassSystem.isDarkPage(), rim = false
+            activity, glassTarget, preset, density, GlassSystem.isDarkPage(), rim = false, liveAffine = true
         ).apply {
             isClickable = false
             isFocusable = false

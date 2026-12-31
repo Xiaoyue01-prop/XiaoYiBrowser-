@@ -1265,7 +1265,7 @@ class TabSwitcherController(
                 foreground = GlassSystem.createBorder(GlassSystem.Preset.MENU_CARD.radiusDp, d, night)
             }
             val glass = GlassSystem.createBlurView(
-                activity, target, GlassSystem.Preset.MENU_CARD, d, night, rim = false
+                activity, target, GlassSystem.Preset.MENU_CARD, d, night, rim = false, liveAffine = true
             ).apply {
                 isClickable = false
                 isFocusable = false
@@ -1529,7 +1529,7 @@ class TabSwitcherController(
                 foreground = GlassSystem.createBorder(GlassSystem.Preset.MENU_CARD.radiusDp, d, night)
             }
             val glass = GlassSystem.createBlurView(
-                activity, target, GlassSystem.Preset.MENU_CARD, d, night, rim = false
+                activity, target, GlassSystem.Preset.MENU_CARD, d, night, rim = false, liveAffine = true
             ).apply {
                 isClickable = false
                 isFocusable = false

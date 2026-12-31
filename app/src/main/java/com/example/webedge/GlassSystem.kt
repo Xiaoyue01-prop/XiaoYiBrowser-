@@ -1216,7 +1216,7 @@ half4 main(float2 coord) {
         panel.foreground = createBorder(preset.radiusDp, density, dark)
         panel.clipToOutline = true
         val glass = createBlurView(panel.context, target, preset, density, dark,
-            rim = false, layeredBackdrop = true)
+            rim = false, layeredBackdrop = true, liveAffine = true)
         (glass as? LiquidGlassBlurView)?.configureLocalBackdropBlur(8f, .85f, 1f)
         panel.addView(glass, 0, FrameLayout.LayoutParams(-1, -1))
         return glass

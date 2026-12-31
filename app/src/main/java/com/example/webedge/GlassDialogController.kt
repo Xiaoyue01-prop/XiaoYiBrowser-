@@ -204,7 +204,7 @@ class GlassDialogController(
         }
         card.addView(
             GlassSystem.createBlurView(
-                activity, overlayTarget() ?: blurTarget, GlassSystem.Preset.MENU_CARD, d, night, rim = false
+                activity, overlayTarget() ?: blurTarget, GlassSystem.Preset.MENU_CARD, d, night, rim = false, liveAffine = true
             ).apply {
                 isClickable = false
                 isFocusable = false
