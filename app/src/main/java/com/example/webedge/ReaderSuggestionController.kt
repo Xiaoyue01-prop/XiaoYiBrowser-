@@ -112,7 +112,7 @@ internal class ReaderSuggestionController(
             text = "Bài báo này mở được ở chế độ đọc"
             textSize = 14f
             if (!dockEdge().isSide) maxLines = 2
-            setTextColor(fg)
+            GlassSystem.setGlassTextPalette(this)
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
         }
         val openLabel = TextView(context).apply {
@@ -123,7 +123,7 @@ internal class ReaderSuggestionController(
             setPadding(dp(12), dp(10), dp(8), dp(10))
         }
         val close = ImageView(context).apply {
-            setImageDrawable(PathIcon(Icons.CLOSE, fg))
+            setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pagePrimaryText()))
             scaleType = ImageView.ScaleType.FIT_CENTER
             alpha = 0.6f
             setPadding(dp(12), dp(4), dp(12), dp(4))
@@ -138,7 +138,25 @@ internal class ReaderSuggestionController(
             addView(close, LinearLayout.LayoutParams(dp(44), dp(36)))
         }
 
-        val c = GlassSystem.createBannerCard(context, blurTarget(), density(), isNight())
+        val initialDark = isNight()
+        val c = GlassSystem.createBannerCard(context, blurTarget(), density(), initialDark)
+        var cardDark = initialDark
+        GlassSystem.observePageTone(c) { color ->
+            val dark = GlassSystem.isDarkPage(color)
+            close.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pagePrimaryText(color)))
+            if (dark != cardDark) {
+                cardDark = dark
+                c.background = GlassSystem.create(GlassSystem.Preset.TOAST, density(), dark)
+                c.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, density(), dark)
+            }
+        }
+        c.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                GlassSystem.removePageToneObserver(v)
+                v.removeOnAttachStateChangeListener(this)
+            }
+        })
         c.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         c.setOnClickListener { if (LiquidMotionEngine.acceptsInput(c)) openFrom(c) }
         AnimationSystem.press(c, Constants.PRESS_SCALE_CARD)

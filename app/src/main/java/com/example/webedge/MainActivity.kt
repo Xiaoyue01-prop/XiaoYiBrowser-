@@ -1056,7 +1056,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         },
         foreground = { fg },
         density = { d },
-        isNight = { if (menuTabsVisible()) GlassSystem.isDarkPage() else isNight },
+        isNight = { GlassSystem.isDarkPage() },
         topInset = { insetTop },
         occupiedTop = { downloadPromptController?.occupiedHeight() ?: 0 },
         dockEdge = { dockEdge }
@@ -1098,7 +1098,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             foreground = { fg },
             accent = accent,
             density = { d },
-            isNight = { isNight },
+            isNight = { GlassSystem.isDarkPage() },
             bottomInset = { maxOf(insetBottom, imeBottom) },
             bottomBarHeightDp = BOTTOM_BAR_HEIGHT_DP,
             dockEdge = { dockEdge },

@@ -90,6 +90,22 @@ class DownloadPromptController(
             density,
             night
         )
+        var cardDark = night
+        GlassSystem.observePageTone(card) { color ->
+            val dark = GlassSystem.isDarkPage(color)
+            if (dark != cardDark) {
+                cardDark = dark
+                card.background = GlassSystem.create(GlassSystem.Preset.TOAST, density, dark)
+                card.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, density, dark)
+            }
+        }
+        card.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                GlassSystem.removePageToneObserver(v)
+                v.removeOnAttachStateChangeListener(this)
+            }
+        })
 
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL

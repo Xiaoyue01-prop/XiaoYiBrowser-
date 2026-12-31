@@ -493,9 +493,15 @@ class GlassDialogController(
         layer.elevation = dp(32).toFloat()
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
         activeLayer = layer
+        var cardDark = night
         GlassSystem.observePageTone(layer) { color ->
             val dark = GlassSystem.isDarkPage(color)
             scrim.setBackgroundColor(Color.argb(if (dark) 120 else 80, 0, 0, 0))
+            if (dark != cardDark) {
+                cardDark = dark
+                card.background = GlassSystem.create(GlassSystem.Preset.MENU_CARD, d, dark)
+                card.foreground = GlassSystem.createBorder(GlassSystem.Preset.MENU_CARD.radiusDp, d, dark)
+            }
             val pillBg = GlassSystem.pageSheetButtonColor(color)
             secondaryPills.forEach { (btn, surface) ->
                 surface.setColor(pillBg)

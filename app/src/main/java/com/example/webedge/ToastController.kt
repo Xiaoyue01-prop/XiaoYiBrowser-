@@ -68,7 +68,9 @@ class ToastController(
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        val t = GlassSystem.createBannerCard(context, blurTarget(), density(), isNight())
+        val initialDark = isNight()
+        val t = GlassSystem.createBannerCard(context, blurTarget(), density(), initialDark)
+        var actionBtn: TextView? = null
         var dismissed = false
         fun dismiss() {
             if (dismissed) return
@@ -81,14 +83,14 @@ class ToastController(
         if (actionLabel != null && onAction != null) {
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             row.addView(label.apply { gravity = Gravity.CENTER_VERTICAL or Gravity.START }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(TextView(context).apply {
+            val btn = TextView(context).apply {
                 text = actionLabel
                 textSize = 14f
-                setTextColor(Theme.safariButtonBlue(isNight()))
+                setTextColor(Theme.safariButtonBlue(initialDark))
                 typeface = SummitFonts.bold(context)
                 gravity = Gravity.CENTER
                 setPadding(dp(14), dp(12), dp(16), dp(12))
-                background = context.roundedPressBackground(isNight())
+                background = context.roundedPressBackground(initialDark)
                 isClickable = true
                 isFocusable = true
                 contentDescription = actionLabel
@@ -97,7 +99,9 @@ class ToastController(
                     dismiss()
                     onAction()
                 }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            actionBtn = btn
+            row.addView(btn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             t.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         } else {
             t.addView(
@@ -108,6 +112,26 @@ class ToastController(
                 )
             )
         }
+        var toastDark = initialDark
+        GlassSystem.observePageTone(t) { color ->
+            val dark = GlassSystem.isDarkPage(color)
+            if (dark != toastDark) {
+                toastDark = dark
+                t.background = GlassSystem.create(GlassSystem.Preset.TOAST, density(), dark)
+                t.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, density(), dark)
+                actionBtn?.let {
+                    it.setTextColor(Theme.safariButtonBlue(dark))
+                    it.background = context.roundedPressBackground(dark)
+                }
+            }
+        }
+        t.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) = Unit
+            override fun onViewDetachedFromWindow(v: android.view.View) {
+                GlassSystem.removePageToneObserver(v)
+                v.removeOnAttachStateChangeListener(this)
+            }
+        })
         val lp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,

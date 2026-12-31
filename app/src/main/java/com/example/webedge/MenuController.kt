@@ -992,7 +992,8 @@ internal class MenuController(
             elevation = dp(24).toFloat()
             setOnClickListener { dismissTranslationBanner(animate = true) }
         }
-        val card = GlassSystem.createBannerCard(activity, blurTarget, d, GlassSystem.isDarkPage()).apply {
+        val initialDark = GlassSystem.isDarkPage()
+        val card = GlassSystem.createBannerCard(activity, blurTarget, d, initialDark).apply {
             // Chạm vào khoảng trống trong banner không được xuyên qua hoặc đóng banner.
             isClickable = true
         }
@@ -1005,7 +1006,7 @@ internal class MenuController(
             gravity = Gravity.CENTER_VERTICAL
         }
         val icon = ImageView(activity).apply {
-            setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(Color.WHITE)))
+            setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText()))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         heading.addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)))
@@ -1018,7 +1019,7 @@ internal class MenuController(
         }
         heading.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         val cancel = ImageView(activity).apply {
-            setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(Color.WHITE)))
+            setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText()))
             contentDescription = "Đóng"
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = ripple()
@@ -1028,6 +1029,24 @@ internal class MenuController(
         AnimationSystem.press(cancel, Constants.PRESS_SCALE_CELL)
         heading.addView(cancel, LinearLayout.LayoutParams(dp(48), dp(48)))
         content.addView(heading)
+        var cardDark = initialDark
+        GlassSystem.observePageTone(card) { color ->
+            val dark = GlassSystem.isDarkPage(color)
+            icon.setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(color)))
+            cancel.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(color)))
+            if (dark != cardDark) {
+                cardDark = dark
+                card.background = GlassSystem.create(GlassSystem.Preset.TOAST, d, dark)
+                card.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, d, dark)
+            }
+        }
+        card.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                GlassSystem.removePageToneObserver(v)
+                v.removeOnAttachStateChangeListener(this)
+            }
+        })
 
         val rows = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
