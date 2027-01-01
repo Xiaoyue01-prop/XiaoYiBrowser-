@@ -228,17 +228,17 @@ object SummitFonts {
         }.getOrNull() ?: Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), weight, false)
     }
 
-    fun regular(context: Context): Typeface = nunito(context, 400)
-    fun medium(context: Context): Typeface = nunito(context, 500)
-    fun semiBold(context: Context): Typeface = nunito(context, 600)
-    fun bold(context: Context): Typeface = nunito(context, 700)
+    fun regular(context: Context): Typeface = nunito(context, 800)
+    fun medium(context: Context): Typeface = nunito(context, 900)
+    fun semiBold(context: Context): Typeface = nunito(context, 900)
+    fun bold(context: Context): Typeface = nunito(context, 1000)
 
     /** Exempt a view (e.g. Reader Mode serif article text) from automatic Nunito enforcement. */
     fun markExempt(view: android.view.View) {
         exemptViews[view] = true
     }
 
-    /** Apply Nunito (preserving weight) to [view] and any descendants added later. */
+    /** Apply Nunito (preserving weight hierarchy: 800/900/1000) to [view] and any descendants added later. */
     fun install(root: android.view.View) = apply(root)
 
     fun apply(view: android.view.View) {
@@ -247,10 +247,10 @@ object SummitFonts {
             val current = view.typeface
             if (current == null || cache.values.none { it === current }) {
                 val weight = when {
-                    current == null -> 400
-                    current.weight >= 650 || current.isBold -> 700
-                    current.weight >= 500 -> 500
-                    else -> 400
+                    current == null -> 800
+                    current.weight >= 650 || current.isBold -> 1000
+                    current.weight >= 500 -> 900
+                    else -> 800
                 }
                 val target = nunito(view.context, weight)
                 if (current !== target) view.typeface = target
