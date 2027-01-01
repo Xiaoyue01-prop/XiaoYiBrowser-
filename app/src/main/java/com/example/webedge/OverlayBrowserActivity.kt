@@ -59,6 +59,31 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         insetsChanged = { web?.let { it.requestApplyInsets() } }
     )
 
+    private val selectionPill: SelectionPillController by lazy {
+        SelectionPillController(
+            activity = this,
+            root = { contentRoot ?: FrameLayout(this) },
+            blurTarget = { blurTarget ?: BlurTarget(this) },
+            density = resources.displayMetrics.density,
+            liveAffine = true,
+            allowed = { v -> v === web && v.isShown && !closing && !isFinishing && !isDestroyed && menuPanel == null },
+            translate = { value, language ->
+                web?.loadUrl("https://translate.google.com/?sl=auto&tl=" + (language ?: "vi") +
+                    "&op=translate&text=" + android.net.Uri.encode(value))
+            },
+            search = { value -> web?.loadUrl(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value)) },
+            message = ::toast,
+            onWebSelection = { owner, started ->
+                if (started) selectionSmooth.start(owner) else selectionSmooth.end(owner)
+            }
+        )
+    }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (web != null) selectionPill.observeTouch(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onActionModeFinished(mode: ActionMode) {
         if (mode === selectionMode) {
             selectionMode = null
@@ -181,12 +206,11 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
         // --- WebView ---
         val view = object : WebView(webViewContext(store.webDarkMode)) {
             override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? =
-                super.startActionMode(callback, type)?.also { mode ->
-                    if (type == ActionMode.TYPE_FLOATING) {
-                        selectionMode = mode
-                        selectionSmooth.start(this)
-                    }
-                }
+                if (type == ActionMode.TYPE_FLOATING) {
+                    selectionPill.startWebActionMode(this, callback) { super.startActionMode(it, type) }
+                        ?.also { mode -> selectionMode = mode }
+                        ?: super.startActionMode(callback, type)?.also { mode -> selectionMode = mode; selectionSmooth.start(this) }
+                } else super.startActionMode(callback, type)
         }
         val providerMajor = WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0
         // Only Chromium sees the virtual IME. The portrait floor (72dp) already clears
@@ -749,6 +773,7 @@ class OverlayBrowserActivity : BiometricBrowserActivity() {
     override fun onDestroy() {
         if (!browserStarted) { super.onDestroy(); return }
         dismissMenu(false)
+        selectionPill.close()
         selectionSmooth.end()
         selectionMode = null
         GlassSystem.overrideTone(null)
