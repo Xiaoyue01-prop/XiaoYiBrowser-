@@ -53,18 +53,20 @@ class WelcomeActivity : BiometricBrowserActivity() {
                 .build()
         }.getOrNull() ?: Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), weight, false)
         val buttonFont = nunito(800)
-        val primaryFont = nunito(1000)
-        val captionFont = nunito(400)
+        val primaryFont = nunito(900)
+        val captionFont = nunito(800)
 
         val blurTarget = BlurTarget(this).apply {
             setBackgroundColor(bg)
         }
-        fun glassPillButton(
+        fun pillButton(
             value: String,
             size: Float,
             font: Typeface,
             primary: Boolean,
             iconRes: Int? = null,
+            minWidthDp: Int,
+            horizontalPaddingDp: Int,
             click: () -> Unit,
         ): FrameLayout {
             val pill = GlassSystem.createGlassPill(
@@ -76,13 +78,14 @@ class WelcomeActivity : BiometricBrowserActivity() {
                 liveAffine = true,
             ).apply {
                 isSaveEnabled = false
+                minimumWidth = dp(minWidthDp)
                 contentDescription = value
                 setOnClickListener { if (!deferBrowserAction() && !busy) click() }
             }
             if (primary) {
                 pill.addView(
                     View(this).apply {
-                        setBackgroundColor(0x1EFFFFFF)
+                        setBackgroundColor(0x24FFFFFF)
                         isClickable = false
                         isFocusable = false
                     },
@@ -94,15 +97,16 @@ class WelcomeActivity : BiometricBrowserActivity() {
                 textSize = size
                 isAllCaps = false
                 isSaveEnabled = false
-                setTextColor(ink)
+                setTextColor(if (primary) ink else 0xFFD8D4D0.toInt())
                 typeface = font
                 letterSpacing = 0f
                 maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
-                setPadding(dp(16), 0, dp(16), 0)
+                setPadding(dp(horizontalPaddingDp), 0, dp(horizontalPaddingDp), 0)
                 iconRes?.let { resId ->
                     this@WelcomeActivity.getDrawable(resId)?.let {
-                        it.setBounds(0, 0, dp(20), dp(20))
+                        it.setBounds(0, 0, dp(22), dp(22))
                         setCompoundDrawablesRelative(it, null, null, null)
                         compoundDrawablePadding = dp(10)
                     }
@@ -113,7 +117,10 @@ class WelcomeActivity : BiometricBrowserActivity() {
             return pill
         }
         fun params(width: Int, height: Int, top: Int = 0) =
-            LinearLayout.LayoutParams(width, height).apply { topMargin = dp(top) }
+            LinearLayout.LayoutParams(width, height).apply {
+                topMargin = dp(top)
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
 
         val welcome = SakuraWelcomeView(this).apply {
             contentDescription = "Xin chào"
@@ -124,30 +131,35 @@ class WelcomeActivity : BiometricBrowserActivity() {
             typeface = captionFont
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        google = glassPillButton(
+        google = pillButton(
             value = getString(R.string.welcome_google),
-            size = 16f,
+            size = 16.5f,
             font = primaryFont,
             primary = true,
             iconRes = R.drawable.google_sign_in_icon,
+            minWidthDp = 224,
+            horizontalPaddingDp = 24,
         ) { signInWithGoogle() }
-        exit = glassPillButton(
+        exit = pillButton(
             value = getString(R.string.welcome_skip),
-            size = 14f,
+            size = 15f,
             font = buttonFont,
             primary = false,
+            minWidthDp = 132,
+            horizontalPaddingDp = 28,
         ) { continueToBrowser() }
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(24), dp(8), dp(24), dp(24))
+            setPadding(dp(24), dp(8), dp(24), dp(28))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             addView(welcome, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(status, params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 12))
-            addView(google, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(56), 8))
-            addView(exit, params(ViewGroup.LayoutParams.MATCH_PARENT, dp(52), 12))
+            addView(google, params(ViewGroup.LayoutParams.WRAP_CONTENT, dp(50), 10))
+            addView(exit, params(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46), 12))
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
