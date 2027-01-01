@@ -613,7 +613,6 @@ internal class SelectionPillController(
                 add(Action.ALL)
                 if (Action.PASTE !in available) {
                     add(Action.SEARCH)
-                    add(Action.TRANSLATE)
                     add(Action.SHARE)
                 }
             } else listOf(Action.PASTE, Action.ALL).filter { it in available }
