@@ -9,7 +9,9 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.ColorDrawable
 import android.view.ViewTreeObserver
 import eightbitlab.com.blurview.SummitBackdrop
+import android.view.ActionMode
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -38,6 +40,7 @@ class BrowserBottomSheet(
     private var scrimView: View? = null
     private var closing = false
     private var glassDialog: GlassDialogController? = null
+    private var selectionPill: SelectionPillController? = null
     private var choices: SheetChoiceNavigation? = null
     private var releaseNow: (() -> Unit)? = null
 
@@ -130,8 +133,29 @@ class BrowserBottomSheet(
             setWillNotDraw(false)
         }
 
-        // Cửa sổ của sheet: BlurTarget chứa lớp tối + sheet; hộp thoại kính nằm cạnh nó để blur lấy đúng nền.
-        val windowRoot = FrameLayout(activity).apply { isForceDarkAllowed = false }
+        // Cửa sổ của sheet: BlurTarget chứa lớp tối + sheet; hộp thoại kính và Selection Pill nằm cạnh nó để blur lấy đúng nền.
+        var sheetSelection: SelectionPillController? = null
+        val windowRoot = object : FrameLayout(activity) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                sheetSelection?.observeTouch(ev)
+                return super.dispatchTouchEvent(ev)
+            }
+
+            override fun startActionModeForChild(
+                originalView: View,
+                callback: ActionMode.Callback,
+                type: Int
+            ): ActionMode? {
+                if (type != ActionMode.TYPE_FLOATING) {
+                    return super.startActionModeForChild(originalView, callback, type)
+                }
+                val wrapped = sheetSelection?.wrap(originalView, callback)
+                    ?: return super.startActionModeForChild(originalView, callback, type)
+                return super.startActionModeForChild(originalView, wrapped, type)?.also { mode ->
+                    runCatching { mode.hide(2000L) }
+                }
+            }
+        }.apply { isForceDarkAllowed = false }
         val blurTarget = BlurTarget(activity)
         windowRoot.addView(blurTarget, FrameLayout.LayoutParams(-1, -1))
         val root: FrameLayout = blurTarget
@@ -458,10 +482,33 @@ class BrowserBottomSheet(
                 }
             }
         )
+        val selection = SelectionPillController(
+            activity = activity,
+            root = { windowRoot },
+            blurTarget = { blurTarget },
+            density = density,
+            liveAffine = true,
+            surfaceWindow = { dlg.window },
+            allowed = { candidate ->
+                !closing && dialog === dlg && candidate.isShown &&
+                    BrowserLockPolicy.allowBrowserWindow(activity)
+            },
+            translate = { value, language -> dismiss(); browser?.handleSheetSelectionTranslate(value, language) },
+            openCurrency = { value -> dismiss(); browser?.handleSheetSelectionCurrency(value) },
+            openUnit = { value -> dismiss(); browser?.handleSheetSelectionUnit(value) },
+            openCalculation = { value -> dismiss(); browser?.handleSheetSelectionCalculation(value) },
+            openCalendar = { value -> dismiss(); browser?.handleSheetSelectionCalendar(value) },
+            openMaps = { value -> dismiss(); browser?.handleSheetSelectionMaps(value) },
+            openNotes = { value -> dismiss(); browser?.handleSheetSelectionNotes(value) },
+            search = { value -> dismiss(); browser?.handleSheetSelectionSearch(value) },
+            message = { msg -> browser?.handleSheetSelectionMessage(msg) }
+        )
+        sheetSelection = selection
         var released = false
         val release = {
             if (!released) {
                 released = true
+                selection.close()
                 releaseSurfaceGlass()
                 GlassSystem.removePageToneObserver(windowRoot)
                 GlassSystem.unbindForegroundRoot(windowRoot)
@@ -472,6 +519,7 @@ class BrowserBottomSheet(
                 if (dialog === dlg) {
                     choices = null
                     glassDialog = null
+                    selectionPill = null
                     dialog = null
                     sheetView = null
                     scrimView = null
@@ -487,6 +535,7 @@ class BrowserBottomSheet(
         }
         choices = navigation
         glassDialog = gd
+        selectionPill = selection
         releaseNow = release
         dialog = dlg
         sheetView = surface
@@ -531,6 +580,7 @@ class BrowserBottomSheet(
         val dlg = dialog ?: return
         if (closing) return
         closing = true
+        selectionPill?.close()
         // Keep the sliding sheet at its current palette while immediately restoring the
         // underlying webpage toolbar so it never flashes mismatched text colors.
         (dlg.window?.decorView as? ViewGroup)?.let { GlassSystem.preserveForegroundPalette(it) }

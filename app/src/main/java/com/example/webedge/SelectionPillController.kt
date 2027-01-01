@@ -56,7 +56,8 @@ internal class SelectionPillController(
     private val openCalendar: (String) -> Unit = {},
     private val openMaps: (String) -> Unit = {},
     private val openNotes: (String) -> Unit = {},
-    private val liveAffine: Boolean = false
+    private val liveAffine: Boolean = false,
+    private val surfaceWindow: () -> android.view.Window? = { null }
 ) {
     private fun dp(v: Int) = (v * density + .5f).toInt()
     private fun traceSmart(event: String) {
@@ -713,7 +714,8 @@ internal class SelectionPillController(
         }
 
         private fun build(actions: List<Action>, host: FrameLayout) {
-            val initialDark = GlassBackdropSensor.defaultDark()
+            val win = surfaceWindow()
+            val initialDark = if (win != null) GlassSystem.isDarkPage() else GlassBackdropSensor.defaultDark()
             val initialTone = GlassBackdropSensor.toneColor(initialDark)
             val surface = GlassSystem.createGlassPill(activity, blurTarget(), density, initialDark,
                 liveAffine = liveAffine).apply {
@@ -786,7 +788,7 @@ internal class SelectionPillController(
             surface.addView(scroll, FrameLayout.LayoutParams(-2, -1))
             host.addView(surface, FrameLayout.LayoutParams(-2, dp(46), Gravity.TOP or Gravity.LEFT))
             var pillDark = initialDark
-            GlassBackdropSensor.attach(surface) { dark ->
+            GlassBackdropSensor.attach(surface, window = surfaceWindow()) { dark ->
                 if (dark != pillDark) {
                     pillDark = dark
                     val tone = GlassBackdropSensor.toneColor(dark)

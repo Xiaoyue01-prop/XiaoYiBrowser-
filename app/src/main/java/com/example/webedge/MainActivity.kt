@@ -913,6 +913,19 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             }
         )
     }
+    internal fun handleSheetSelectionTranslate(value: String, language: String?) {
+        if (::menu.isInitialized) menu.showSelectedTranslation(value, language)
+    }
+    internal fun handleSheetSelectionSearch(value: String) {
+        openLinkInNewTab(UrlUtils.searchBase(store.searchEngine) + android.net.Uri.encode(value))
+    }
+    internal fun handleSheetSelectionMessage(msg: String) = toast(msg)
+    internal fun handleSheetSelectionCurrency(value: String) { if (::menu.isInitialized) menu.showSelectedCurrency(value) }
+    internal fun handleSheetSelectionUnit(value: String) { if (::menu.isInitialized) menu.showSelectedUnit(value) }
+    internal fun handleSheetSelectionCalculation(value: String) { if (::menu.isInitialized) menu.showSelectedCalculation(value) }
+    internal fun handleSheetSelectionCalendar(value: String) { if (::menu.isInitialized) menu.showSelectedCalendar(value) }
+    internal fun handleSheetSelectionMaps(value: String) { if (::menu.isInitialized) menu.showSelectedMaps(value) }
+    internal fun handleSheetSelectionNotes(value: String) { if (::menu.isInitialized) menu.showSelectedNotes(value) }
     private var contextMenuController: ContextMenuController? = null
     private lateinit var glassDialog: GlassDialogController
 

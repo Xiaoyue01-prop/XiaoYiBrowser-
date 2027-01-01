@@ -600,13 +600,14 @@ internal class ReaderModeController(
         articleSource = source
         content.addView(source, LinearLayout.LayoutParams(-1, -2))
 
-        val title = TextView(activity).apply {
+        val title = ReaderBodyTextView().apply {
             text = value.title
             textSize = 29f
             setTextColor(primaryColor())
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             includeFontPadding = false
             setLineSpacing(dp(3).toFloat(), 1.02f)
+            setTextIsSelectable(true)
         }
         articleTitle = title
         val titleLp = LinearLayout.LayoutParams(-1, -2)
@@ -651,9 +652,10 @@ internal class ReaderModeController(
         readerBlurTarget = target
         readerSelection = SelectionPillController(
             activity = activity, root = { layer }, blurTarget = { target }, density = density,
+            liveAffine = true,
             allowed = { candidate ->
-                candidate === articleBody && overlay === layer && candidate.isShown &&
-                    !exiting && surface == null && selectionAllowed()
+                (candidate === articleBody || candidate === articleTitle) && overlay === layer &&
+                    candidate.isShown && !exiting && surface == null && selectionAllowed()
             },
             translate = translateSelection, openCurrency = currencySelection, openUnit = unitSelection, openCalculation = calculationSelection, openCalendar = calendarSelection, openMaps = mapsSelection, openNotes = notesSelection, search = searchSelection, message = toast
         )
