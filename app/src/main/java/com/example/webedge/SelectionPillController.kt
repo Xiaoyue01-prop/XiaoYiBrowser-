@@ -602,7 +602,7 @@ internal class SelectionPillController(
             val actions = if (hasSelection) buildList {
                 add(Action.SMART_ACTION)
                 add(Action.COPY)
-                add(Action.PASTE) // Reserved slot; disabled when native paste is unavailable.
+                if (Action.PASTE in available) add(Action.PASTE)
                 if (Action.ALL in available) add(Action.ALL)
                 if (Action.PASTE !in available) add(Action.SEARCH)
             } else listOf(Action.PASTE, Action.ALL).filter { it in available }
