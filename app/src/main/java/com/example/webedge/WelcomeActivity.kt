@@ -106,7 +106,7 @@ class WelcomeActivity : BiometricBrowserActivity() {
                 setPadding(dp(horizontalPaddingDp), 0, dp(horizontalPaddingDp), 0)
                 iconRes?.let { resId ->
                     this@WelcomeActivity.getDrawable(resId)?.let {
-                        it.setBounds(0, 0, dp(22), dp(22))
+                        it.setBounds(0, 0, dp(20), dp(20))
                         setCompoundDrawablesRelative(it, null, null, null)
                         compoundDrawablePadding = dp(10)
                     }

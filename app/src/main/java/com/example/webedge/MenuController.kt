@@ -1171,7 +1171,7 @@ internal class MenuController(
         val picture = ImageView(activity)
         if (account == null) {
             picture.setImageResource(R.drawable.google_sign_in_icon)
-            badge.addView(picture, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+            badge.addView(picture, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
         } else {
             val initial = TextView(activity).apply {
                 text = account.name.trim().take(1).uppercase()
