@@ -2,11 +2,8 @@ package com.example.webedge
 
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -14,19 +11,20 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
-import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.lifecycle.lifecycleScope
+import eightbitlab.com.blurview.BlurTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class WelcomeActivity : BiometricBrowserActivity() {
     private var busy = false
     private lateinit var status: TextView
-    private lateinit var exit: Button
-    private lateinit var google: Button
+    private lateinit var exit: FrameLayout
+    private lateinit var google: FrameLayout
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Independently owned secure window; the existing app lock must not clear this flag.
@@ -42,11 +40,9 @@ class WelcomeActivity : BiometricBrowserActivity() {
     private fun renderWelcome() {
         val ink = 0xFFF4F1EE.toInt()
         val bg = GlassSystem.pageSurfaceColor(android.graphics.Color.BLACK)
-        val soft = GlassSystem.pageCardColor(android.graphics.Color.BLACK)
         val muted = 0xFFA6A29E.toInt()
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
-        fun pill(color: Int, radius: Int = 32) = GradientDrawable().apply { cornerRadius = dp(radius).toFloat(); setColor(color) }
         window.setBackgroundDrawable(ColorDrawable(bg))
 
         // The clock.ttf asset is intentionally digits-only; use the full variable Nunito.
@@ -60,15 +56,61 @@ class WelcomeActivity : BiometricBrowserActivity() {
         val primaryFont = nunito(1000)
         val captionFont = nunito(400)
 
-        fun pillButton(value: String, fill: Int, textColor: Int, size: Float, click: () -> Unit) = Button(this).apply {
-            text = value; textSize = size; isAllCaps = false; isSaveEnabled = false
-            setTextColor(textColor); typeface = buttonFont
-            letterSpacing = 0f
-            maxLines = 2
-            stateListAnimator = null; minHeight = 0; minimumHeight = 0
-            setPadding(dp(12), 0, dp(12), 0)
-            background = RippleDrawable(ColorStateList.valueOf(0x33808080), pill(fill), null)
-            setOnClickListener { if (!deferBrowserAction() && !busy) click() }
+        val blurTarget = BlurTarget(this).apply {
+            setBackgroundColor(bg)
+        }
+        fun glassPillButton(
+            value: String,
+            size: Float,
+            font: Typeface,
+            primary: Boolean,
+            iconRes: Int? = null,
+            click: () -> Unit,
+        ): FrameLayout {
+            val pill = GlassSystem.createGlassPill(
+                context = this,
+                target = blurTarget,
+                density = density,
+                isNight = true,
+                rimOnShell = true,
+                liveAffine = true,
+            ).apply {
+                isSaveEnabled = false
+                contentDescription = value
+                setOnClickListener { if (!deferBrowserAction() && !busy) click() }
+            }
+            if (primary) {
+                pill.addView(
+                    View(this).apply {
+                        setBackgroundColor(0x1EFFFFFF)
+                        isClickable = false
+                        isFocusable = false
+                    },
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            }
+            val label = TextView(this).apply {
+                text = value
+                textSize = size
+                isAllCaps = false
+                isSaveEnabled = false
+                setTextColor(ink)
+                typeface = font
+                letterSpacing = 0f
+                maxLines = 2
+                gravity = Gravity.CENTER
+                setPadding(dp(16), 0, dp(16), 0)
+                iconRes?.let { resId ->
+                    this@WelcomeActivity.getDrawable(resId)?.let {
+                        it.setBounds(0, 0, dp(20), dp(20))
+                        setCompoundDrawablesRelative(it, null, null, null)
+                        compoundDrawablePadding = dp(10)
+                    }
+                }
+            }
+            pill.addView(label, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+            AnimationSystem.press(pill, Constants.PRESS_SCALE_BTN)
+            return pill
         }
         fun params(width: Int, height: Int, top: Int = 0) =
             LinearLayout.LayoutParams(width, height).apply { topMargin = dp(top) }
@@ -82,18 +124,24 @@ class WelcomeActivity : BiometricBrowserActivity() {
             typeface = captionFont
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        google = pillButton(getString(R.string.welcome_google), ink, bg, 16f) { signInWithGoogle() }.apply {
-            typeface = primaryFont
-            this@WelcomeActivity.getDrawable(R.drawable.google_sign_in_icon)?.let {
-                it.setBounds(0, 0, dp(20), dp(20))
-                setCompoundDrawablesRelative(it, null, null, null)
-                compoundDrawablePadding = dp(10)
-            }
-        }
-        exit = pillButton(getString(R.string.welcome_skip), soft, ink, 14f) { continueToBrowser() }
+        google = glassPillButton(
+            value = getString(R.string.welcome_google),
+            size = 16f,
+            font = primaryFont,
+            primary = true,
+            iconRes = R.drawable.google_sign_in_icon,
+        ) { signInWithGoogle() }
+        exit = glassPillButton(
+            value = getString(R.string.welcome_skip),
+            size = 14f,
+            font = buttonFont,
+            primary = false,
+        ) { continueToBrowser() }
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(24), dp(8), dp(24), dp(24))
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             addView(welcome, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -103,7 +151,8 @@ class WelcomeActivity : BiometricBrowserActivity() {
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(bg)
+            clipChildren = false
+            clipToPadding = false
             setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -111,7 +160,11 @@ class WelcomeActivity : BiometricBrowserActivity() {
             }
             addView(column)
         }
-        setContentView(scroll)
+        val root = FrameLayout(this).apply {
+            addView(blurTarget, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        setContentView(root)
         // The view must be attached before querying the insets controller (MagicOS).
         scroll.post {
             if (scroll.isAttachedToWindow && !isFinishing && !isDestroyed) {
@@ -126,6 +179,7 @@ class WelcomeActivity : BiometricBrowserActivity() {
     private fun signInWithGoogle() {
         busy = true
         google.isEnabled = false; exit.isEnabled = false
+        google.alpha = 0.55f; exit.alpha = 0.55f
         status.text = ""
         lifecycleScope.launch {
             try {
@@ -137,6 +191,7 @@ class WelcomeActivity : BiometricBrowserActivity() {
             finally {
                 busy = false
                 google.isEnabled = true; exit.isEnabled = true
+                google.alpha = 1f; exit.alpha = 1f
             }
         }
     }
