@@ -42,6 +42,12 @@ class FindBarController(
     lateinit var input: EditText
         private set
     private lateinit var count: TextView
+    /** Cụm nút Lên / Xuống / Đóng, là một viên kính riêng nằm cạnh ô nhập. */
+    lateinit var cluster: FrameLayout
+        private set
+    private lateinit var clusterRow: LinearLayout
+    private var clusterAnim: android.animation.ValueAnimator? = null
+    val hasCluster: Boolean get() = ::cluster.isInitialized
     lateinit var container: FrameLayout
         private set
 
@@ -94,39 +100,88 @@ class FindBarController(
         count = TextView(activity)
         count.textSize = 12f
         count.setTextColor(muted())
-        count.setPadding(dp(8), 0, dp(4), 0)
+        count.setPadding(dp(8), 0, 0, 0)
 
-        val upBtn = ImageView(activity)
-        upBtn.setImageDrawable(PathIcon(Icons.ARROW_UP, fg))
-        upBtn.setPadding(dp(8), dp(8), dp(8), dp(8))
-        upBtn.setOnClickListener { web().findNext(false) }
-        AnimationSystem.press(upBtn, Constants.PRESS_SCALE_SMALL)
-        val downBtn = ImageView(activity)
-        downBtn.setImageDrawable(PathIcon(Icons.ARROW_DOWN, fg))
-        downBtn.setPadding(dp(8), dp(8), dp(8), dp(8))
-        downBtn.setOnClickListener { web().findNext(true) }
-        AnimationSystem.press(downBtn, Constants.PRESS_SCALE_SMALL)
-
-        val doneBtn = TextView(activity)
-        doneBtn.text = "Xong"
-        doneBtn.textSize = 14f
-        doneBtn.setTypeface(null, Typeface.BOLD)
-        doneBtn.setTextColor(accent)
-        doneBtn.gravity = Gravity.CENTER
-        doneBtn.setPadding(dp(10), 0, dp(6), 0)
-        doneBtn.setOnClickListener { close() }
-        AnimationSystem.press(doneBtn, Constants.PRESS_SCALE_PILL)
+        fun clusterButton(icon: String, onClick: () -> Unit, description: String) = ImageView(activity).apply {
+            setImageDrawable(PathIcon(icon, fg))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            contentDescription = description
+            setOnClickListener { onClick() }
+            AnimationSystem.press(this, Constants.PRESS_SCALE_SMALL)
+        }
+        clusterRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(clusterButton(Icons.ARROW_UP, { web().findNext(false) }, "Kết quả trước"),
+                LinearLayout.LayoutParams(dp(CLUSTER_BUTTON_DP), dp(CLUSTER_BUTTON_DP)))
+            addView(clusterButton(Icons.ARROW_DOWN, { web().findNext(true) }, "Kết quả sau"),
+                LinearLayout.LayoutParams(dp(CLUSTER_BUTTON_DP), dp(CLUSTER_BUTTON_DP)))
+            addView(clusterButton(Icons.CLOSE, { close() }, "Đóng tìm trong trang"),
+                LinearLayout.LayoutParams(dp(CLUSTER_BUTTON_DP), dp(CLUSTER_BUTTON_DP)))
+        }
 
         bar = LinearLayout(activity)
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.background = ColorDrawable(Color.TRANSPARENT)
-        bar.setPadding(dp(18), 0, dp(10), 0)
+        bar.setPadding(dp(18), 0, dp(16), 0)
         bar.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         bar.addView(count, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        bar.addView(upBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
-        bar.addView(downBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
-        bar.addView(doneBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    /** Viên kính thứ hai chứa ba nút; Activity tự addView cạnh [container]. */
+    fun createCluster(blurTarget: BlurTarget, density: Float, isNight: Boolean): FrameLayout {
+        cluster = FrameLayout(activity)
+        cluster.visibility = View.GONE
+        val glass = GlassSystem.createBlurView(
+            activity, blurTarget, GlassSystem.Preset.FIND_BAR, density, isNight
+        ).apply {
+            isClickable = false
+            isFocusable = false
+        }
+        cluster.addView(glass, FrameLayout.LayoutParams(-1, -1))
+        cluster.addView(clusterRow, FrameLayout.LayoutParams(-1, -1))
+        return cluster
+    }
+
+    private fun showCluster() {
+        if (!hasCluster) return
+        clusterAnim?.cancel()
+        cluster.visibility = View.VISIBLE
+        val shift = -dp(36).toFloat()
+        cluster.pivotX = 0f
+        cluster.pivotY = dp(23).toFloat()
+        cluster.alpha = 0f; cluster.scaleX = .7f; cluster.scaleY = .7f; cluster.translationX = shift
+        // Đợi ô nhập bung ra một nhịp rồi cụm nút tách ra từ mép phải của nó.
+        clusterAnim = AnimationSystem.floatTimeline(0f, 1f, 320L, android.view.animation.DecelerateInterpolator(1.6f)).apply {
+            startDelay = 90L
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                cluster.alpha = f
+                cluster.scaleX = .7f + .3f * f; cluster.scaleY = cluster.scaleX
+                cluster.translationX = shift * (1f - f)
+            }
+            start()
+        }
+    }
+
+    private fun hideCluster(done: Boolean) {
+        if (!hasCluster) return
+        clusterAnim?.cancel()
+        if (done) {
+            cluster.visibility = View.GONE
+            cluster.alpha = 1f; cluster.scaleX = 1f; cluster.scaleY = 1f; cluster.translationX = 0f
+            return
+        }
+        val from = cluster.alpha
+        clusterAnim = AnimationSystem.floatTimeline(from, 0f, 140L, android.view.animation.AccelerateInterpolator()).apply {
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                cluster.alpha = f
+                cluster.scaleX = .8f + .2f * f; cluster.scaleY = cluster.scaleX
+            }
+            start()
+        }
     }
 
     /** Vỏ kính chứa thanh tìm; Activity tự addView vào root với LayoutParams phù hợp. */
@@ -154,7 +209,9 @@ class FindBarController(
         // Hide OrbMenu before requesting the keyboard so neither its ring nor its sub-buttons
         // can remain visible/touchable over FindBar during the IME animation.
         isShown = true
+        bar.animate().cancel(); bar.alpha = 1f
         container.visibility = View.VISIBLE
+        showCluster()
         if (origin == null && source == null) {
             LiquidMotionEngine.enter(container, 16f, GlassSystem.Preset.FIND_BAR.radiusDp, LiquidMotionEngine.Preset.CAPSULE)
         } else {
@@ -186,12 +243,21 @@ class FindBarController(
         openingLayout = null
         root().requestFocus()
         WindowCompat.getInsetsController(activity.window, input).hide(WindowInsetsCompat.Type.ime())
+        // Nội dung mờ nhanh trước, viên kính thu về sau: không để lại viên kính rỗng trôi một mình.
+        bar.animate().cancel()
+        bar.animate().alpha(0f).setDuration(90L).start()
+        hideCluster(done = false)
         LiquidMotionEngine.close(container) {
             if (!closing) return@close
             closing = false
             container.alpha = 1f
             container.visibility = View.GONE
+            bar.alpha = 1f
+            hideCluster(done = true)
             onVisibilityChanged()
         }
     }
 }
+
+/** Kích thước một nút trong cụm Lên / Xuống / Đóng của thanh tìm trong trang. */
+const val CLUSTER_BUTTON_DP = 40

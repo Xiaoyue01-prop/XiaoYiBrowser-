@@ -907,9 +907,9 @@ internal class MenuController(
 
             gap()
             item("Tìm trong trang", Icons.SEARCH, false) { row ->
-                val source = LiquidMotionEngine.boundsOnScreen(row)
-                close(immediate = true)
-                host.openFind(source)
+                // Menu thu về nút trước, rồi thanh tìm mới bung ra từ viên thuốc cùng nhịp bàn phím đẩy lên.
+                close()
+                root.postDelayed({ host.openFind(null) }, 300L)
             }
             item("In / PDF", Icons.PRINT, true) {
                 // Chờ thẻ menu thu về xong rồi mới mở hộp thoại in của hệ thống.

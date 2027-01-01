@@ -49,6 +49,8 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 
+private const val FIND_CLUSTER_DP = 3 * CLUSTER_BUTTON_DP + 8
+
 class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
     private lateinit var store: Store
@@ -971,7 +973,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
 
         override fun toast(msg: String) = this@MainActivity.toast(msg)
         override fun load(input: String) = this@MainActivity.load(input)
-        override fun openFind(source: android.graphics.RectF?) = findBarController.open(null, source)
+        override fun openFind(source: android.graphics.RectF?) = findBarController.open(null,
+            // Bung ra từ viên thuốc địa chỉ như khi chạm vào thanh tìm kiếm.
+            source ?: if (toolbar.isCreated && urlPillFrame.isShown) LiquidMotionEngine.boundsOnScreen(urlPillFrame) else null)
         override fun isDesktopMode() = this@MainActivity.isDesktopMode()
         override fun toggleDesktopMode() = this@MainActivity.toggleDesktopMode()
         override fun setWebDarkMode(enabled: Boolean) = this@MainActivity.rebuildWebViewsForDarkMode()
@@ -1808,6 +1812,10 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             findBarController.createContainer(blurTarget, d, isNight),
             FrameLayout.LayoutParams(-1, dp(46), Gravity.BOTTOM)
         )
+        root.addView(
+            findBarController.createCluster(blurTarget, d, isNight),
+            FrameLayout.LayoutParams(dp(FIND_CLUSTER_DP), dp(46), Gravity.BOTTOM or Gravity.LEFT)
+        )
         setContentView(root)
         pillBackdropSampler = PillBackdropSampler(
             window = window,
@@ -2351,16 +2359,25 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             val panelLeft = DockLayout.inwardLeft(dockEdge, anchorLeft, anchorRight, panelWidth)
                 .coerceAtLeast(safeLeft)
             move(bar, panelLeft, insetRight, position.bottom, viewWidth = panelWidth, viewHeight = touch)
+            val clusterW = dp(FIND_CLUSTER_DP)
+            val findGap = dp(8)
+            val inputW = (panelWidth - clusterW - findGap).coerceAtLeast(1)
             move(findBarController.container, panelLeft, insetRight, position.bottom,
-                viewWidth = panelWidth, viewHeight = touch)
+                viewWidth = inputW, viewHeight = touch)
+            move(findBarController.cluster, panelLeft + inputW + findGap, insetRight, position.bottom,
+                viewWidth = clusterW, viewHeight = touch)
             move(suggestionSurface, panelLeft, insetRight, position.bottom + touch + dp(8), insetTop + dp(8),
                 viewWidth = panelWidth)
         } else {
             val thickness = dp(BOTTOM_BAR_HEIGHT_DP)
             val dock = DockLayout.bottom(height, insets, currentIme, thickness, dp(14), dp(10))
             move(bar, dock.left, dock.right, dock.bottom, viewHeight = thickness)
-            move(findBarController.container, insetLeft + dp(16), insetRight + dp(16), dock.bottom,
+            val clusterW = dp(FIND_CLUSTER_DP)
+            val findGap = dp(8)
+            move(findBarController.container, insetLeft + dp(16), insetRight + dp(16) + clusterW + findGap, dock.bottom,
                 viewHeight = dp(46))
+            move(findBarController.cluster, width - insetRight - dp(16) - clusterW, insetRight + dp(16), dock.bottom,
+                viewWidth = clusterW, viewHeight = dp(46))
             move(suggestionSurface, insetLeft + dp(16), insetRight + dp(16),
                 dock.bottom + thickness + dp(8), insetTop + dp(8))
         }
