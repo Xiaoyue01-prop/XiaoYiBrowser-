@@ -108,11 +108,13 @@ internal class ReaderSuggestionController(
         val parent = root()
         val fg = foreground()
 
+        val initialDark = GlassBackdropSensor.defaultDark()
+        val initialTone = GlassBackdropSensor.toneColor(initialDark)
         val label = TextView(context).apply {
             text = "Bài báo này mở được ở chế độ đọc"
             textSize = 14f
             if (!dockEdge().isSide) maxLines = 2
-            GlassSystem.setGlassTextPalette(this)
+            setTextColor(GlassSystem.pagePrimaryText(initialTone))
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
         }
         val openLabel = TextView(context).apply {
@@ -123,7 +125,7 @@ internal class ReaderSuggestionController(
             setPadding(dp(12), dp(10), dp(8), dp(10))
         }
         val close = ImageView(context).apply {
-            setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pagePrimaryText()))
+            setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pagePrimaryText(initialTone)))
             scaleType = ImageView.ScaleType.FIT_CENTER
             alpha = 0.6f
             setPadding(dp(12), dp(4), dp(12), dp(4))
@@ -138,25 +140,18 @@ internal class ReaderSuggestionController(
             addView(close, LinearLayout.LayoutParams(dp(44), dp(36)))
         }
 
-        val initialDark = isNight()
         val c = GlassSystem.createBannerCard(context, blurTarget(), density(), initialDark)
         var cardDark = initialDark
-        GlassSystem.observePageTone(c) { color ->
-            val dark = GlassSystem.isDarkPage(color)
-            close.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pagePrimaryText(color)))
+        GlassBackdropSensor.attach(c, preferBelow = false) { dark ->
             if (dark != cardDark) {
                 cardDark = dark
+                val tone = GlassBackdropSensor.toneColor(dark)
+                label.setTextColor(GlassSystem.pagePrimaryText(tone))
+                close.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pagePrimaryText(tone)))
                 c.background = GlassSystem.create(GlassSystem.Preset.TOAST, density(), dark)
                 c.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, density(), dark)
             }
         }
-        c.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
-            override fun onViewDetachedFromWindow(v: View) {
-                GlassSystem.removePageToneObserver(v)
-                v.removeOnAttachStateChangeListener(this)
-            }
-        })
         c.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         c.setOnClickListener { if (LiquidMotionEngine.acceptsInput(c)) openFrom(c) }
         AnimationSystem.press(c, Constants.PRESS_SCALE_CARD)

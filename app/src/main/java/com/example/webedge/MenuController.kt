@@ -992,7 +992,8 @@ internal class MenuController(
             elevation = dp(24).toFloat()
             setOnClickListener { dismissTranslationBanner(animate = true) }
         }
-        val initialDark = GlassSystem.isDarkPage()
+        val initialDark = GlassBackdropSensor.defaultDark()
+        val initialTone = GlassBackdropSensor.toneColor(initialDark)
         val card = GlassSystem.createBannerCard(activity, blurTarget, d, initialDark).apply {
             // Chạm vào khoảng trống trong banner không được xuyên qua hoặc đóng banner.
             isClickable = true
@@ -1006,7 +1007,7 @@ internal class MenuController(
             gravity = Gravity.CENTER_VERTICAL
         }
         val icon = ImageView(activity).apply {
-            setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText()))
+            setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(initialTone)))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         heading.addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)))
@@ -1014,12 +1015,12 @@ internal class MenuController(
             text = "Chọn chế độ dịch"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
-            GlassSystem.setGlassTextPalette(this)
+            setTextColor(GlassSystem.pagePrimaryText(initialTone))
             setPadding(dp(10), 0, 0, 0)
         }
         heading.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         val cancel = ImageView(activity).apply {
-            setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText()))
+            setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(initialTone)))
             contentDescription = "Đóng"
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = ripple()
@@ -1029,43 +1030,27 @@ internal class MenuController(
         AnimationSystem.press(cancel, Constants.PRESS_SCALE_CELL)
         heading.addView(cancel, LinearLayout.LayoutParams(dp(48), dp(48)))
         content.addView(heading)
-        var cardDark = initialDark
-        GlassSystem.observePageTone(card) { color ->
-            val dark = GlassSystem.isDarkPage(color)
-            icon.setImageDrawable(PathIcon(Icons.TRANSLATE, GlassSystem.pagePrimaryText(color)))
-            cancel.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(color)))
-            if (dark != cardDark) {
-                cardDark = dark
-                card.background = GlassSystem.create(GlassSystem.Preset.TOAST, d, dark)
-                card.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, d, dark)
-            }
-        }
-        card.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
-            override fun onViewDetachedFromWindow(v: View) {
-                GlassSystem.removePageToneObserver(v)
-                v.removeOnAttachStateChangeListener(this)
-            }
-        })
 
         val rows = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val surfaces = mutableListOf<android.graphics.drawable.GradientDrawable>()
+        val choiceViews = mutableListOf<TextView>()
         fun choice(label: String, action: (android.graphics.RectF?) -> Unit): TextView = TextView(activity).apply {
             text = label
             textSize = 13f
             gravity = Gravity.CENTER
             setTypeface(null, Typeface.BOLD)
-            GlassSystem.setGlassTextPalette(this)
+            setTextColor(GlassSystem.pagePrimaryText(initialTone))
             setPadding(dp(6), dp(8), dp(6), dp(8))
             minHeight = dp(48)
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
-                setColor(GlassSystem.pageSheetButtonColor())
+                setColor(GlassSystem.pageSheetButtonColor(initialTone))
                 surfaces.add(this)
             }
+            choiceViews.add(this)
             isFocusable = true
             setOnClickListener {
                 if (translationBannerLayer !== layer || !LiquidMotionEngine.acceptsInput(card)) return@setOnClickListener
@@ -1083,6 +1068,22 @@ internal class MenuController(
         rows.addView(webChoice, LinearLayout.LayoutParams(0, -2, 1f))
         rows.addView(View(activity), LinearLayout.LayoutParams(dp(8), 1))
         rows.addView(screenChoice, LinearLayout.LayoutParams(0, -2, 1f))
+        var cardDark = initialDark
+        GlassBackdropSensor.attach(card, preferBelow = true) { dark ->
+            if (dark != cardDark) {
+                cardDark = dark
+                val tone = GlassBackdropSensor.toneColor(dark)
+                card.background = GlassSystem.create(GlassSystem.Preset.TOAST, d, dark)
+                card.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, d, dark)
+                val primary = GlassSystem.pagePrimaryText(tone)
+                icon.setImageDrawable(PathIcon(Icons.TRANSLATE, primary))
+                title.setTextColor(primary)
+                cancel.setImageDrawable(PathIcon(Icons.CLOSE, GlassSystem.pageSecondaryText(tone)))
+                val pillBg = GlassSystem.pageSheetButtonColor(tone)
+                surfaces.forEach { it.setColor(pillBg) }
+                choiceViews.forEach { it.setTextColor(primary); it.invalidate() }
+            }
+        }
         content.addView(rows, LinearLayout.LayoutParams(-1, -2))
         card.addView(content, FrameLayout.LayoutParams(-1, -2))
         layer.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))

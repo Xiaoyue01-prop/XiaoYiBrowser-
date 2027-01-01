@@ -60,15 +60,16 @@ class ToastController(
     fun show(msg: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
         val host = root()
         clear()
+        val initialDark = GlassBackdropSensor.defaultDark()
+        val initialTone = GlassBackdropSensor.toneColor(initialDark)
         val label = TextView(context).apply {
             text = msg
             textSize = 14f
-            GlassSystem.setGlassTextPalette(this)
+            setTextColor(GlassSystem.pagePrimaryText(initialTone))
             typeface = SummitFonts.medium(context)
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        val initialDark = isNight()
         val t = GlassSystem.createBannerCard(context, blurTarget(), density(), initialDark)
         var actionBtn: TextView? = null
         var dismissed = false
@@ -113,10 +114,11 @@ class ToastController(
             )
         }
         var toastDark = initialDark
-        GlassSystem.observePageTone(t) { color ->
-            val dark = GlassSystem.isDarkPage(color)
+        GlassBackdropSensor.attach(t, preferBelow = true) { dark ->
             if (dark != toastDark) {
                 toastDark = dark
+                val tone = GlassBackdropSensor.toneColor(dark)
+                label.setTextColor(GlassSystem.pagePrimaryText(tone))
                 t.background = GlassSystem.create(GlassSystem.Preset.TOAST, density(), dark)
                 t.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, density(), dark)
                 actionBtn?.let {
@@ -125,13 +127,6 @@ class ToastController(
                 }
             }
         }
-        t.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: android.view.View) = Unit
-            override fun onViewDetachedFromWindow(v: android.view.View) {
-                GlassSystem.removePageToneObserver(v)
-                v.removeOnAttachStateChangeListener(this)
-            }
-        })
         val lp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,

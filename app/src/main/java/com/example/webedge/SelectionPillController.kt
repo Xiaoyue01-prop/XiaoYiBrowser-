@@ -705,7 +705,9 @@ internal class SelectionPillController(
         }
 
         private fun build(actions: List<Action>, host: FrameLayout) {
-            val surface = GlassSystem.createGlassPill(activity, blurTarget(), density, GlassSystem.isDarkPage(),
+            val initialDark = GlassBackdropSensor.defaultDark()
+            val initialTone = GlassBackdropSensor.toneColor(initialDark)
+            val surface = GlassSystem.createGlassPill(activity, blurTarget(), density, initialDark,
                 liveAffine = liveAffine).apply {
                 visibility = View.INVISIBLE
                 isFocusable = false; elevation = dp(16).toFloat()
@@ -714,20 +716,21 @@ internal class SelectionPillController(
             appliedSlotWidth = 0
             pasteLabel = null
             smartLabel = null; smartSlot = null; smartDivider = null
+            val labels = mutableListOf<TextView>()
             fun newRow() = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             }
             fun append(row: LinearLayout, title: String, fixedSlots: Boolean, enabled: Boolean = true,
                        nebula: Boolean = false, click: () -> Unit): TextView {
                 if (row.childCount > 0) row.addView(View(activity).apply {
-                    setBackgroundColor(GlassSystem.pageDividerColor())
+                    setBackgroundColor(GlassSystem.pageDividerColor(initialTone))
                 }, LinearLayout.LayoutParams(dp(1), dp(20)))
                 val label = TextView(activity).apply {
                     text = title; textSize = 14f; gravity = Gravity.CENTER
                     setSingleLine(); ellipsize = TextUtils.TruncateAt.END
                     val padding = dp(if (fixedSlots) 4 else 14)
                     setPadding(padding, 0, padding, 0)
-                    GlassSystem.setGlassTextPalette(this)
+                    setTextColor(GlassSystem.pagePrimaryText(initialTone))
                     isFocusable = false
                     setOnClickListener { click() }
                     setOnTouchListener { v, e ->
@@ -739,6 +742,7 @@ internal class SelectionPillController(
                     isEnabled = enabled; isClickable = enabled
                     alpha = if (enabled) 1f else .38f
                 }
+                labels += label
                 val child = if (nebula) {
                     NebulaSlot(label) { pill?.let { LiquidMotionEngine.acceptsInput(it) } == true }
                         .also { smartSlot = it }
@@ -773,11 +777,19 @@ internal class SelectionPillController(
             primaryScroll = scroll
             surface.addView(scroll, FrameLayout.LayoutParams(-2, -1))
             host.addView(surface, FrameLayout.LayoutParams(-2, dp(46), Gravity.TOP or Gravity.LEFT))
-            GlassSystem.bindGlassForegroundHost(surface)
-            GlassSystem.observePageTone(surface) { color ->
-                for (r in listOf(row)) {
-                    for (i in 0 until r.childCount) if (r.getChildAt(i) !is TextView && r.getChildAt(i) !== smartSlot)
-                        r.getChildAt(i).setBackgroundColor(GlassSystem.pageDividerColor(color))
+            var pillDark = initialDark
+            GlassBackdropSensor.attach(surface) { dark ->
+                if (dark != pillDark) {
+                    pillDark = dark
+                    val tone = GlassBackdropSensor.toneColor(dark)
+                    val textColor = GlassSystem.pagePrimaryText(tone)
+                    val divColor = GlassSystem.pageDividerColor(tone)
+                    labels.forEach { it.setTextColor(textColor) }
+                    for (i in 0 until row.childCount) {
+                        val c = row.getChildAt(i)
+                        if (c !is TextView && c !== smartSlot) c.setBackgroundColor(divColor)
+                    }
+                    surface.background = GlassSystem.create(GlassSystem.Preset.TOOLBAR_BUTTON, density, dark)
                 }
             }
             pill = surface

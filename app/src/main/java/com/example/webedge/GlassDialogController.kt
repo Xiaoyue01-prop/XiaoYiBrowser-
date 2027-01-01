@@ -162,7 +162,12 @@ class GlassDialogController(
         active = req
         finishing = false
         onSecureChanged(req.secure)
-        val night = GlassSystem.isDarkPage()
+        val night = if (overlayTarget() != null) GlassSystem.isDarkPage() else GlassBackdropSensor.defaultDark()
+        val initialTone = GlassBackdropSensor.toneColor(night)
+        val primaryTexts = mutableListOf<TextView>()
+        val secondaryTexts = mutableListOf<TextView>()
+        val inputShells = mutableListOf<FrameLayout>()
+        val hintInputs = mutableListOf<EditText>()
 
         // Lớp phủ KHÔNG có padding để lớp tối phủ kín cả mép trên/dưới (thanh trạng thái, vùng cử chỉ).
         // Padding chừa chỗ cho thẻ nằm ở [holder] riêng.
@@ -225,7 +230,8 @@ class GlassDialogController(
                     text = req.title
                     textSize = 13f
                     typeface = linkFont
-                    GlassSystem.setGlassTextPalette(this, secondary = true)
+                    setTextColor(GlassSystem.pageSecondaryText(initialTone))
+                    secondaryTexts += this
                     gravity = Gravity.START
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
@@ -236,7 +242,8 @@ class GlassDialogController(
                     text = req.title
                     textSize = 17f
                     typeface = titleFont
-                    GlassSystem.setGlassTextPalette(this)
+                    setTextColor(GlassSystem.pagePrimaryText(initialTone))
+                    primaryTexts += this
                     gravity = Gravity.CENTER
                     setPadding(dp(22), dp(20), dp(22), 0)
                 })
@@ -248,7 +255,8 @@ class GlassDialogController(
             text = req.message
             if (req.selectable) setTextIsSelectable(true)
             textSize = 14f
-            GlassSystem.setGlassTextPalette(this)
+            setTextColor(GlassSystem.pagePrimaryText(initialTone))
+            primaryTexts += this
             typeface = bodyFont
             gravity = Gravity.CENTER
             val top = if (!req.title.isNullOrBlank()) dp(8) else dp(22)
@@ -271,7 +279,8 @@ class GlassDialogController(
                     gravity = Gravity.START
                     setPadding(dp(22), dp(8), dp(22), dp(14))
                     setTextIsSelectable(true)
-                    GlassSystem.setGlassTextPalette(this)
+                    setTextColor(GlassSystem.pagePrimaryText(initialTone))
+                    primaryTexts += this
                     visibility = View.GONE
                     alpha = 0f
                 }
@@ -317,10 +326,12 @@ class GlassDialogController(
                     if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                     setText(initial)
                     setSelectAllOnFocus(true)
-                    GlassSystem.setGlassTextPalette(this)
+                    setTextColor(GlassSystem.pagePrimaryText(initialTone))
+                    primaryTexts += this
                     if (hintText != null) {
                         hint = hintText
-                        setHintTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(GlassSystem.pagePrimaryText(Color.WHITE), 110))
+                        setHintTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(GlassSystem.pagePrimaryText(initialTone), 110))
+                        hintInputs += this
                     }
                     if (creds) {
                         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
@@ -342,6 +353,7 @@ class GlassDialogController(
                     addView(GlassSystem.createInputBlurView(activity, overlayTarget() ?: blurTarget, d), FrameLayout.LayoutParams(-1, -1))
                     addView(input, FrameLayout.LayoutParams(-1, -1))
                 }
+                inputShells += inputGlass
                 content.addView(
                     inputGlass,
                     LinearLayout.LayoutParams(-1, dp(44)).apply { setMargins(dp(22), 0, dp(22), if (last) dp(18) else dp(10)) }
@@ -364,7 +376,7 @@ class GlassDialogController(
                     when {
                         primary && destructive -> Theme.DANGER_RED
                         primary -> accent
-                        else -> GlassSystem.pageSheetButtonColor(if (night) Color.BLACK else Color.WHITE)
+                        else -> GlassSystem.pageSheetButtonColor(initialTone)
                     }
                 )
             }
@@ -379,7 +391,10 @@ class GlassDialogController(
                 when {
                     primary -> setTextColor(Color.WHITE)
                     destructive -> setTextColor(Theme.DANGER_RED)
-                    else -> GlassSystem.setGlassTextPalette(this)
+                    else -> {
+                        setTextColor(GlassSystem.pagePrimaryText(initialTone))
+                        primaryTexts += this
+                    }
                 }
                 background = surface
                 isClickable = true
@@ -405,7 +420,8 @@ class GlassDialogController(
                 text = label
                 textSize = 15f
                 typeface = if (selected) actionFont else bodyFont
-                GlassSystem.setGlassTextPalette(this)
+                setTextColor(GlassSystem.pagePrimaryText(initialTone))
+                primaryTexts += this
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
@@ -494,18 +510,29 @@ class GlassDialogController(
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
         activeLayer = layer
         var cardDark = night
-        GlassSystem.observePageTone(layer) { color ->
-            val dark = GlassSystem.isDarkPage(color)
-            scrim.setBackgroundColor(Color.argb(if (dark) 120 else 80, 0, 0, 0))
+        GlassBackdropSensor.attach(
+            surface = card,
+            window = inputWindow(),
+            scrimAlpha = { (if (cardDark) 120f else 80f) / 255f }
+        ) { dark ->
             if (dark != cardDark) {
                 cardDark = dark
+                val tone = GlassBackdropSensor.toneColor(dark)
+                scrim.setBackgroundColor(Color.argb(if (dark) 120 else 80, 0, 0, 0))
                 card.background = GlassSystem.create(GlassSystem.Preset.MENU_CARD, d, dark)
                 card.foreground = GlassSystem.createBorder(GlassSystem.Preset.MENU_CARD.radiusDp, d, dark)
-            }
-            val pillBg = GlassSystem.pageSheetButtonColor(color)
-            secondaryPills.forEach { (btn, surface) ->
-                surface.setColor(pillBg)
-                btn.invalidate()
+                val primary = GlassSystem.pagePrimaryText(tone)
+                val secondary = GlassSystem.pageSecondaryText(tone)
+                val hintColor = androidx.core.graphics.ColorUtils.setAlphaComponent(primary, 110)
+                primaryTexts.forEach { it.setTextColor(primary) }
+                secondaryTexts.forEach { it.setTextColor(secondary) }
+                hintInputs.forEach { it.setHintTextColor(hintColor) }
+                inputShells.forEach { it.background = GlassSystem.create(12, d, dark) }
+                val pillBg = GlassSystem.pageSheetButtonColor(tone)
+                secondaryPills.forEach { (btn, surface) ->
+                    surface.setColor(pillBg)
+                    btn.invalidate()
+                }
             }
         }
         activeCard = card

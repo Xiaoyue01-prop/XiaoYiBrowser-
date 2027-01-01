@@ -81,7 +81,8 @@ class DownloadPromptController(
 
         active = prompt
         finishing = false
-        val night = GlassSystem.isDarkPage()
+        val night = GlassBackdropSensor.defaultDark()
+        val initialTone = GlassBackdropSensor.toneColor(night)
 
         // Same shared glass banner shell used by ordinary in-app notifications.
         val card = GlassSystem.createBannerCard(
@@ -90,22 +91,6 @@ class DownloadPromptController(
             density,
             night
         )
-        var cardDark = night
-        GlassSystem.observePageTone(card) { color ->
-            val dark = GlassSystem.isDarkPage(color)
-            if (dark != cardDark) {
-                cardDark = dark
-                card.background = GlassSystem.create(GlassSystem.Preset.TOAST, density, dark)
-                card.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, density, dark)
-            }
-        }
-        card.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
-            override fun onViewDetachedFromWindow(v: View) {
-                GlassSystem.removePageToneObserver(v)
-                v.removeOnAttachStateChangeListener(this)
-            }
-        })
 
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -131,18 +116,19 @@ class DownloadPromptController(
         }
         val titleFont = SummitFonts.bold(activity)
         val bodyFont = SummitFonts.medium(activity)
-        fileText.addView(TextView(activity).apply {
+        val titleView = TextView(activity).apply {
             text = prompt.fileName
             textSize = 15f
-            GlassSystem.setGlassTextPalette(this)
+            setTextColor(GlassSystem.pagePrimaryText(initialTone))
             typeface = titleFont
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-        })
+        }
+        fileText.addView(titleView)
         val subtitleView = TextView(activity).apply {
             text = "Trang web muốn tải file xuống"
             textSize = 13f
-            GlassSystem.setGlassTextPalette(this, secondary = true)
+            setTextColor(GlassSystem.pageSecondaryText(initialTone))
             typeface = bodyFont
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -168,12 +154,12 @@ class DownloadPromptController(
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(dp(14), 0, dp(14), 0)
-                if (primary) setTextColor(Color.WHITE) else GlassSystem.setGlassTextPalette(this)
+                setTextColor(if (primary) Color.WHITE else GlassSystem.pagePrimaryText(initialTone))
                 background = GradientDrawable().apply {
                     cornerRadius = pillRadiusPx()
                     setColor(
                         if (primary) accentColor
-                        else GlassSystem.pageSheetButtonColor(if (night) Color.BLACK else Color.WHITE)
+                        else GlassSystem.pageSheetButtonColor(initialTone)
                     )
                 }
                 isClickable = true
@@ -190,6 +176,21 @@ class DownloadPromptController(
         buttons.addView(cancelButton, LinearLayout.LayoutParams(0, dp(48), 1f))
         buttons.addView(View(activity), LinearLayout.LayoutParams(dp(10), 1))
         buttons.addView(confirmButton, LinearLayout.LayoutParams(0, dp(48), 1f))
+
+        var cardDark = night
+        GlassBackdropSensor.attach(card, preferBelow = true) { dark ->
+            if (dark != cardDark) {
+                cardDark = dark
+                val tone = GlassBackdropSensor.toneColor(dark)
+                card.background = GlassSystem.create(GlassSystem.Preset.TOAST, density, dark)
+                card.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, density, dark)
+                titleView.setTextColor(GlassSystem.pagePrimaryText(tone))
+                subtitleView.setTextColor(GlassSystem.pageSecondaryText(tone))
+                cancelButton.setTextColor(GlassSystem.pagePrimaryText(tone))
+                cancelSurface?.setColor(GlassSystem.pageSheetButtonColor(tone))
+                cancelButton.invalidate()
+            }
+        }
 
         val buttonParams = LinearLayout.LayoutParams(-1, dp(48)).apply {
             topMargin = dp(12)
