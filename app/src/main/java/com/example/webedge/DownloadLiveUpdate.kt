@@ -202,18 +202,19 @@ object DownloadLiveUpdate {
 
                         DownloadManager.STATUS_PENDING,
                         DownloadManager.STATUS_RUNNING -> {
-                            val percent =
+                            val permille =
                                 if (total > 0L) {
-                                    ((downloaded * 100L) / total)
-                                        .toInt().coerceIn(0, 100)
+                                    ((downloaded * 1000L) / total)
+                                        .toInt().coerceIn(0, LiveUpdateSakuraStyle.MAX_PROGRESS)
                                 } else {
                                     -1
                                 }
 
-                            nextDelayMs = if (percent != lastPercent) 750L else 1500L
+                            val progressed = permille != lastPercent || downloaded != sampleBytes
+                            nextDelayMs = if (progressed) 250L else 600L
                             val now = System.currentTimeMillis()
-                            if (lastPauseReason != null || percent != lastPercent ||
-                                now - lastUpdateAt >= 2500L
+                            if (lastPauseReason != null || permille != lastPercent ||
+                                now - lastUpdateAt >= 2000L
                             ) {
                                 val dt = (now - sampleAt) / 1000.0
                                 if (dt >= 0.5 && downloaded >= sampleBytes) {
@@ -227,7 +228,7 @@ object DownloadLiveUpdate {
                                     "Đang tải xuống", downloaded, total, false, speedBps.toLong()
                                 )
                                 lastPauseReason = null
-                                lastPercent = percent
+                                lastPercent = permille
                                 lastUpdateAt = now
                             }
                         }
@@ -387,12 +388,13 @@ object DownloadLiveUpdate {
         val manager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        val percent =
+        val permille =
             if (total > 0L) {
-                ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                ((downloaded * 1000L) / total).toInt().coerceIn(0, LiveUpdateSakuraStyle.MAX_PROGRESS)
             } else {
                 0
             }
+        val percent = permille / 10
 
         // Hiện luôn trong app: orb đổi sang icon tải với vòng tiến độ (không biết tổng dung lượng thì không có vòng).
         LiveEventHub.post(
@@ -401,15 +403,15 @@ object DownloadLiveUpdate {
                 kind = LiveKind.DOWNLOAD,
                 title = name,
                 subtitle = if (paused) state else "$percent%",
-                progress = if (total > 0L) percent / 100f else null,
+                progress = if (total > 0L) permille / 1000f else null,
                 paused = paused
             )
         )
 
         val accent = if (paused) Color.rgb(255, 159, 10) else LiveUpdateSakuraStyle.SAKURA_PINK
-        val progressStyle = LiveUpdateSakuraStyle.build(
+        val progressStyle = LiveUpdateSakuraStyle.buildPermille(
             context = context,
-            percent = percent,
+            permille = permille,
             indeterminate = total <= 0L,
             paused = paused
         )
