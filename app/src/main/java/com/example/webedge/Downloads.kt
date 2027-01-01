@@ -134,11 +134,21 @@ class DownloadController(
             if (request.cookie.isNotBlank()) download.addRequestHeader("Cookie", request.cookie)
             if (request.userAgent.isNotBlank()) download.addRequestHeader("User-Agent", request.userAgent)
             if (request.referer.isNotBlank()) download.addRequestHeader("Referer", request.referer)
+            val canShowLiveUpdate = ContextCompat.checkSelfPermission(
+                activity, Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
             download.setNotificationVisibility(
-                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                if (canShowLiveUpdate) DownloadManager.Request.VISIBILITY_HIDDEN
+                else DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
             )
             download.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName)
-            val downloadId = (activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(download)
+            val dm = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val downloadId = try {
+                dm.enqueue(download)
+            } catch (_: SecurityException) {
+                download.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                dm.enqueue(download)
+            }
             Log.i("SummitDownload", "Enqueued id=$downloadId")
             // Notification errors must not be reported as failed downloads after enqueue.
             runCatching { startLiveUpdate(downloadId, safeFileName) }.onFailure {
