@@ -275,9 +275,7 @@ internal class SelectionPillController(
             val label = smartLabel ?: return
             val slot = smartSlot ?: return
             val thinking = smartThinking
-            // Fixed "Dịch" already exists when there is no Paste; avoid showing two translate buttons.
-            val duplicateTranslate = smartKind == SmartActionDetector.Kind.TRANSLATE && Action.PASTE !in items
-            val show = thinking || (smartKind != null && !duplicateTranslate)
+            val show = thinking || smartKind != null
             val visibility = if (show) View.VISIBLE else View.GONE
             if (slot.visibility != visibility) {
                 slot.visibility = visibility
@@ -295,7 +293,7 @@ internal class SelectionPillController(
             if (!thinking && label.text.toString() != title) label.text = title
             label.contentDescription = if (!thinking && show) title else null
             slot.contentDescription = if (thinking) "Nebula đang nhận diện" else null
-            label.isEnabled = !thinking && smartKind != null && !duplicateTranslate
+            label.isEnabled = !thinking && smartKind != null
             label.isClickable = label.isEnabled
             slot.setThinking(thinking, animateResult && show)
         }
