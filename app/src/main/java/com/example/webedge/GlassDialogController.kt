@@ -368,7 +368,7 @@ class GlassDialogController(
             }
         }
 
-        val secondaryPills = mutableListOf<Pair<TextView, GradientDrawable>>()
+        val secondaryPills = mutableListOf<Triple<TextView, GradientDrawable, Boolean>>()
         fun pillButton(label: String, primary: Boolean, destructive: Boolean = false, onClick: () -> Unit): TextView {
             val surface = GradientDrawable().apply {
                 cornerRadius = pillRadiusPx()
@@ -376,7 +376,7 @@ class GlassDialogController(
                     when {
                         primary && destructive -> Theme.DANGER_RED
                         primary -> accent
-                        else -> GlassSystem.pageSheetButtonColor(initialTone)
+                        else -> GlassSystem.dialogSecondaryButtonColor(night)
                     }
                 )
             }
@@ -388,20 +388,18 @@ class GlassDialogController(
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(dp(14), 0, dp(14), 0)
+                GlassSystem.preserveForegroundPalette(this)
                 when {
                     primary -> setTextColor(Color.WHITE)
                     destructive -> setTextColor(Theme.DANGER_RED)
-                    else -> {
-                        setTextColor(GlassSystem.pagePrimaryText(initialTone))
-                        primaryTexts += this
-                    }
+                    else -> setTextColor(GlassSystem.dialogSecondaryButtonTextColor(night))
                 }
                 background = surface
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { if (LiquidMotionEngine.acceptsInput(card)) onClick() }
             }
-            if (!primary) secondaryPills += b to surface
+            if (!primary) secondaryPills += Triple(b, surface, destructive)
             AnimationSystem.press(b, Constants.PRESS_SCALE_ROW)
             return b
         }
@@ -528,9 +526,11 @@ class GlassDialogController(
                 secondaryTexts.forEach { it.setTextColor(secondary) }
                 hintInputs.forEach { it.setHintTextColor(hintColor) }
                 inputShells.forEach { it.background = GlassSystem.create(12, d, dark) }
-                val pillBg = GlassSystem.pageSheetButtonColor(tone)
-                secondaryPills.forEach { (btn, surface) ->
+                val pillBg = GlassSystem.dialogSecondaryButtonColor(dark)
+                val pillFg = GlassSystem.dialogSecondaryButtonTextColor(dark)
+                secondaryPills.forEach { (btn, surface, destructive) ->
                     surface.setColor(pillBg)
+                    if (!destructive) btn.setTextColor(pillFg)
                     btn.invalidate()
                 }
             }

@@ -154,12 +154,13 @@ class DownloadPromptController(
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(dp(14), 0, dp(14), 0)
-                setTextColor(if (primary) Color.WHITE else GlassSystem.pagePrimaryText(initialTone))
+                GlassSystem.preserveForegroundPalette(this)
+                setTextColor(if (primary) Color.WHITE else GlassSystem.dialogSecondaryButtonTextColor(night))
                 background = GradientDrawable().apply {
                     cornerRadius = pillRadiusPx()
                     setColor(
                         if (primary) accentColor
-                        else GlassSystem.pageSheetButtonColor(initialTone)
+                        else GlassSystem.dialogSecondaryButtonColor(night)
                     )
                 }
                 isClickable = true
@@ -186,8 +187,8 @@ class DownloadPromptController(
                 card.foreground = GlassSystem.createBorder(GlassSystem.Preset.TOAST.radiusDp, density, dark)
                 titleView.setTextColor(GlassSystem.pagePrimaryText(tone))
                 subtitleView.setTextColor(GlassSystem.pageSecondaryText(tone))
-                cancelButton.setTextColor(GlassSystem.pagePrimaryText(tone))
-                cancelSurface?.setColor(GlassSystem.pageSheetButtonColor(tone))
+                cancelButton.setTextColor(GlassSystem.dialogSecondaryButtonTextColor(dark))
+                cancelSurface?.setColor(GlassSystem.dialogSecondaryButtonColor(dark))
                 cancelButton.invalidate()
             }
         }
@@ -213,10 +214,6 @@ class DownloadPromptController(
         root.addView(card, params)
         activeView = card
         CompactBanner.bind(root, card, dockEdge, dp(14))
-        GlassSystem.observePageTone(card) { color ->
-            cancelSurface?.setColor(GlassSystem.pageSheetButtonColor(color))
-            cancelButton.invalidate()
-        }
 
         LiquidMotionEngine.enter(card, offsetDp = -40f, preset = LiquidMotionEngine.Preset.BANNER)
     }
@@ -236,14 +233,12 @@ class DownloadPromptController(
                 activeView = null
                 finishing = false
                 if (view != null) {
-                    GlassSystem.removePageToneObserver(view)
                     root.removeView(view)
                 }
                 showNext()
                 if (!hasPending()) onQueueDrained()
             } else {
                 if (view != null) {
-                    GlassSystem.removePageToneObserver(view)
                     root.removeView(view)
                 }
             }

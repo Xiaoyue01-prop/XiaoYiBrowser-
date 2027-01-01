@@ -198,6 +198,13 @@ object GlassSystem {
     fun pageSheetButtonColor(color: Int? = pageBackgroundColor): Int =
         if (isDarkPage(color)) Color.rgb(69, 69, 71) else Color.rgb(229, 229, 232)
 
+    /** Secondary pill button palette on glass dialogs/banners: graphite gray on light glass, crisp white on dark glass. */
+    fun dialogSecondaryButtonColor(dark: Boolean): Int =
+        if (dark) Color.WHITE else Color.rgb(69, 69, 71)
+
+    fun dialogSecondaryButtonTextColor(dark: Boolean): Int =
+        if (dark) Color.rgb(25, 26, 30) else Color.WHITE
+
     fun pageScrimColor(): Int = Color.BLACK
 
     fun tabAddButtonFillColor(color: Int? = pageBackgroundColor): Int =
