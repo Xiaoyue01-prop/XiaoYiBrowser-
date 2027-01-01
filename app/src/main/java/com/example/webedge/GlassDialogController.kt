@@ -217,7 +217,11 @@ class GlassDialogController(
             FrameLayout.LayoutParams(-1, -1)
         )
 
-        val content = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
         val titleFont = SummitFonts.bold(activity)
         val bodyFont = SummitFonts.medium(activity)
         val detailFont = SummitFonts.regular(activity)
@@ -307,7 +311,7 @@ class GlassDialogController(
                         text = if (expanded) "Ẩn dữ liệu gửi đi" else "Xem dữ liệu gửi đi"
                         detailAnim = AnimationSystem.springDisclosure(details, expanded, detailAnim) { expanded }
                     }
-                    AnimationSystem.press(this, Constants.PRESS_SCALE_ROW)
+                    AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
                 }
                 messages.addView(toggle, LinearLayout.LayoutParams(-1, -2))
                 messages.addView(details, LinearLayout.LayoutParams(-1, -2))
@@ -400,7 +404,7 @@ class GlassDialogController(
                 setOnClickListener { if (LiquidMotionEngine.acceptsInput(card)) onClick() }
             }
             if (!primary) secondaryPills += Triple(b, surface, destructive)
-            AnimationSystem.press(b, Constants.PRESS_SCALE_ROW)
+            AnimationSystem.press(b, Constants.PRESS_SCALE_BTN)
             return b
         }
 
@@ -472,6 +476,8 @@ class GlassDialogController(
             // Ba lựa chọn xếp dọc dạng nút viên thuốc iOS 26: khẳng định, chỉ lần này, từ chối.
             val column = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
+                clipChildren = false
+                clipToPadding = false
                 setPadding(dp(16), 0, dp(16), dp(16))
             }
             column.addView(pillButton(req.positive, primary = true, destructive = req.destructive) { finish(true) }, LinearLayout.LayoutParams(-1, dp(48)))
@@ -485,6 +491,8 @@ class GlassDialogController(
         } else {
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
+                clipChildren = false
+                clipToPadding = false
                 setPadding(dp(16), 0, dp(16), dp(16))
             }
             if (req.negative != null) {

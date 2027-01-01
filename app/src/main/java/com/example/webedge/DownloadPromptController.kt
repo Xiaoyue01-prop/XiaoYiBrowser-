@@ -94,6 +94,8 @@ class DownloadPromptController(
 
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
 
@@ -143,6 +145,8 @@ class DownloadPromptController(
         val buttons = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
         }
 
         fun button(label: String, primary: Boolean, onClick: () -> Unit): TextView {
@@ -167,7 +171,7 @@ class DownloadPromptController(
                 isFocusable = true
                 setOnClickListener { if (LiquidMotionEngine.acceptsInput(card)) onClick() }
             }
-            AnimationSystem.press(button, Constants.PRESS_SCALE_ROW)
+            AnimationSystem.press(button, Constants.PRESS_SCALE_BTN)
             return button
         }
 

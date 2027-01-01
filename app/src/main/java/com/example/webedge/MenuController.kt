@@ -1027,13 +1027,15 @@ internal class MenuController(
             isFocusable = true
             setOnClickListener { dismissTranslationBanner(animate = true) }
         }
-        AnimationSystem.press(cancel, Constants.PRESS_SCALE_CELL)
+        AnimationSystem.press(cancel, Constants.PRESS_SCALE_BTN)
         heading.addView(cancel, LinearLayout.LayoutParams(dp(48), dp(48)))
         content.addView(heading)
 
         val rows = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
         }
         val surfaces = mutableListOf<android.graphics.drawable.GradientDrawable>()
         val choiceViews = mutableListOf<TextView>()
@@ -1061,7 +1063,7 @@ internal class MenuController(
                     host.web === target && target.url == url && target.isAttachedToWindow &&
                     BrowserLockPolicy.allowBrowserWindow(activity)) action(source)
             }
-            AnimationSystem.press(this, Constants.PRESS_SCALE_ROW)
+            AnimationSystem.press(this, Constants.PRESS_SCALE_BTN)
         }
         val webChoice = choice(if (isPageTranslated()) "Xem bản gốc" else "Dịch trang web") { onPageTranslate() }
         val screenChoice = choice("Dịch màn hình", onScreenTranslate)

@@ -131,9 +131,12 @@ internal class ReaderSuggestionController(
             setPadding(dp(12), dp(4), dp(12), dp(4))
             contentDescription = "Đóng gợi ý"
         }
+        AnimationSystem.press(close, Constants.PRESS_SCALE_BTN)
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(16), dp(6), dp(4), dp(6))
             addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(openLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
