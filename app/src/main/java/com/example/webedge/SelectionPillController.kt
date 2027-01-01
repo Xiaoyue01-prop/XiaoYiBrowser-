@@ -186,7 +186,7 @@ internal class SelectionPillController(
             else -> when (item.title?.toString()?.trim()?.lowercase(java.util.Locale.ROOT)) {
                 "copy", "sao chép" -> Action.COPY
                 "paste", "dán" -> Action.PASTE
-                "select all", "chọn tất cả" -> Action.ALL
+                "select all", "chọn tất cả", "chọn toàn bộ" -> Action.ALL
                 "share", "chia sẻ" -> Action.SHARE
                 else -> null
             }
@@ -585,11 +585,15 @@ internal class SelectionPillController(
             if (geometry != signature) { geometry = signature; movement() }
             if (!stability.canShow(now(), pointerDown)) { hideSurface(); return }
             val available = linkedMapOf<Action, MenuItem>()
-            val nativeMenu = current.menu
-            for (i in 0 until nativeMenu.size()) {
-                val item = nativeMenu.getItem(i)
-                if (item.isVisible && item.isEnabled) kind(item)?.let { available.putIfAbsent(it, item) }
+            fun collectMenu(menu: Menu) {
+                for (i in 0 until menu.size()) {
+                    val item = menu.getItem(i)
+                    if (!item.isVisible || !item.isEnabled) continue
+                    kind(item)?.let { available.putIfAbsent(it, item) }
+                    if (item.hasSubMenu()) item.subMenu?.let(::collectMenu)
+                }
             }
+            collectMenu(current.menu)
             // Native editing commands can be temporarily unavailable while dragging.
             if (available.keys.none { it == Action.COPY || it == Action.PASTE || it == Action.ALL }) {
                 hideSurface(); return
@@ -603,8 +607,12 @@ internal class SelectionPillController(
                 add(Action.SMART_ACTION)
                 add(Action.COPY)
                 if (Action.PASTE in available) add(Action.PASTE)
-                if (Action.ALL in available) add(Action.ALL)
-                if (Action.PASTE !in available) add(Action.SEARCH)
+                add(Action.ALL)
+                if (Action.PASTE !in available) {
+                    add(Action.SEARCH)
+                    add(Action.TRANSLATE)
+                    add(Action.SHARE)
+                }
             } else listOf(Action.PASTE, Action.ALL).filter { it in available }
 
             val host = root()
@@ -868,6 +876,12 @@ internal class SelectionPillController(
             }
             // Reader is a native, read-only TextView: use its actual selection, not the hidden WebView.
             if (source is TextView) {
+                if (action == Action.ALL) {
+                    if (!source.onTextContextMenuItem(android.R.id.selectAll)) {
+                        (source.text as? android.text.Spannable)?.let { android.text.Selection.selectAll(it) }
+                    }
+                    return
+                }
                 val start = minOf(source.selectionStart, source.selectionEnd)
                 val end = maxOf(source.selectionStart, source.selectionEnd)
                 val content = source.text
@@ -889,6 +903,15 @@ internal class SelectionPillController(
                 return
             }
             val web = source as? WebView ?: run { endSession(); return }
+            if (action == Action.ALL) {
+                runCatching {
+                    web.evaluateJavascript(
+                        "(function(){var e=document.activeElement;if(e&&typeof e.select==='function'&&(e.tagName==='INPUT'||e.tagName==='TEXTAREA')){e.select();return;}var s=window.getSelection();if(s){s.selectAllChildren(document.body);}})()",
+                        null
+                    )
+                }
+                return
+            }
             // Explicit action reads its own selection; the SA detector uses a separate bounded snapshot.
             // No clipboard harvesting, logs, JS bridge or persistence.
             val ticket = ++generation
@@ -898,7 +921,17 @@ internal class SelectionPillController(
                 val text = (runCatching { JSONTokener(raw).nextValue() }.getOrNull() as? String)?.trim().orEmpty()
                 if (text.isBlank()) { message("Không lấy được văn bản đã chọn"); endSession(); return@evaluateJavascript }
                 current.finish()
-                if (action == Action.TRANSLATE) translate(text, null) else if (action == Action.SEARCH) search(text)
+                when (action) {
+                    Action.TRANSLATE -> translate(text, null)
+                    Action.SEARCH -> search(text)
+                    Action.SHARE -> runCatching {
+                        activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }, null))
+                    }.onFailure { message("Không thể chia sẻ văn bản") }
+                    else -> Unit
+                }
             }
         }
     }
