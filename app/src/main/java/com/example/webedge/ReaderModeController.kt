@@ -1634,9 +1634,15 @@ internal class ReaderModeController(
     }
 
     private fun applyFont() {
-        val face = if (isSerif) Typeface.SERIF else Typeface.create("sans-serif", Typeface.NORMAL)
-        articleBody?.typeface = face
-        articleTitle?.typeface = if (isSerif) Typeface.create("serif", Typeface.BOLD) else Typeface.create("sans-serif", Typeface.BOLD)
+        val body = articleBody
+        val title = articleTitle
+        if (isSerif) {
+            body?.let { SummitFonts.markExempt(it); it.typeface = Typeface.SERIF }
+            title?.let { SummitFonts.markExempt(it); it.typeface = Typeface.create("serif", Typeface.BOLD) }
+        } else {
+            body?.typeface = SummitFonts.regular(activity)
+            title?.typeface = SummitFonts.bold(activity)
+        }
     }
 
     private fun applyPalette() {

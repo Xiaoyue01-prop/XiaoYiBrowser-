@@ -206,9 +206,17 @@ class PillProgress(color: Int, private val strokePx: Float) : Drawable() {
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
-/** Font Nunito biến thiên dùng chung cho hộp thoại và thông báo của Summit (có cache theo độ dày). */
+/** Font Nunito biến thiên dùng chung cho toàn bộ giao diện Summit (có cache theo độ dày). */
 object SummitFonts {
     private val cache = ConcurrentHashMap<Int, Typeface>()
+    private val exemptViews = java.util.WeakHashMap<android.view.View, Boolean>()
+    private val installedGroups = java.util.WeakHashMap<android.view.ViewGroup, Boolean>()
+    private val hierarchyListener = object : android.view.ViewGroup.OnHierarchyChangeListener {
+        override fun onChildViewAdded(parent: android.view.View?, child: android.view.View?) {
+            if (child != null) apply(child)
+        }
+        override fun onChildViewRemoved(parent: android.view.View?, child: android.view.View?) = Unit
+    }
 
     fun nunito(context: Context, weight: Int): Typeface = cache.getOrPut(weight) {
         val appContext = context.applicationContext ?: context
@@ -224,5 +232,40 @@ object SummitFonts {
     fun medium(context: Context): Typeface = nunito(context, 500)
     fun semiBold(context: Context): Typeface = nunito(context, 600)
     fun bold(context: Context): Typeface = nunito(context, 700)
+
+    /** Exempt a view (e.g. Reader Mode serif article text) from automatic Nunito enforcement. */
+    fun markExempt(view: android.view.View) {
+        exemptViews[view] = true
+    }
+
+    /** Apply Nunito (preserving weight) to [view] and any descendants added later. */
+    fun install(root: android.view.View) = apply(root)
+
+    fun apply(view: android.view.View) {
+        if (view is android.webkit.WebView || exemptViews[view] == true) return
+        if (view is android.widget.TextView) {
+            val current = view.typeface
+            if (current == null || cache.values.none { it === current }) {
+                val weight = when {
+                    current == null -> 400
+                    current.weight >= 650 || current.isBold -> 700
+                    current.weight >= 500 -> 500
+                    else -> 400
+                }
+                val target = nunito(view.context, weight)
+                if (current !== target) view.typeface = target
+            }
+            return
+        }
+        if (view is android.view.ViewGroup) {
+            if (installedGroups[view] != true) {
+                installedGroups[view] = true
+                view.setOnHierarchyChangeListener(hierarchyListener)
+            }
+            for (i in 0 until view.childCount) {
+                apply(view.getChildAt(i))
+            }
+        }
+    }
 }
 

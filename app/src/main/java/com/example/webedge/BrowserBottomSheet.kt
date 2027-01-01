@@ -207,14 +207,14 @@ class BrowserBottomSheet(
             val start = title.length + 1
             val flags = android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             text.setSpan(android.text.style.RelativeSizeSpan(.72f), start, text.length, flags)
-            text.setSpan(android.text.style.TypefaceSpan(android.graphics.Typeface.DEFAULT), start, text.length, flags)
+            text.setSpan(android.text.style.TypefaceSpan(SummitFonts.regular(activity)), start, text.length, flags)
             text.setSpan(android.text.style.ForegroundColorSpan(GlassSystem.pageSecondaryText(color)), start, text.length, flags)
             return text
         }
         val titleView = TextView(activity).apply {
             text = headerText()
             textSize = if (subtitle.isNullOrBlank()) 17f else 19f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            typeface = SummitFonts.bold(activity)
             GlassSystem.setGlassTextPalette(this)
             gravity = Gravity.CENTER
             maxLines = if (subtitle.isNullOrBlank()) 1 else 2
@@ -290,6 +290,7 @@ class BrowserBottomSheet(
             else if (!navigation.handleBack() && onCloseRequest?.invoke() != true) animateClose()
         }
         dlg.setContentView(windowRoot)
+        SummitFonts.install(windowRoot)
         dlg.window?.let { window ->
             BrowserSheetMotion.configureWindow(window, windowRoot, night)
             if (secureContent) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

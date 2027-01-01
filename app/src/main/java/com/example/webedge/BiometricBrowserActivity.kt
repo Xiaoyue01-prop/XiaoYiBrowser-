@@ -128,8 +128,14 @@ abstract class BiometricBrowserActivity : ComponentActivity() {
     }
     private val browserWindows = LinkedHashMap<Dialog, () -> Unit>()
 
+    override fun onContentChanged() {
+        super.onContentChanged()
+        SummitFonts.install(window.decorView)
+    }
+
     /** Called from the subclass onCreate, before any Store/WebView/tab restore. */
     protected fun startProtectedBrowser(start: () -> Unit) {
+        SummitFonts.install(window.decorView)
         browserStartup.register(start)
         refreshWindowPolicy()
         if (BrowserLockPolicy.enabled(this)) lockBrowser() else startOnce()

@@ -301,6 +301,7 @@ class PopupWindowController(
             if (popup.canGoBack()) popup.goBack() else animateClose()
         }
         dlg.setContentView(root)
+        SummitFonts.install(root)
         val localPrompt = DownloadPromptController(
             activity = activity,
             root = root,
