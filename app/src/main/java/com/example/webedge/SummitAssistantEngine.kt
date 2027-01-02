@@ -206,7 +206,7 @@ internal object SummitAssistantEngine {
             AuthManager.request(activity, account, "/v1/watches", JSONObject().put("ticket", ticket))
         }
         NotifyBackground.schedule(activity)
-        val latest = rule?.optString("latestLabel").orEmpty().ifBlank { saved.latestLabel }
+        val latest = rule?.optString("latestLabel").orEmpty().ifBlank { rule?.optString("latest").orEmpty() }
         val title = saved.title.ifBlank { fallbackTitle }
         return FollowResult(title = title, url = saved.url, latestLabel = latest)
     }
