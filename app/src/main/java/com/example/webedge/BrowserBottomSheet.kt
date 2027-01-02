@@ -566,6 +566,20 @@ class BrowserBottomSheet(
             surface.invalidate()
         }
         dlg.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        windowRoot.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+        primaryScroll?.let { scroll ->
+            scroll.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            val resumeBlur = Runnable {
+                if (!disposedGlass && !closing && glassActive) surfaceGlass?.setBlurAutoUpdate(true)
+            }
+            scroll.setOnScrollChangeListener { _, _, _, _, _ ->
+                if (glassActive) {
+                    surfaceGlass?.setBlurAutoUpdate(false)
+                    scroll.removeCallbacks(resumeBlur)
+                    scroll.postDelayed(resumeBlur, 140L)
+                }
+            }
+        }
         // Dialog decor đôi khi chỉ phát insets sau show(); yêu cầu dispatch lại để
         // sheet nhận đúng vùng status/navigation bar và bàn phím trên mọi phiên bản Android.
         ViewCompat.requestApplyInsets(windowRoot)

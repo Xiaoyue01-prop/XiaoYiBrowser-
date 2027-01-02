@@ -327,7 +327,7 @@ internal class SummitAssistantController(
 
         redrawCallback = ::renderBody
         renderBody()
-        val scroll = ScrollView(activity).apply {
+        val scroll = ElasticScrollView(activity).apply {
             isFillViewport = false
             isVerticalScrollBarEnabled = false
             clipToPadding = false
