@@ -468,8 +468,16 @@ const ASSISTANT_SYSTEM =
  '- For ANY off-topic request (general chat, coding, math, essays, trivia, weather, etc.), return action="reply", query="", url="", reply="Mình là trợ lý Summit, hiện chỉ hỗ trợ tìm & theo dõi phim/truyện (Notify Me) và tìm nội dung đã đọc trong Dư âm."';
 
 function parseAssistantAI(r) {
- const content = r?.choices?.[0]?.message?.content;
- return parseAI(typeof content === 'string' ? content : r);
+ let content = r?.choices?.[0]?.message?.content;
+ if (typeof content === 'string') {
+  content = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const direct = parseAI(content);
+  if (direct) return direct;
+  const s = content.indexOf('{'), e = content.lastIndexOf('}');
+  if (s >= 0 && e > s) return parseAI(content.slice(s, e + 1));
+  return null;
+ }
+ return parseAI(r);
 }
 
 export async function assistant(env, b, accountId) {
@@ -500,7 +508,7 @@ export async function assistant(env, b, accountId) {
    const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${env.DASHSCOPE_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, temperature: 0, max_tokens: 280, response_format: { type: 'json_object' } }),
+    body: JSON.stringify({ model, messages, temperature: 0, max_tokens: 512, response_format: { type: 'json_object' } }),
    });
    if (!res.ok) fail(502, 'ai_unavailable');
    raw = await res.json();
@@ -511,8 +519,8 @@ export async function assistant(env, b, accountId) {
    raw = await env.AI.run(ASSISTANT_MODEL, {
     messages,
     temperature: 0,
-    max_tokens: 280,
-    response_format: { type: 'json_schema', json_schema: ASSISTANT_SCHEMA },
+    max_tokens: 512,
+    chat_template_kwargs: { enable_thinking: false },
    });
   } catch { fail(502, 'ai_unavailable'); }
  }
@@ -535,7 +543,7 @@ export async function assistant(env, b, accountId) {
 
 async function handler(req,env){
  const path=new URL(req.url).pathname,method=req.method;
- if(path==='/'&&method==='GET')return json({service:'summit-notify',version:'0.5.0-assistant-glm'});
+ if(path==='/'&&method==='GET')return json({service:'summit-notify',version:'0.5.1-assistant-glm'});
  if (method === 'POST' && path.startsWith('/v1/auth/')) {
   configured(env);
   if (typeof env.AUTH_LIMIT?.limit !== 'function') fail(503,'auth_limit_config');
