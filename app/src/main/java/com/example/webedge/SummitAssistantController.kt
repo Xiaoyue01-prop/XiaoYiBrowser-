@@ -13,6 +13,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
@@ -326,9 +327,22 @@ internal class SummitAssistantController(
 
         redrawCallback = ::renderBody
         renderBody()
+        val scroll = ScrollView(activity).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            clipChildren = false
+            addView(root, FrameLayout.LayoutParams(-1, -2))
+        }
+        val page = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
         sheet.show(
             title = "Trợ lý Summit",
-            content = root,
+            content = page,
             onDismiss = { redrawCallback = null },
             onPageToneChanged = { nextTone ->
                 tone = nextTone
