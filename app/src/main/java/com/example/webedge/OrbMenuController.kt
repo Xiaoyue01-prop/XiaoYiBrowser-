@@ -25,6 +25,7 @@ class OrbMenuController internal constructor(
     private val onBack: () -> Unit,
     private val onForward: () -> Unit,
     private val onHome: () -> Unit,
+    private val onAssistant: () -> Unit = {},
     private val onLiveMediaAction: (LiveEvent, LiveMediaAction) -> Unit,
     private val onOpenLive: (LiveEvent) -> Unit,
     private val liveRailCover: LiveRailCover,
@@ -34,7 +35,7 @@ class OrbMenuController internal constructor(
     private val pillBaseColor: Int? = null
 ) {
     private val iconColor = pillBaseColor ?: if (isNight) android.graphics.Color.WHITE else android.graphics.Color.rgb(28, 28, 32)
-    private val navigationIcons = ArrayList<PathIcon>(3)
+    private val navigationIcons = ArrayList<PathIcon>(4)
 
     internal fun applyPillInk(color: Int) {
         glyph.setAdaptiveForegroundColor(color)
@@ -224,9 +225,9 @@ class OrbMenuController internal constructor(
         LiveEventHub.addListener(liveListener)
         liveListener()
 
-        val icons = listOf(Icons.ARROW_BACK, Icons.ARROW_FORWARD, Icons.HOME)
-        val labels = listOf("Quay lại", "Tiến tới", "Trang chủ")
-        val actions = listOf(onBack, onForward, onHome)
+        val icons = listOf(Icons.ARROW_BACK, Icons.ARROW_FORWARD, Icons.HOME, Icons.ASSISTANT)
+        val labels = listOf("Quay lại", "Tiến tới", "Trang chủ", "Trợ lý AI")
+        val actions = listOf(onBack, onForward, onHome, onAssistant)
 
         for (i in icons.indices) {
             val btn = FrameLayout(rootLayout.context).apply {
@@ -263,7 +264,19 @@ class OrbMenuController internal constructor(
         applyAvailability()
     }
 
-    /** Long press opens the card; normal click still toggles Back / Forward / Home. */
+    /** Tự bật thẻ thông báo từ Orb khi tác vụ chạy ngầm có kết quả (VD: có danh sách web hoặc đã follow xong). */
+    internal fun presentLiveEvent(key: String) {
+        if (!isAvailable() || isExpanded || liveCard != null || liveCardClosing) return
+        val visible = LiveEventHub.visible()
+        val match = visible.firstOrNull { it.key == key } ?: return
+        val ordered = listOf(match) + visible.filter { it.key != key }
+        AnimationSystem.cancel(mainBtn)
+        mainBtn.scaleX = 1f
+        mainBtn.scaleY = 1f
+        showLiveCard(ordered)
+    }
+
+    /** Long press opens the card; normal click still toggles Back / Forward / Home / Assistant. */
     private fun showLiveCard(events: List<LiveEvent>) {
         if (!isAvailable()) return
         if (liveCard != null) {
@@ -883,7 +896,7 @@ class OrbMenuController internal constructor(
         val safe = DockLayout.Box(insets.left, insets.top,
             rootLayout.width - insets.right, rootLayout.height - insets.bottom)
         val offsets = OrbFanLayout.offsets(edge, radius, button.leftMargin + half, button.topMargin + half,
-            safe, half + dp(4))
+            safe, half + dp(4), count = subBtns.size)
         for (i in subBtns.indices) {
             val (dx, dy) = offsets[i]
             val btn = subBtns[i]

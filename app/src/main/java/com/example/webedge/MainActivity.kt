@@ -3603,6 +3603,21 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         }
     }
 
+    private val summitAssistant: SummitAssistantController by lazy {
+        SummitAssistantController(
+            activity = this,
+            store = store,
+            density = d,
+            isNight = { GlassSystem.isDarkPage() },
+            foreground = fg,
+            accent = accent,
+            isPrivate = { tabManager.isPrivateMode },
+            toast = ::toast,
+            openUrl = { url -> openLinkInNewTab(url) },
+            onAutoNotifyOrb = { key -> orbController?.presentLiveEvent(key) }
+        )
+    }
+
     private fun setupOrbMenu() {
         orbController = OrbMenuController(
             pillBaseColor = fg,
@@ -3614,6 +3629,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onBack = { goBackAnimated() },
             onForward = { goForwardAnimated() },
             onHome = { load(store.homeUrl) },
+            onAssistant = { summitAssistant.show() },
             onLiveMediaAction = ::onLiveMediaAction,
             liveRailCover = toolbar.liveRailCover,
             tabGlassFade = tabGlassFade,
@@ -3627,6 +3643,7 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
                     LiveKind.READER_AUDIO -> openReaderAudio(event)
                     LiveKind.VIDEO, LiveKind.MUSIC -> currentWebMedia(event)?.let { runWebMediaAction(it, "reveal") }
                     LiveKind.ORGANIZER -> menu.showOrganizer()
+                    LiveKind.ASSISTANT -> summitAssistant.show()
                 }
             }
         )

@@ -7,11 +7,13 @@ internal object OrbFanLayout {
     data class Offset(val x: Float, val y: Float)
 
     fun offsets(edge: DockEdge, radius: Float, originX: Float, originY: Float,
-                safe: DockLayout.Box, clearance: Float): List<Offset> {
-        val fan = listOf(-90.0, -45.0, 0.0).map { angle ->
+                safe: DockLayout.Box, clearance: Float, count: Int = 3): List<Offset> {
+        val angles = if (count >= 4) listOf(-96.0, -64.0, -32.0, 0.0) else listOf(-90.0, -45.0, 0.0)
+        val effectiveRadius = if (count >= 4) radius * 1.15f else radius
+        val fan = angles.map { angle ->
             val radians = Math.toRadians(angle + if (edge.isSide) 45.0 else 0.0)
             val direction = if (edge == DockEdge.RIGHT) -1 else 1
-            Offset(direction * radius * cos(radians).toFloat(), radius * sin(radians).toFloat())
+            Offset(direction * effectiveRadius * cos(radians).toFloat(), effectiveRadius * sin(radians).toFloat())
         }
         if (!edge.isSide) return fan
         // Move the whole fan only when necessary. The radius and spacing within it stay intact.

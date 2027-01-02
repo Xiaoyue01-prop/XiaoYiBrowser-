@@ -5,7 +5,7 @@ import android.os.Looper
 import android.os.SystemClock
 
 /** Loại sự kiện đang chạy, mỗi loại có icon riêng hiện trên orb thay cho vòng nhẫn. */
-internal enum class LiveKind { DOWNLOAD, READER, READER_AUDIO, FOOTBALL, VIDEO, MUSIC, ORGANIZER }
+internal enum class LiveKind { DOWNLOAD, READER, READER_AUDIO, FOOTBALL, VIDEO, MUSIC, ORGANIZER, ASSISTANT }
 
 /**
  * Một sự kiện đang chạy trong app (tải file, tiến độ đọc, trận bóng đá...).

@@ -42,7 +42,7 @@ internal class LiveActivityCard(
             fun forKind(kind: LiveKind) = when (kind) {
                 LiveKind.MUSIC, LiveKind.VIDEO, LiveKind.READER_AUDIO -> MEDIA
                 LiveKind.DOWNLOAD -> DOWNLOAD
-                LiveKind.FOOTBALL, LiveKind.READER, LiveKind.ORGANIZER -> STATUS
+                LiveKind.FOOTBALL, LiveKind.READER, LiveKind.ORGANIZER, LiveKind.ASSISTANT -> STATUS
             }
         }
     }
@@ -581,6 +581,7 @@ internal class LiveActivityCard(
         LiveKind.VIDEO -> "Video"
         LiveKind.MUSIC -> "Âm nhạc"
         LiveKind.ORGANIZER -> "Phân loại tab"
+        LiveKind.ASSISTANT -> "Trợ lý Summit"
     }
 
     companion object {
