@@ -25,14 +25,14 @@ class OrbMenuController internal constructor(
     private val onBack: () -> Unit,
     private val onForward: () -> Unit,
     private val onHome: () -> Unit,
-    private val onAssistant: () -> Unit = {},
     private val onLiveMediaAction: (LiveEvent, LiveMediaAction) -> Unit,
     private val onOpenLive: (LiveEvent) -> Unit,
     private val liveRailCover: LiveRailCover,
     private val dockEdge: () -> DockEdge = { DockEdge.BOTTOM },
     private val dockInsets: () -> DockLayout.Insets = { DockLayout.Insets(0, 0, 0, 0) },
     tabGlassFade: TabGlassFade = TabGlassFade(),
-    private val pillBaseColor: Int? = null
+    private val pillBaseColor: Int? = null,
+    private val onAssistant: () -> Unit = {}
 ) {
     private val iconColor = pillBaseColor ?: if (isNight) android.graphics.Color.WHITE else android.graphics.Color.rgb(28, 28, 32)
     private val navigationIcons = ArrayList<PathIcon>(4)
