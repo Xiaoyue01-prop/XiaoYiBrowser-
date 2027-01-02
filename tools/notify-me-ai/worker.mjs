@@ -3,6 +3,7 @@ const HOUR = 3600000, GRACE = 15 * 60000;
 const MAX_WATCHES = 100, MAX_AI = 20, MAX_ACCOUNT_AI = 10, MAX_BODY = 16000;
 const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const ASSISTANT_MODEL = '@cf/zai-org/glm-4.7-flash';
+const MAX_ASSISTANT_AI = 600, MAX_ASSISTANT_ACCOUNT_AI = 120;
 const HEALTH_SCHEMA={type:'object',properties:{ok:{type:'boolean',enum:[true]}},required:['ok'],additionalProperties:false};
 const RULE_SCHEMA={type:'object',properties:{group:{type:'integer',minimum:-1,maximum:4},kind:{type:'string',enum:['chapter','episode','unknown']}},required:['group','kind'],additionalProperties:false};
 const ASSISTANT_SCHEMA={type:'object',properties:{action:{type:'string',enum:['search_follow','follow_url','search_echo','reply']},query:{type:'string'},url:{type:'string'},reply:{type:'string'}},required:['action','query','url','reply'],additionalProperties:false};
@@ -495,7 +496,9 @@ export async function assistant(env, b, accountId) {
    model: env.DASHSCOPE_API_KEY ? (env.ASSISTANT_MODEL || 'qwen3.7-flash') : ASSISTANT_MODEL,
   };
  }
- await aiBudget(env, accountId);
+ const asstDay = 'asst:' + new Date().toISOString().slice(0, 10);
+ if (accountId) { const u = await env.DB.prepare('INSERT INTO notify_ai_usage_v2(account_id,day,count) VALUES(?,?,1) ON CONFLICT(account_id,day) DO UPDATE SET count=count+1 WHERE count<? RETURNING count').bind(accountId, asstDay, MAX_ASSISTANT_ACCOUNT_AI).first(); if (!u) fail(429, 'account_ai_limit'); }
+ const g = await env.DB.prepare('INSERT INTO ai_usage(day,count) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET count=count+1 WHERE count<? RETURNING count').bind(asstDay, MAX_ASSISTANT_AI).first(); if (!g) fail(429, 'daily_ai_limit');
  const messages = [
   { role: 'system', content: ASSISTANT_SYSTEM },
   { role: 'user', content: JSON.stringify({ stage, message }) },
@@ -543,7 +546,7 @@ export async function assistant(env, b, accountId) {
 
 async function handler(req,env){
  const path=new URL(req.url).pathname,method=req.method;
- if(path==='/'&&method==='GET')return json({service:'summit-notify',version:'0.5.1-assistant-glm'});
+ if(path==='/'&&method==='GET')return json({service:'summit-notify',version:'0.5.2-assistant-glm'});
  if (method === 'POST' && path.startsWith('/v1/auth/')) {
   configured(env);
   if (typeof env.AUTH_LIMIT?.limit !== 'function') fail(503,'auth_limit_config');
