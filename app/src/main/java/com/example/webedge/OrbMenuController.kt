@@ -608,7 +608,7 @@ class OrbMenuController internal constructor(
     }
 
     /** Gỡ các nút khi FindBar, bàn phím hoặc menu khác chiếm vùng tương tác. */
-    fun setTemporarilyHidden(hidden: Boolean) {
+    fun setTemporarilyHidden(hidden: Boolean, handledByFusion: Boolean = false) {
         val was = temporarilyHidden
         if (dockSlot != null) {
             temporarilyHidden = hidden
@@ -670,6 +670,10 @@ class OrbMenuController internal constructor(
             updatePosition()
             val wasAbsorbed = isAbsorbed
             isAbsorbed = false
+            if (handledByFusion) {
+                // BottomPillFusion đang giữ toàn bộ nhịp tách Orb từ viên thuốc, không chạy spring/fade tranh chấp.
+                return
+            }
             if (wasAbsorbed && mainBtn.visibility == View.VISIBLE) {
                 // Menu thu về: orb nảy ra từ trạng thái đã bị hút về đúng chỗ cũ.
                 AnimationSystem.spring(mainBtn, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_POP_BACK)

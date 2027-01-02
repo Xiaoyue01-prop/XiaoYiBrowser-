@@ -293,11 +293,191 @@ internal class BottomPillFusion(
         return true
     }
 
+    private val leftBridge = LiquidFusionGeometry.Bridge()
+    private val rightBridge = LiquidFusionGeometry.Bridge()
+
+    private fun renderMenuRelease(
+        raw: Float,
+        pillToMenuX: Float,
+        pillToMenuY: Float,
+        orbToPillX: Float,
+        orbToPillY: Float,
+    ) {
+        val t = raw.coerceIn(0f, 1f)
+        val orb = activeOrb?.takeIf { it.isAttachedToWindow && it.visibility == View.VISIBLE }
+
+        if (t >= 0.999f) {
+            setOptical(false)
+            progress = 0f
+            urlPillFrame.translationX = 0f
+            urlPillFrame.translationY = 0f
+            urlPillFrame.scaleX = 1f
+            urlPillFrame.scaleY = 1f
+            urlPillFrame.alpha = 1f
+            setChildrenAlpha(urlPillFrame, 1f)
+            menuBtn.translationX = 0f
+            menuBtn.translationY = 0f
+            menuBtn.scaleX = 1f
+            menuBtn.scaleY = 1f
+            menuBtn.alpha = 1f
+            setChildrenAlpha(menuBtn, 1f)
+            if (orb != null) {
+                orb.translationX = 0f
+                orb.translationY = 0f
+                orb.scaleX = 1f
+                orb.scaleY = 1f
+                orb.alpha = 1f
+                setChildrenAlpha(orb, 1f)
+            }
+            return
+        }
+
+        // Nhịp 1: viên thuốc tách ra từ nút ba chấm; nhịp 2 (trễ một nhịp): orb tách ra từ mép trái viên thuốc.
+        val pPill = LiquidFusionGeometry.smooth(t / 0.72f)
+        val pOrb = LiquidFusionGeometry.smooth((t - 0.24f) / 0.76f)
+
+        val minScaleX = (menuBtn.width.toFloat() / urlPillFrame.width.coerceAtLeast(1)).coerceIn(0.18f, 0.45f)
+        val pillScaleX = minScaleX + (1f - minScaleX) * pPill
+        val pillScaleY = 0.82f + 0.18f * pPill
+        urlPillFrame.pivotX = urlPillFrame.width * .5f
+        urlPillFrame.pivotY = urlPillFrame.height * .5f
+        urlPillFrame.scaleX = pillScaleX
+        urlPillFrame.scaleY = pillScaleY
+        urlPillFrame.translationX = pillToMenuX * (1f - pPill)
+        urlPillFrame.translationY = pillToMenuY * (1f - pPill)
+        setChildrenAlpha(urlPillFrame, ((pPill - 0.30f) / 0.45f).coerceIn(0f, 1f))
+
+        menuBtn.translationX = 0f
+        menuBtn.translationY = 0f
+        menuBtn.scaleX = 1f
+        menuBtn.scaleY = 1f
+        setChildrenAlpha(menuBtn, 1f)
+
+        val orbScale = LiquidFusionGeometry.orbScale(1f - pOrb)
+        if (orb != null) {
+            orb.translationX = (orbToPillX + urlPillFrame.translationX) * (1f - pOrb)
+            orb.translationY = (orbToPillY + urlPillFrame.translationY) * (1f - pOrb)
+            orb.scaleX = orbScale
+            orb.scaleY = orbScale
+            setChildrenAlpha(orb, LiquidFusionGeometry.iconAlpha(1f - pOrb))
+        }
+
+        sampler.translationY = bar.translationY
+        sampler.getLocationInWindow(samplerLoc)
+        urlPillFrame.getLocationInWindow(pillLoc)
+        menuBtn.getLocationInWindow(menuLoc)
+
+        val pillHalfVisualW = urlPillFrame.width * pillScaleX * .5f
+        val pillCenterX = pillLoc[0] + pillHalfVisualW - samplerLoc[0]
+        val pillCenterY = pillLoc[1] + urlPillFrame.height * pillScaleY * .5f - samplerLoc[1]
+        val menuRadius = menuBtn.width * .5f
+        val menuCenterX = menuLoc[0] + menuRadius - samplerLoc[0]
+        val menuCenterY = menuLoc[1] + menuBtn.height * .5f - samplerLoc[1]
+        val rightGap = ((menuCenterX - menuRadius) - (pillCenterX + pillHalfVisualW)) / menuRadius.coerceAtLeast(1f)
+        LiquidFusionGeometry.evaluate(rightGap, menuRadius, rightBridge)
+
+        if (orb != null && pOrb > 0.02f) {
+            orb.getLocationInWindow(orbLoc)
+            val orbRadius = orb.width * .5f * orbScale
+            val orbCenterX = orbLoc[0] + orbRadius - samplerLoc[0]
+            val orbCenterY = orbLoc[1] + orb.height * .5f * orbScale - samplerLoc[1]
+            val leftGap = ((pillCenterX - pillHalfVisualW) - (orbCenterX + orbRadius)) / orbRadius.coerceAtLeast(1f)
+            LiquidFusionGeometry.evaluate(leftGap, orbRadius, leftBridge)
+
+            frame.searchX = orbCenterX + leftBridge.stretchPx * .5f
+            frame.searchY = orbCenterY
+            frame.searchRadiusX = orbRadius + leftBridge.stretchPx * .5f
+            frame.searchRadiusY = orbRadius * leftBridge.pinchScale
+            frame.search2X = menuCenterX - rightBridge.stretchPx * .5f
+            frame.search2Y = menuCenterY
+            frame.search2RadiusX = menuRadius + rightBridge.stretchPx * .5f
+            frame.search2RadiusY = menuRadius * rightBridge.pinchScale
+            frame.smoothing = maxOf(leftBridge.smoothingPx, rightBridge.smoothingPx)
+        } else {
+            frame.searchX = menuCenterX - rightBridge.stretchPx * .5f
+            frame.searchY = menuCenterY
+            frame.searchRadiusX = menuRadius + rightBridge.stretchPx * .5f
+            frame.searchRadiusY = menuRadius * rightBridge.pinchScale
+            frame.search2RadiusX = 0f
+            frame.search2RadiusY = 0f
+            frame.smoothing = rightBridge.smoothingPx
+        }
+
+        frame.railX = pillCenterX
+        frame.railY = pillCenterY
+        frame.railHalfWidth = urlPillFrame.width * .5f
+        frame.railHalfHeight = urlPillFrame.height * .5f
+        frame.railScaleX = pillScaleX
+        frame.railScaleY = pillScaleY
+        frame.railWarpX = 0f
+        frame.railWarpY = 0f
+        frame.railCorner = urlPillFrame.height * .5f
+        frame.opticalGain = LiquidGeometry.opticalGain(t)
+
+        val ok = sampler.setFusionFrame(frame, GlassSystem.glassRimColor())
+        setOptical(ok)
+        urlPillFrame.alpha = if (ok) 1f else pPill
+        menuBtn.alpha = 1f
+        if (orb != null) {
+            orb.alpha = if (pOrb <= 0.02f) 0f else if (ok) 1f else pOrb
+        }
+        if (ok) sampler.invalidate()
+    }
+
+    /**
+     * Chạy hiệu ứng liquid fusion thả viên thuốc từ nút ba chấm rồi tách Orb khỏi viên thuốc
+     * khi menu ba chấm thu về nút. Trả về true nếu đã đảm nhận animation.
+     */
+    fun releaseFromMenu(onSettled: () -> Unit): Boolean {
+        if (!urlPillFrame.isAttachedToWindow || urlPillFrame.width <= 0 || menuBtn.width <= 0) return false
+        syncSamplerBounds()
+        spring?.cancel()
+        spring = null
+        AnimationSystem.cancel(urlPillFrame)
+        AnimationSystem.cancel(urlBar)
+        AnimationSystem.cancel(menuBtn)
+        val orb = orbProvider()?.takeIf { it.isAttachedToWindow && it.width > 0 && it.visibility == View.VISIBLE }
+        activeOrb = orb
+        var orbToPillX = 0f
+        var orbToPillY = 0f
+        if (orb != null) {
+            AnimationSystem.cancel(orb)
+            val (odx, ody) = layoutDelta(orb, urlPillFrame, orbLoc, pillLoc)
+            orbToPillX = odx
+            orbToPillY = ody
+        }
+        val (pillToMenuX, pillToMenuY) = layoutDelta(urlPillFrame, menuBtn, pillLoc, menuLoc)
+
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            renderMenuRelease(1f, pillToMenuX, pillToMenuY, orbToPillX, orbToPillY)
+            onSettled()
+            return true
+        }
+        renderMenuRelease(0f, pillToMenuX, pillToMenuY, orbToPillX, orbToPillY)
+        AnimationSystem.boostFrameRate(bar, frameRateOwner)
+        spring = AnimationSystem.springFloat(
+            from = 0f,
+            to = 1f,
+            spec = LiquidFusionGeometry.EXPAND_SPEC,
+            minimumVisibleChange = AnimationSystem.NORMALIZED_VALUE_MIN_CHANGE,
+            onUpdate = { renderMenuRelease(it, pillToMenuX, pillToMenuY, orbToPillX, orbToPillY) },
+            onEnd = { canceled, _, _ ->
+                AnimationSystem.releaseFrameRate(bar, frameRateOwner)
+                if (!canceled) {
+                    renderMenuRelease(1f, pillToMenuX, pillToMenuY, orbToPillX, orbToPillY)
+                    onSettled()
+                }
+            }
+        )
+        return true
+    }
+
     fun cancel(resetProgress: Boolean = false) {
         spring?.cancel()
         spring = null
         AnimationSystem.releaseFrameRate(bar, frameRateOwner)
         setOptical(false)
+        setChildrenAlpha(urlPillFrame, 1f)
         setChildrenAlpha(menuBtn, 1f)
         activeOrb?.let { setChildrenAlpha(it, 1f) }
         activeOrb = null

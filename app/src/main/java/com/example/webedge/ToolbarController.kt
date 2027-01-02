@@ -490,6 +490,14 @@ internal class ToolbarController(
         bottomPillFusion = BottomPillFusion(bar, urlPillFrame, urlBar, menuBtn, sampler, host.density, orbProvider)
     }
 
+    val isBottomFusionRunning: Boolean
+        get() = bottomPillFusion?.isRunning == true
+
+    fun releaseMenuWithFusion(onSettled: () -> Unit): Boolean {
+        if (dockEdge.isSide || barHidden || searchMode) return false
+        return bottomPillFusion?.releaseFromMenu(onSettled) == true
+    }
+
     fun attachSideDock(root: FrameLayout) {
         val fusionGlass = GlassSystem.createRailFusionBlurView(activity, host.blurTarget, host.density).apply {
             visibility = View.INVISIBLE

@@ -96,6 +96,7 @@ internal class MenuController(
     private val onScreenTranslate: (android.graphics.RectF?) -> Unit = {},
     private val onPageTranslate: () -> Unit = {},
     private val isPageTranslated: () -> Boolean = { false },
+    private val onReleaseAbsorbedWithFusion: ((onSettled: () -> Unit) -> Boolean)? = null,
     private val dialogs: () -> GlassDialogController
 ) {
     private class Panel(
@@ -271,15 +272,24 @@ internal class MenuController(
         releasePillClip()
     }
 
-    /** Menu đã đóng xong: nếu viên thuốc bị hút thì cho nó nảy ra trước, rồi mới trả orb. */
-    private fun returnAbsorbed() {
+    /** Menu đã đóng xong: ưu tiên thả viên thuốc + orb bằng Liquid Fusion, dự phòng bằng spring thường. */
+    private fun returnAbsorbed(): Boolean {
         if (pillAbsorbed) {
+            val fusionStarted = !toolbarCompact && !host.dockEdge.isSide &&
+                onReleaseAbsorbedWithFusion?.invoke { onVisibilityChanged() } == true
+            if (fusionStarted) {
+                pillBase = null
+                pillAbsorbed = false
+                releasePillClip()
+                return true
+            }
             springPillOut()
             root.postDelayed({ onVisibilityChanged() }, Constants.ORB_RETURN_DELAY_MS)
         } else {
             restorePillNow()
             onVisibilityChanged()
         }
+        return false
     }
 
     /** Đóng không có animation: trả viên thuốc về nguyên trạng ngay. */
@@ -672,17 +682,19 @@ internal class MenuController(
             if (closingMenuLayer === layer) closingMenuLayer = null
             root.removeView(layer)
             host.setSideRailMenuInputBlocked(false)
-            // Thẻ đã về lại nút: viên thuốc nảy ra trước, orb nảy ra sau.
-            returnAbsorbed()
-            activeOrigin?.let { source ->
-                if (toolbarCompact) {
-                    AnimationSystem.scaleTo(source, AnimationSystem.COLLAPSE_SCALE, spec = AnimationSystem.MENU_MORPH_CLOSE)
-                    AnimationSystem.fade(source, 0f, AnimationSystem.QUICK)
-                } else {
-                    AnimationSystem.spring(source, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)
-                    AnimationSystem.spring(source, DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.MENU_MORPH)
-                    AnimationSystem.scaleTo(source, 1f, 1f, AnimationSystem.MENU_MORPH)
-                    AnimationSystem.fade(source, 1f, AnimationSystem.QUICK)
+            // Thẻ đã về lại nút: thả viên thuốc và orb bằng Liquid Fusion (hoặc spring dự phòng).
+            val fusionHandled = returnAbsorbed()
+            if (!fusionHandled) {
+                activeOrigin?.let { source ->
+                    if (toolbarCompact) {
+                        AnimationSystem.scaleTo(source, AnimationSystem.COLLAPSE_SCALE, spec = AnimationSystem.MENU_MORPH_CLOSE)
+                        AnimationSystem.fade(source, 0f, AnimationSystem.QUICK)
+                    } else {
+                        AnimationSystem.spring(source, DynamicAnimation.TRANSLATION_X, 0f, AnimationSystem.MENU_MORPH)
+                        AnimationSystem.spring(source, DynamicAnimation.TRANSLATION_Y, 0f, AnimationSystem.MENU_MORPH)
+                        AnimationSystem.scaleTo(source, 1f, 1f, AnimationSystem.MENU_MORPH)
+                        AnimationSystem.fade(source, 1f, AnimationSystem.QUICK)
+                    }
                 }
             }
         }
