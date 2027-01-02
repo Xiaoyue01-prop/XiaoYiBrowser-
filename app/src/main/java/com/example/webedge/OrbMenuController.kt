@@ -637,6 +637,11 @@ class OrbMenuController internal constructor(
                     subBtns.forEach { btn -> (btn.parent as? ViewGroup)?.removeView(btn) }
                 }
             }
+            if (handledByFusion && mainBtn.parent != null && mainBtn.visibility == View.VISIBLE && mainBtn.alpha > 0f) {
+                // BottomPillFusion đang kéo Orb chui vào viên thuốc; giữ mainBtn trên root tới khi finishFusionAbsorb().
+                isAbsorbed = true
+                return
+            }
             if (mainBtn.parent != null && mainBtn.visibility == View.VISIBLE && mainBtn.alpha > 0f) {
                 val target = if (wasCompactBefore) null else absorbTarget?.invoke()
                 if (target != null) {
@@ -686,6 +691,15 @@ class OrbMenuController internal constructor(
                 mainBtn.alpha = 1f
             }
         }
+    }
+
+    /** Gỡ Orb khỏi root sau khi BottomPillFusion hút xong vào viên thuốc khi mở menu. */
+    fun finishFusionAbsorb() {
+        if (!temporarilyHidden || dockSlot != null) return
+        mainBtn.alpha = 0f
+        mainBtn.visibility = View.GONE
+        (mainBtn.parent as? ViewGroup)?.removeView(mainBtn)
+        subBtns.forEach { btn -> (btn.parent as? ViewGroup)?.removeView(btn) }
     }
 
     private fun isAvailable(): Boolean = toolbarAvailable && !temporarilyHidden && !isCompacted && !restoringFromCompact

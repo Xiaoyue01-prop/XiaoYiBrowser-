@@ -1952,7 +1952,9 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
             onScreenTranslate = ::requestScreenTranslate,
             onPageTranslate = ::requestPageTranslate,
             isPageTranslated = { pageTranslate?.isActive == true },
+            onAbsorbWithFusion = ::absorbMenuWithFusion,
             onReleaseAbsorbedWithFusion = ::releaseMenuAbsorbedWithFusion,
+            onCancelFusion = { toolbar.cancelBottomFusion() },
             dialogs = { glassDialog }
         )
         val pageActions = PageActions(
@@ -2438,12 +2440,27 @@ class MainActivity : BiometricBrowserActivity(), BrowserJavascriptBridgeHost {
         orbController?.setToolbarAvailable(toolbarAvailable)
         orbController?.setTemporarilyHidden(
             temporarilyHidden,
-            handledByFusion = !temporarilyHidden && toolbar.isBottomFusionRunning
+            handledByFusion = toolbar.isBottomFusionRunning
         )
         if (toolbar.isCreated) {
             orbController?.setToolbarCompact(compact, urlPillFrame, handledByFusion = toolbar.bottomFusionOwnedCompact)
             if (::menu.isInitialized) menu.setToolbarCompact(compact, urlPillFrame)
         }
+    }
+
+    private fun absorbMenuWithFusion(onSettled: () -> Unit): Boolean {
+        if (dockEdge.isSide || !toolbar.isCreated || barHidden || urlBar.hasFocus() || findBarController.ownsToolbar) {
+            return false
+        }
+        orbController?.setTemporarilyHidden(true, handledByFusion = true)
+        val started = toolbar.absorbMenuWithFusion {
+            orbController?.finishFusionAbsorb()
+            onSettled()
+        }
+        if (!started) {
+            syncOrbMenuVisibility()
+        }
+        return started
     }
 
     private fun releaseMenuAbsorbedWithFusion(onSettled: () -> Unit): Boolean {

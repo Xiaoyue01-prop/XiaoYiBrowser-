@@ -498,6 +498,15 @@ internal class ToolbarController(
         return bottomPillFusion?.releaseFromMenu(onSettled) == true
     }
 
+    fun absorbMenuWithFusion(onSettled: () -> Unit): Boolean {
+        if (dockEdge.isSide || barHidden || searchMode) return false
+        return bottomPillFusion?.absorbForMenu(onSettled) == true
+    }
+
+    fun cancelBottomFusion() {
+        bottomPillFusion?.cancel(resetProgress = true)
+    }
+
     fun attachSideDock(root: FrameLayout) {
         val fusionGlass = GlassSystem.createRailFusionBlurView(activity, host.blurTarget, host.density).apply {
             visibility = View.INVISIBLE

@@ -96,7 +96,9 @@ internal class MenuController(
     private val onScreenTranslate: (android.graphics.RectF?) -> Unit = {},
     private val onPageTranslate: () -> Unit = {},
     private val isPageTranslated: () -> Boolean = { false },
+    private val onAbsorbWithFusion: ((onSettled: () -> Unit) -> Boolean)? = null,
     private val onReleaseAbsorbedWithFusion: ((onSettled: () -> Unit) -> Boolean)? = null,
+    private val onCancelFusion: (() -> Unit)? = null,
     private val dialogs: () -> GlassDialogController
 ) {
     private class Panel(
@@ -294,6 +296,7 @@ internal class MenuController(
 
     /** Đóng không có animation: trả viên thuốc về nguyên trạng ngay. */
     private fun restorePillNow() {
+        onCancelFusion?.invoke()
         val pill = coverView
         val b = pillBase
         pillBase = null
@@ -445,8 +448,6 @@ internal class MenuController(
         fun startMenuAnimation() {
             if (menuCard !== card || menuAnimationStarted) return
             menuAnimationStarted = true
-            // Đoạn 1: orb thu vào viên thuốc (orb tự lấy tâm viên thuốc qua absorbTarget).
-            onVisibilityChanged()
             val radiusPx = GlassSystem.Preset.MENU_CARD.radiusDp * d
             val morphing = LiquidMotionEngine.open(
                 card,
@@ -469,9 +470,24 @@ internal class MenuController(
                 popTowardTarget = if (toolbarCompact) 0f else Constants.MENU_POP_TOWARD,
                 popDelayMs = Constants.MENU_POP_DELAY_MS
             )
-            // Đoạn 2: ngay sau đó viên thuốc bị hút vào khung nảy trên không.
+            // Ưu tiên Liquid Fusion gom Orb -> viên thuốc -> gốc menu ba chấm; fallback về spring cũ nếu không khả dụng.
+            var fusionAbsorbed = false
+            if (morphing && kind == Kind.MAIN && !host.dockEdge.isSide && !toolbarCompact) {
+                val pill = coverView
+                if (pill != null && pill.isShown && pill.alpha >= 0.9f) {
+                    val base = floatArrayOf(pill.translationX, pill.translationY, pill.scaleX, pill.scaleY, pill.alpha)
+                    if (onAbsorbWithFusion?.invoke {} == true) {
+                        pillBase = base
+                        pillAbsorbed = true
+                        fusionAbsorbed = true
+                    }
+                }
+            }
+            // Đoạn 1: thông báo trạng thái hiển thị (Orb nhận handledByFusion = true nếu fusion đã chạy).
+            onVisibilityChanged()
+            // Đoạn 2 (fallback khi không dùng fusion): viên thuốc bị hút vào khung nảy trên không.
             // Menu trang nằm đè lên viên thuốc nên không hút nó (và orb) vào thẻ như menu ba chấm.
-            if (morphing && kind == Kind.MAIN && !host.dockEdge.isSide) startPillAbsorb(card)
+            if (!fusionAbsorbed && morphing && kind == Kind.MAIN && !host.dockEdge.isSide) startPillAbsorb(card)
             if (!morphing) {
                 restorePillNow()
                 card.pivotX = card.width.toFloat()
