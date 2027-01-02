@@ -32,27 +32,27 @@ object AnimationSystem {
         }
     }
 
-    // === Preset spring (dùng chung toàn app, dampingRatio càng thấp càng nảy) ===
-    /** Nhấn xuống, hiện nhanh: không nảy. */
-    val QUICK = SpringSpec(0.20f, 1.0f)
-    /** Nhả tay sau khi nhấn: nảy rõ, đúng cảm giác nút kính của iOS. */
-    val PRESS_RELEASE = SpringSpec(0.40f, 0.30f)
-    /** Preset mặc định: bề mặt mở ra/bung từ nút (sheet, thẻ, bảng tab, nút Orb). Nhún mềm ~5% kiểu iOS 26. */
-    val SETTLE = SpringSpec(0.52f, 0.68f)
-    /** Thanh công cụ, nút bung ra từ viên thuốc địa chỉ, rail: mượt gọn, không bị lắc. */
-    val MENU_MORPH = SpringSpec(0.34f, 0.85f)
-    /** Menu nổi bung ra từ nút (menu 3 chấm, menu trang, menu ngữ cảnh...): đàn hồi ~12% kiểu kính lỏng. */
-    val MENU_OPEN = SpringSpec(0.46f, 0.56f)
-    /** Menu ba chấm khi đóng: đóng gọn, không nảy. */
-    val MENU_MORPH_CLOSE = SpringSpec(0.27f, 1.0f)
-    /** Nút ba chấm nảy sang khung to hơn trước khi menu bung (video: nảy lên rồi nở): nảy rõ, nhanh. */
-    val MENU_POP = SpringSpec(0.22f, 0.60f)
-    /** Khi đóng: thẻ thu về khung nảy trước, rồi nút phồng đón và rút về kích thước gốc. */
-    val MENU_POP_BACK = SpringSpec(0.28f, 0.64f)
-    /** Viên gạt của công tắc chạy về hai đầu: nảy nhẹ rồi đứng yên, giống công tắc iOS 26. */
-    val SWITCH = SpringSpec(0.32f, 0.70f)
-    /** Đóng lại, thu về nút, trả về vị trí cũ (scale/alpha được chặn ở 0 nên không bị lật): gần như không nảy, không chạy lố qua nút. */
-    val DISMISS = SpringSpec(0.40f, 0.90f)
+    // === Preset spring chuẩn iOS 26 (3 tầng nhịp: 0.35s control / 0.45s đóng mượt / 0.50s kính lỏng) ===
+    /** Nhấn xuống, fade alpha nhanh: bám tức thì, không nảy. */
+    val QUICK = SpringSpec(0.22f, 1.0f)
+    /** Nhả tay sau khi nhấn: nảy gọn chắc tay theo chuẩn Liquid Glass control (~0.35s). */
+    val PRESS_RELEASE = SpringSpec(0.35f, 0.65f)
+    /** Preset mặc định (iOS 26 .snappy 0.5s): bề mặt mở ra/bung từ nút (sheet, thẻ, bảng tab, nút Orb). */
+    val SETTLE = SpringSpec(0.50f, 0.78f)
+    /** Thanh công cụ, nút bung ra từ viên thuốc địa chỉ, rail (iOS 26 .snappy 0.35s): mượt gọn, không lắc. */
+    val MENU_MORPH = SpringSpec(0.35f, 0.85f)
+    /** Menu nổi & kính lỏng bung ra từ nút (iOS 26 .bouncy 0.5s): đàn hồi êm kiểu Liquid Glass. */
+    val MENU_OPEN = SpringSpec(0.50f, 0.68f)
+    /** Menu/panel khi đóng (iOS 26 .smooth 0.45s): thu gọn mượt, không nảy, đồng nhịp với DISMISS. */
+    val MENU_MORPH_CLOSE = SpringSpec(0.45f, 0.96f)
+    /** Nút nảy mồi sang khung to hơn trước khi menu bung: đồng nhịp control 0.35s. */
+    val MENU_POP = SpringSpec(0.35f, 0.68f)
+    /** Nút phồng đón khi thẻ thu về kích thước gốc: đồng nhịp control 0.35s. */
+    val MENU_POP_BACK = SpringSpec(0.35f, 0.78f)
+    /** Viên gạt của công tắc chạy về hai đầu (iOS 26 .snappy 0.35s). */
+    val SWITCH = SpringSpec(0.35f, 0.78f)
+    /** Đóng lại, thu về nút, trả về vị trí cũ (iOS 26 .smooth 0.45s): không chạy lố qua nút. */
+    val DISMISS = SpringSpec(0.45f, 0.96f)
 
     /** Material changes must not overshoot; respect Android's animator duration scale. */
     const val GLASS_TONE_DURATION_MS = 600L

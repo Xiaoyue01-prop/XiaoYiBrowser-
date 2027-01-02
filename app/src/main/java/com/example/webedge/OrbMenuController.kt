@@ -875,7 +875,7 @@ class OrbMenuController internal constructor(
         if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return@Runnable
         // Nếu người dùng bấm trực tiếp vào nút chính thì chính cú nhả tay (PRESS_RELEASE) đã đang nảy rồi.
         if (mainBtn.scaleX > 1.06f) return@Runnable
-        val spec = AnimationSystem.SpringSpec(0.40f, 0.48f)
+        val spec = AnimationSystem.PRESS_RELEASE
         AnimationSystem.spring(mainBtn, DynamicAnimation.SCALE_X, 1f, spec, velocity = 3.8f)
         AnimationSystem.spring(mainBtn, DynamicAnimation.SCALE_Y, 1f, spec, velocity = 3.8f)
     }
@@ -907,8 +907,8 @@ class OrbMenuController internal constructor(
             btn.alpha = 0f
             btn.scaleX = 0f
             btn.scaleY = 0f
-            // Mỗi nút con hơi chậm hơn nút trước, tạo cảm giác bung ra lần lượt như iOS.
-            val spec = AnimationSystem.SpringSpec(0.40f + i * 0.04f, AnimationSystem.SETTLE.dampingRatio)
+            // Mỗi nút con hơi chậm hơn nút trước, xoay quanh mốc 0.50s chuẩn iOS 26.
+            val spec = AnimationSystem.SpringSpec(0.46f + i * 0.02f, AnimationSystem.MENU_OPEN.dampingRatio)
             AnimationSystem.spring(btn, DynamicAnimation.TRANSLATION_X, dx, spec)
             AnimationSystem.spring(btn, DynamicAnimation.TRANSLATION_Y, dy, spec)
             AnimationSystem.scaleTo(btn, 1f, 1f, spec)
@@ -921,13 +921,13 @@ class OrbMenuController internal constructor(
         isExpanded = false
         hideScrim()
         mainBtn.removeCallbacks(collapseCatch)
-        AnimationSystem.spring(mainBtn, DynamicAnimation.ROTATION, 0f, AnimationSystem.SpringSpec(0.42f, 0.54f))
+        AnimationSystem.spring(mainBtn, DynamicAnimation.ROTATION, 0f, AnimationSystem.SETTLE)
         for (i in subBtns.indices) {
             val btn = subBtns[i]
             btn.isClickable = false
             btn.isEnabled = false
             AnimationSystem.cancel(btn)
-            val spec = AnimationSystem.SpringSpec(0.34f + (subBtns.lastIndex - i) * 0.03f, 0.86f)
+            val spec = AnimationSystem.SpringSpec(0.42f + (subBtns.lastIndex - i) * 0.02f, AnimationSystem.DISMISS.dampingRatio)
             AnimationSystem.spring(btn, DynamicAnimation.TRANSLATION_X, 0f, spec)
             AnimationSystem.spring(btn, DynamicAnimation.TRANSLATION_Y, 0f, spec)
             AnimationSystem.scaleTo(btn, 0f, 0f, spec)

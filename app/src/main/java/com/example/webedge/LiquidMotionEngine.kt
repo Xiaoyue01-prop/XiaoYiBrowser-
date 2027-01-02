@@ -29,19 +29,19 @@ internal object LiquidMotionEngine {
             AnimationSystem.MENU_POP,
         ),
         BANNER(
-            AnimationSystem.SpringSpec(.70f, .58f),
-            AnimationSystem.SpringSpec(.58f, .96f),
-            AnimationSystem.SpringSpec(.34f, .67f),
+            AnimationSystem.MENU_OPEN,
+            AnimationSystem.DISMISS,
+            AnimationSystem.MENU_POP,
         ),
         TOAST(
-            AnimationSystem.SpringSpec(.58f, .58f),
-            AnimationSystem.SpringSpec(.46f, .96f),
-            AnimationSystem.SpringSpec(.25f, .80f),
+            AnimationSystem.MENU_OPEN,
+            AnimationSystem.DISMISS,
+            AnimationSystem.MENU_POP,
         ),
         DIALOG(
-            AnimationSystem.SpringSpec(.68f, .58f),
-            AnimationSystem.SpringSpec(.54f, .94f),
-            AnimationSystem.SpringSpec(.30f, .78f),
+            AnimationSystem.MENU_OPEN,
+            AnimationSystem.DISMISS,
+            AnimationSystem.MENU_POP,
         ),
     }
 
@@ -536,18 +536,18 @@ internal object LiquidMotionEngine {
         // geometry. Callers can still request a slower spring; leave shared press,
         // gesture, toast/banner and dialog timing unchanged.
         val paced = s.preset == Preset.MENU || s.preset == Preset.CAPSULE
-        // Menu open uses an elastic liquid-glass spring; close and capsule stay crisp without bounce.
+        // Menu open uses an elastic liquid-glass spring (0.50s); close and capsule stay smooth (0.45s/0.50s).
         val morphSpec = when {
-            s.preset == Preset.MENU && to == 1f -> AnimationSystem.SpringSpec(.60f, .56f)
-            s.preset == Preset.MENU -> AnimationSystem.SpringSpec(.54f, .94f)
-            paced -> AnimationSystem.SpringSpec(.64f, .90f)
+            s.preset == Preset.MENU && to == 1f -> AnimationSystem.MENU_OPEN
+            s.preset == Preset.MENU -> AnimationSystem.MENU_MORPH_CLOSE
+            paced -> if (to == 1f) AnimationSystem.SETTLE else AnimationSystem.DISMISS
             else -> spec
         }
         val closingToSource = s.preset == Preset.MENU && to == 0f && s.source?.get() != null
         val basePopSpec = if (to == 1f) s.preset.pop else AnimationSystem.MENU_POP_BACK
         val popSpec = when {
-            closingToSource -> AnimationSystem.SpringSpec(.40f, .48f)
-            paced -> AnimationSystem.SpringSpec(.32f, .67f)
+            closingToSource -> AnimationSystem.PRESS_RELEASE
+            paced -> AnimationSystem.MENU_POP
             else -> basePopSpec
         }
         var popStarted = false

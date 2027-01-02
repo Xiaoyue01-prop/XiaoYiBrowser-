@@ -9,11 +9,11 @@ package com.example.webedge
  */
 internal object LiquidFusionGeometry {
 
-    /** Nhịp spring khi hút nút tròn vào viên thuốc (đủ chậm để mắt nhìn rõ cổ đồng hồ cát). */
-    val COMPACT_SPEC = AnimationSystem.SpringSpec(0.56f, 0.88f)
+    /** Nhịp spring khi hút nút tròn vào viên thuốc (đồng nhịp iOS 26 .smooth ~0.48s). */
+    val COMPACT_SPEC = AnimationSystem.SpringSpec(0.48f, 0.92f)
 
-    /** Nhịp spring khi nhả nút tròn tách khỏi viên thuốc (kéo giãn giọt rồi bung êm). */
-    val EXPAND_SPEC = AnimationSystem.SpringSpec(0.60f, 0.82f)
+    /** Nhịp spring khi nhả nút tròn tách khỏi viên thuốc (đồng nhịp iOS 26 .snappy 0.50s). */
+    val EXPAND_SPEC = AnimationSystem.SpringSpec(0.50f, 0.82f)
 
     /** Kết quả hình học tại một frame (theo đơn vị pixel, không cấp phát lại). */
     class Bridge {
